@@ -2,40 +2,36 @@
 {% load humanize %}
 {% block title %}Team reports · Expense Portal{% endblock %}
 {% block content %}
-<h1 class="h3 mb-1">{% if is_finance %}All expense reports{% else %}Team expense reports{% endif %}</h1>
-<p class="text-muted small">{% if is_finance %}As Finance you can see every submitted report.{% else %}Reports from everyone who reports to you, directly or further down the chain. Drafts are not shown until they are submitted.{% endif %}</p>
-<form class="row g-2 mb-3" method="get">
-  <div class="col-auto">
-    <select name="employee" class="form-select form-select-sm" onchange="this.form.submit()">
-      <option value="">Everyone</option>
-      {% for e in people %}<option value="{{ e.user_id }}" {% if current_employee == e.user_id|stringformat:"s" %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
-    </select>
-  </div>
-  <div class="col-auto">
-    <select name="status" class="form-select form-select-sm" onchange="this.form.submit()">
-      <option value="">Any status</option>
-      {% for value, label in statuses %}<option value="{{ value }}" {% if current_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
-    </select>
-  </div>
+<h1 class="text-2xl font-semibold">{% if is_finance %}All expense reports{% else %}Team expense reports{% endif %}</h1>
+<p class="mb-4 text-sm text-slate-500">{% if is_finance %}As Finance you can see every submitted report.{% else %}Reports from everyone who reports to you, directly or further down the chain. Drafts are not shown until they are submitted.{% endif %}</p>
+<form class="mb-3 flex flex-wrap gap-2" method="get">
+  <select name="employee" class="select w-auto" onchange="this.form.submit()">
+    <option value="">Everyone</option>
+    {% for e in people %}<option value="{{ e.user_id }}" {% if current_employee == e.user_id|stringformat:"s" %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+  </select>
+  <select name="status" class="select w-auto" onchange="this.form.submit()">
+    <option value="">Any status</option>
+    {% for value, label in statuses %}<option value="{{ value }}" {% if current_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
 </form>
-<div class="card shadow-sm"><div class="table-responsive">
-<table class="table table-hover mb-0">
-  <thead class="table-light"><tr><th>Reference</th><th>Employee</th><th>Supervisor</th><th>Subsidiary</th><th>Date</th><th>Purpose</th><th class="text-end">Total</th><th>Status</th></tr></thead>
+<div class="card overflow-x-auto">
+<table class="table table-hover">
+  <thead><tr><th>Reference</th><th>Employee</th><th>Supervisor</th><th>Subsidiary</th><th>Date</th><th>Purpose</th><th class="text-right">Total</th><th>Status</th></tr></thead>
   <tbody>
   {% for report in reports %}
-  <tr onclick="location.href='{% url 'expenses:report_detail' report.pk %}'" style="cursor:pointer">
-    <td class="fw-semibold">{{ report.reference }}</td>
+  <tr onclick="location.href='{% url 'expenses:report_detail' report.pk %}'">
+    <td class="font-semibold">{{ report.reference }}</td>
     <td>{{ report.employee.name }}</td>
-    <td class="text-muted">{{ report.employee.supervisor.name|default:"–" }}</td>
+    <td class="text-slate-500">{{ report.employee.supervisor.name|default:"–" }}</td>
     <td>{{ report.subsidiary|default:report.employee.subsidiary }}</td>
-    <td>{{ report.tran_date }}</td>
+    <td class="whitespace-nowrap">{{ report.tran_date }}</td>
     <td>{{ report.purpose|truncatechars:50 }}</td>
-    <td class="text-end">{{ report.total|intcomma }} {{ report.currency|default:"" }}</td>
+    <td class="text-right whitespace-nowrap tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</td>
     <td>{% include "expenses/_status.html" %}</td>
   </tr>
-  {% empty %}<tr><td colspan="8" class="text-center text-muted py-4">No reports.</td></tr>
+  {% empty %}<tr><td colspan="8" class="py-8 text-center text-slate-500">No reports.</td></tr>
   {% endfor %}
   </tbody>
 </table>
-</div></div>
+</div>
 {% endblock %}

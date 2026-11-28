@@ -1,62 +1,68 @@
 {% load static %}<!doctype html>
-<html lang="en" data-bs-theme="light">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Expense Portal{% endblock %}</title>
-  <link href="{% static 'vendor/bootstrap/bootstrap.min.css' %}" rel="stylesheet">
+  <link href="{% static 'css/app.css' %}" rel="stylesheet">
   <link href="{% static 'vendor/bootstrap-icons/bootstrap-icons.min.css' %}" rel="stylesheet">
-  <style>
-    body { background: #f4f6f9; }
-    .navbar-brand i { color: #f2a900; }
-    .table td, .table th { vertical-align: middle; }
-    .line-card .form-label { font-size: .8rem; margin-bottom: .15rem; color: #555; }
-    .status-badge { font-size: .75rem; }
-  </style>
 </head>
-<body>
-<nav class="navbar navbar-expand-md navbar-dark bg-dark mb-4">
-  <div class="container">
-    <a class="navbar-brand" href="{% url 'expenses:report_list' %}"><i class="bi bi-receipt"></i> Expense Portal</a>
+<body class="min-h-screen">
+<nav class="mb-6 bg-slate-900">
+  <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+    <a href="{% url 'expenses:report_list' %}" class="flex items-center gap-2 text-lg font-semibold text-white hover:text-white">
+      <i class="bi bi-receipt text-amber-400"></i> Expense Portal
+    </a>
     {% if user.is_authenticated %}
-    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#nav"><span class="navbar-toggler-icon"></span></button>
-    <div class="collapse navbar-collapse" id="nav">
-      <ul class="navbar-nav me-auto">
-        <li class="nav-item"><a class="nav-link" href="{% url 'expenses:report_list' %}">My reports</a></li>
-        <li class="nav-item"><a class="nav-link" href="{% url 'expenses:approval_list' %}">Approvals
-          {% if approval_count %}<span class="badge bg-warning text-dark">{{ approval_count }}</span>{% endif %}</a></li>
-        {% if has_team %}<li class="nav-item"><a class="nav-link" href="{% url 'expenses:team_list' %}">Team reports</a></li>{% endif %}
-        {% if perms.expenses.sync_expensereport %}
-        <li class="nav-item"><a class="nav-link" href="{% url 'expenses:integration' %}">NetSuite integration</a></li>
+    <button type="button" class="ml-auto rounded-md p-2 text-slate-300 hover:bg-slate-800 md:hidden" data-toggle="#nav-menu" aria-label="Menu">
+      <i class="bi bi-list text-xl"></i>
+    </button>
+    <div id="nav-menu" class="hidden w-full flex-col gap-3 md:flex md:w-auto md:flex-1 md:flex-row md:items-center">
+      <div class="flex flex-col gap-1 md:flex-row">
+        {% with url=request.resolver_match.url_name %}
+        <a class="nav-link {% if url == 'report_list' %}active{% endif %}" href="{% url 'expenses:report_list' %}">My reports</a>
+        <a class="nav-link {% if url == 'approval_list' %}active{% endif %}" href="{% url 'expenses:approval_list' %}">Approvals
+          {% if approval_count %}<span class="badge ml-1 bg-amber-400 text-slate-900">{{ approval_count }}</span>{% endif %}</a>
+        {% if has_team %}<a class="nav-link {% if url == 'team_list' %}active{% endif %}" href="{% url 'expenses:team_list' %}">Team reports</a>{% endif %}
+        {% if perms.expenses.sync_expensereport %}<a class="nav-link {% if url == 'integration' %}active{% endif %}" href="{% url 'expenses:integration' %}">NetSuite integration</a>{% endif %}
+        {% if user.is_staff %}<a class="nav-link" href="{% url 'admin:index' %}">Admin</a>{% endif %}
+        {% endwith %}
+      </div>
+      <div class="flex flex-wrap items-center gap-2 md:ml-auto">
+        {% if netsuite_mode == "mock" %}<span class="badge badge-muted">NetSuite: mock mode</span>{% endif %}
+        <span class="text-sm text-slate-300">{{ active_employee.name|default:user.username }}</span>
+        {% if active_employee %}
+          {% if employee_choice_count > 1 %}
+          <a href="{% url 'expenses:select_employee' %}" class="btn btn-sm btn-warning" title="Switch subsidiary">
+            <i class="bi bi-building"></i> {{ active_employee.context_label }} <i class="bi bi-arrow-left-right"></i></a>
+          {% else %}
+          <span class="badge bg-slate-100 text-slate-800"><i class="bi bi-building mr-1"></i>{{ active_employee.context_label }}</span>
+          {% endif %}
         {% endif %}
-        {% if user.is_staff %}<li class="nav-item"><a class="nav-link" href="{% url 'admin:index' %}">Admin</a></li>{% endif %}
-      </ul>
-      <span class="navbar-text me-3 small">
-        {% if netsuite_mode == "mock" %}<span class="badge bg-secondary">NetSuite: mock mode</span>{% endif %}
-        {{ active_employee.name|default:user.username }}
-      </span>
-      {% if active_employee %}
-        {% if employee_choice_count > 1 %}
-        <a href="{% url 'expenses:select_employee' %}" class="btn btn-sm btn-warning me-2" title="Switch subsidiary">
-          <i class="bi bi-building"></i> {{ active_employee.context_label }} <i class="bi bi-arrow-left-right"></i></a>
-        {% else %}
-        <span class="badge text-bg-light me-2"><i class="bi bi-building"></i> {{ active_employee.context_label }}</span>
-        {% endif %}
-      {% endif %}
-      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="btn btn-outline-light btn-sm">Log out</button></form>
+        <form method="post" action="{% url 'logout' %}">{% csrf_token %}
+          <button class="btn btn-sm border-slate-500 text-slate-100 hover:bg-slate-800">Log out</button></form>
+      </div>
     </div>
     {% endif %}
   </div>
 </nav>
-<main class="container pb-5">
+<main class="mx-auto max-w-7xl px-4 pb-12">
   {% for message in messages %}
-  <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show">
-    {{ message }}<button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+  <div class="alert alert-{{ message.tags }}" role="alert">
+    <div class="flex-1">{{ message }}</div>
+    <button type="button" class="text-current opacity-60 hover:opacity-100" data-dismiss aria-label="Close"><i class="bi bi-x-lg"></i></button>
   </div>
   {% endfor %}
   {% block content %}{% endblock %}
 </main>
-<script src="{% static 'vendor/bootstrap/bootstrap.bundle.min.js' %}"></script>
+<script>
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-toggle]');
+    if (t) document.querySelector(t.dataset.toggle).classList.toggle('hidden');
+    const d = e.target.closest('[data-dismiss]');
+    if (d) d.closest('.alert').remove();
+  });
+</script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -23,8 +23,14 @@ SuiteTalk REST Web Services.
   employee records. All of those records link to one portal login. After logging in,
   the person picks which subsidiary to work in, and can switch from the top bar at any
   time. (See [Multi-subsidiary employees](#multi-subsidiary-employees).)
-* Expense reports with multiple lines: category, date, foreign currency and exchange
-  rate, department/class/location, and a receipt upload (PDF/PNG/JPG).
+* Expense reports entered in a **NetSuite-style Expenses sublist**: an inline-editable
+  grid with line numbers, a running total, and Add / Copy previous / Remove buttons.
+  Pressing Enter on the last line adds another. Each line has a date, category, memo,
+  currency, foreign amount, exchange rate and receipt (PDF/PNG/JPG).
+* **Subsidiary, department, class and location are read-only.** They always come from
+  the employee record and apply to every line. They are applied again on every save
+  and submit, so changes synced from NetSuite are picked up and nothing typed into
+  the form can override them.
 * Workflow: **Draft → Pending approval → Approved → Posted to NetSuite**. The approver
   can also reject a report with a reason, and the employee can then fix it and
   resubmit.
@@ -185,8 +191,26 @@ config/              Django settings & URLs
 expenses/            models, approval workflow (services.py), views, forms, templates, tests
 netsuite/            auth.py (OAuth2/TBA), client.py (REST + SuiteQL + mock), sync.py (mapping, push, pull)
 netsuite_scripts/    SuiteScript 2.1 RESTlet for receipt upload
-static/vendor/       Bootstrap 5 + icons (bundled, no CDN required)
+static/src/app.css   Tailwind CSS source (component classes + sublist styles)
+static/css/app.css   compiled Tailwind CSS, committed
+static/vendor/       Bootstrap Icons font (bundled, no CDN required)
 ```
+
+## Styling (Tailwind CSS)
+The UI uses **Tailwind CSS v4**.
+* `static/css/app.css` is compiled and committed, so running the app does **not** need
+  Node.js.
+* Reusable classes such as `.btn`, `.input`, `.card`, `.badge-*` and the `.sublist-*`
+  grid are defined in `static/src/app.css`. Django form widgets get `.input` / `.select`
+  from `expenses/forms.py`.
+
+After changing templates or `static/src/app.css`, rebuild the CSS (Node.js 20+):
+```bash
+npm install
+npm run build:css      # or: npm run watch:css while developing
+```
+Commit the updated `static/css/app.css`. Tailwind only generates classes it finds in
+`templates/`, `expenses/templates/` and `expenses/forms.py`.
 
 ## Production notes
 

@@ -150,6 +150,18 @@ class ExpenseReport(models.Model):
     def __str__(self):
         return f"ER-{self.pk} {self.employee} {self.tran_date}"
 
+    def apply_employee_segments(self):
+        """
+        Subsidiary, department, class and location always follow the employee
+        record; users cannot change them. Called whenever an editable report is
+        saved or submitted, so changes synced from NetSuite are picked up.
+        """
+        emp = self.employee
+        self.subsidiary = emp.subsidiary
+        self.department = emp.department
+        self.ns_class = emp.ns_class
+        self.location = emp.location
+
     @property
     def reference(self):
         return self.ns_tran_id or f"ER-{self.pk:05d}"
@@ -189,9 +201,8 @@ class ExpenseLine(models.Model):
         max_digits=18, decimal_places=8, default=Decimal("1"), validators=[MinValueValidator(Decimal("0.00000001"))]
     )
     memo = models.CharField(max_length=999, blank=True)
-    department = models.ForeignKey(Department, null=True, blank=True, on_delete=models.PROTECT)
-    ns_class = models.ForeignKey(NsClass, null=True, blank=True, on_delete=models.PROTECT, verbose_name="class")
-    location = models.ForeignKey(Location, null=True, blank=True, on_delete=models.PROTECT)
+    # Department / class / location are not stored per line: every line uses the
+    # report header values, which come from the employee record.
     receipt = models.FileField(
         upload_to=receipt_upload_to,
         blank=True,
@@ -204,6 +215,13 @@ class ExpenseLine(models.Model):
 
     def __str__(self):
         return f"{self.category} {self.amount} {self.currency}"
+
+    @property
+    def receipt_filename(self) -> str:
+        """Original file name, without the storage folder and random prefix."""
+        if not self.receipt:
+            return ""
+        return self.receipt.name.rsplit("/", 1)[-1].split("_", 1)[-1]
 
     @property
     def base_amount(self) -> Decimal:

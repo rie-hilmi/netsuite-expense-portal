@@ -1,22 +1,22 @@
-<div class="card line-card mb-2 {% if line.errors %}border-danger{% endif %}" data-line>
-  <div class="card-body py-2">
-    {{ line.id }}
-    {% if line.non_field_errors %}<div class="text-danger small">{{ line.non_field_errors }}</div>{% endif %}
-    <div class="row g-2">
-      <div class="col-6 col-md-2"><label class="form-label">Date</label>{{ line.expense_date }}</div>
-      <div class="col-6 col-md-3"><label class="form-label">Category</label>{{ line.category }}{{ line.category.errors }}</div>
-      <div class="col-12 col-md-3"><label class="form-label">Description</label>{{ line.memo }}</div>
-      <div class="col-4 col-md-1"><label class="form-label">Currency</label>{{ line.currency }}</div>
-      <div class="col-4 col-md-2"><label class="form-label">Amount</label>{{ line.amount }}<div class="text-danger small">{{ line.amount.errors|striptags }}</div></div>
-      <div class="col-4 col-md-1"><label class="form-label">Rate</label>{{ line.exchange_rate }}</div>
-      <div class="col-6 col-md-2"><label class="form-label">Department</label>{{ line.department }}</div>
-      <div class="col-6 col-md-2"><label class="form-label">Class</label>{{ line.ns_class }}</div>
-      <div class="col-6 col-md-2"><label class="form-label">Location</label>{{ line.location }}</div>
-      <div class="col-12 col-md-5"><label class="form-label">Receipt</label>{{ line.receipt }}<div class="text-danger small">{{ line.receipt.errors|striptags }}</div></div>
-      <div class="col-6 col-md-1 d-flex align-items-end">
-        {% if line.instance.pk %}<div class="form-check"><label class="form-check-label small">{{ line.DELETE }} Remove</label></div>
-        {% else %}<button type="button" class="btn btn-sm btn-outline-danger" data-remove><i class="bi bi-trash"></i></button>{% endif %}
-      </div>
-    </div>
-  </div>
-</div>
+{% comment %}One editable row of the Expenses sublist.{% endcomment %}
+<tr data-line class="{% if line.errors %}has-error{% endif %}">
+  <td class="ln">{{ line.id }}<span data-ln></span></td>
+  <td>{{ line.expense_date }}{% if line.expense_date.errors %}<div class="cell-err">{{ line.expense_date.errors|striptags }}</div>{% endif %}</td>
+  <td>{{ line.category }}{% if line.category.errors %}<div class="cell-err">{{ line.category.errors|striptags }}</div>{% endif %}</td>
+  <td>{{ line.memo }}</td>
+  <td>{{ line.currency }}{% if line.currency.errors %}<div class="cell-err">{{ line.currency.errors|striptags }}</div>{% endif %}</td>
+  <td>{{ line.amount }}{% if line.amount.errors %}<div class="cell-err">{{ line.amount.errors|striptags }}</div>{% endif %}</td>
+  <td>{{ line.exchange_rate }}{% if line.exchange_rate.errors %}<div class="cell-err">{{ line.exchange_rate.errors|striptags }}</div>{% endif %}</td>
+  <td class="num" data-base>0.00</td>
+  <td class="receipt-cell">
+    <input type="file" name="{{ line.receipt.html_name }}" id="{{ line.receipt.id_for_label }}" accept=".pdf,.png,.jpg,.jpeg" class="sr-only" data-file>
+    <label for="{{ line.receipt.id_for_label }}" class="sublist-btn attach" title="Attach receipt"><i class="bi bi-paperclip"></i></label>
+    <span class="file-name" data-file-name>{% if line.instance.receipt %}<a href="{% url 'expenses:receipt_download' line.instance.pk %}" target="_blank" title="{{ line.instance.receipt_filename }}">{{ line.instance.receipt_filename }}</a>{% else %}<span class="text-slate-400">None</span>{% endif %}</span>
+    {% if line.receipt.errors %}<div class="cell-err">{{ line.receipt.errors|striptags }}</div>{% endif %}
+  </td>
+  <td class="text-center">
+    <span class="hidden">{{ line.DELETE }}</span>
+    <button type="button" class="btn-remove" data-remove title="Remove line"><i class="bi bi-x-lg"></i></button>
+  </td>
+</tr>
+{% if line.non_field_errors %}<tr class="row-err"><td></td><td colspan="9">{{ line.non_field_errors|striptags }}</td></tr>{% endif %}

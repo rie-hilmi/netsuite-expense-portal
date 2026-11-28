@@ -1,1 +1,1 @@
-{% with s=report.status %}<span class="badge status-badge {% if s == 'draft' %}bg-secondary{% elif s == 'submitted' %}bg-warning text-dark{% elif s == 'rejected' %}bg-danger{% elif s == 'approved' %}bg-info text-dark{% elif s == 'synced' %}bg-success{% else %}bg-danger{% endif %}">{{ report.get_status_display }}</span>{% endwith %}
+<span class="badge badge-{{ report.status }}">{{ report.get_status_display }}</span>

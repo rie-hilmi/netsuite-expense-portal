@@ -229,7 +229,7 @@ class SubsidiaryContextTests(BaseCase):
         self.assertRedirects(resp, reverse("expenses:report_create"))
         resp = self.client.get(reverse("expenses:report_create"))
         self.assertContains(resp, "Indonesia Operations")
-        self.assertEqual(resp.context["formset"].forms[0].fields["currency"].initial,
+        self.assertEqual(resp.context["formset"].empty_form.fields["currency"].initial,
                          Currency.objects.get(symbol="IDR").pk)
         # A report in the parent subsidiary is not listed while working in Indonesia
         parent_report = self.make_report()
@@ -364,3 +364,59 @@ class HierarchyVisibilityTests(BaseCase):
         self.assertFalse(self.client.get(reverse("expenses:team_list")).context["reports"].exists())
         self.assertEqual(self.client.get(line.receipt.url).status_code, 404)  # media is never served directly
         line.receipt.delete()
+
+
+class SegmentsFollowEmployeeTests(BaseCase):
+    def form_data(self, **extra):
+        return {
+            "tran_date": "2026-11-20", "purpose": "Segments",
+            "lines-TOTAL_FORMS": "1", "lines-INITIAL_FORMS": "0", "lines-MIN_NUM_FORMS": "0", "lines-MAX_NUM_FORMS": "1000",
+            "lines-0-expense_date": "2026-11-19", "lines-0-category": self.meals.pk, "lines-0-memo": "Lunch",
+            "lines-0-currency": self.usd.pk, "lines-0-amount": "10", "lines-0-exchange_rate": "1",
+            **extra,
+        }
+
+    def login_as_parent(self):
+        self.client.post(reverse("login"), {"username": "sam", "password": "pw"})
+        self.client.post(reverse("expenses:select_employee"), {"employee": self.employee.pk})
+
+    def test_header_segments_come_from_employee_and_cannot_be_overridden(self):
+        from .models import Department, Location, NsClass
+        self.login_as_parent()
+        other_dept = Department.objects.exclude(pk=self.employee.department_id).first()
+        other_loc = Location.objects.exclude(pk=self.employee.location_id).first()
+        other_cls = NsClass.objects.exclude(pk=self.employee.ns_class_id).first()
+        self.client.post(reverse("expenses:report_create"), self.form_data(
+            department=other_dept.pk, ns_class=other_cls.pk, location=other_loc.pk,
+            **{"lines-0-department": other_dept.pk},
+        ))
+        report = ExpenseReport.objects.get(purpose="Segments")
+        self.assertEqual((report.subsidiary, report.department, report.ns_class, report.location),
+                         (self.employee.subsidiary, self.employee.department,
+                          self.employee.ns_class, self.employee.location))
+
+    def test_form_shows_segments_disabled_and_lines_have_none(self):
+        self.login_as_parent()
+        resp = self.client.get(reverse("expenses:report_create"))
+        self.assertNotIn("department", resp.context["form"].fields)
+        self.assertNotIn("department", resp.context["formset"].empty_form.fields)
+        self.assertContains(resp, f'value="{self.employee.department}" disabled')
+
+    def test_employee_record_changes_are_picked_up_on_save_and_submit(self):
+        from .models import Department
+        report = self.make_report()
+        new_dept = Department.objects.exclude(pk=self.employee.department_id).first()
+        self.employee.department = new_dept  # e.g. changed in NetSuite, then synced
+        self.employee.save()
+        services.submit(report, self.emp_user)
+        report.refresh_from_db()
+        self.assertEqual(report.department, new_dept)
+
+    def test_every_netsuite_line_carries_header_segments(self):
+        report = self.make_report()
+        report.apply_employee_segments()
+        report.save()
+        for item in build_expense_report_payload(report)["expense"]["items"]:
+            self.assertEqual(item["department"], {"id": self.employee.department.ns_id})
+            self.assertEqual(item["class"], {"id": self.employee.ns_class.ns_id})
+            self.assertEqual(item["location"], {"id": self.employee.location.ns_id})

@@ -90,10 +90,8 @@ def report_edit(request, pk=None):
             messages.warning(request, "This report can no longer be edited.")
             return redirect("expenses:report_detail", pk=pk)
     else:
-        report = ExpenseReport(
-            employee=emp, subsidiary=emp.subsidiary, department=emp.department,
-            ns_class=emp.ns_class, location=emp.location,
-        )
+        report = ExpenseReport(employee=emp)
+    report.apply_employee_segments()
 
     form = ExpenseReportForm(request.POST or None, instance=report)
     formset = ExpenseLineFormSet(
@@ -102,7 +100,9 @@ def report_edit(request, pk=None):
     )
     if request.method == "POST" and form.is_valid() and formset.is_valid():
         with transaction.atomic():
-            report = form.save()
+            report = form.save(commit=False)
+            report.apply_employee_segments()
+            report.save()
             formset.instance = report
             formset.save()
         if "submit" in request.POST:
@@ -260,4 +260,4 @@ def receipt_download(request, line_id):
     line = get_object_or_404(ExpenseLine.objects.select_related("report"), pk=line_id)
     if not services.visible_reports(request.user).filter(pk=line.report_id).exists() or not line.receipt:
         raise Http404
-    return FileResponse(line.receipt.open("rb"), filename=line.receipt.name.rsplit("/", 1)[-1])
+    return FileResponse(line.receipt.open("rb"), filename=line.receipt_filename)

@@ -1,22 +1,22 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3">
-  <h1 class="h3 mb-0">NetSuite integration</h1>
-  <form method="post">{% csrf_token %}<button class="btn btn-outline-primary"><i class="bi bi-arrow-repeat"></i> Refresh reference data</button></form>
+<div class="mb-2 flex flex-wrap items-center justify-between gap-3">
+  <h1 class="text-2xl font-semibold">NetSuite integration</h1>
+  <form method="post">{% csrf_token %}<button class="btn btn-secondary"><i class="bi bi-arrow-repeat"></i> Refresh reference data</button></form>
 </div>
-<p class="text-muted">Connection mode: <strong>{{ netsuite_mode }}</strong>. Employees, expense categories, currencies and segments come from NetSuite; approved reports are pushed back as Expense Report transactions.</p>
-<div class="row g-3">
-  <div class="col-md-6"><div class="card shadow-sm h-100"><div class="card-header">Failed ({{ failed|length }})</div>
-    <ul class="list-group list-group-flush">{% for r in failed %}<li class="list-group-item small"><a href="{% url 'expenses:report_detail' r.pk %}">{{ r.reference }}</a> {{ r.employee.name }} – <span class="text-danger">{{ r.last_sync_error|truncatechars:120 }}</span></li>{% empty %}<li class="list-group-item text-muted small">None</li>{% endfor %}</ul>
-  </div></div>
-  <div class="col-md-6"><div class="card shadow-sm h-100"><div class="card-header">Queued ({{ queued|length }})</div>
-    <ul class="list-group list-group-flush">{% for r in queued %}<li class="list-group-item small"><a href="{% url 'expenses:report_detail' r.pk %}">{{ r.reference }}</a> {{ r.employee.name }}</li>{% empty %}<li class="list-group-item text-muted small">None</li>{% endfor %}</ul>
-  </div></div>
+<p class="mb-4 text-sm text-slate-500">Connection mode: <strong>{{ netsuite_mode }}</strong>. Employees, expense categories, currencies and segments come from NetSuite; approved reports are pushed back as Expense Report transactions.</p>
+<div class="grid gap-4 md:grid-cols-2">
+  <div class="card"><div class="card-header">Failed ({{ failed|length }})</div>
+    <ul class="divide-y divide-slate-100 text-sm">{% for r in failed %}<li class="px-4 py-2"><a href="{% url 'expenses:report_detail' r.pk %}">{{ r.reference }}</a> {{ r.employee.name }} – <span class="text-red-600">{{ r.last_sync_error|truncatechars:120 }}</span></li>{% empty %}<li class="px-4 py-2 text-slate-500">None</li>{% endfor %}</ul>
+  </div>
+  <div class="card"><div class="card-header">Queued ({{ queued|length }})</div>
+    <ul class="divide-y divide-slate-100 text-sm">{% for r in queued %}<li class="px-4 py-2"><a href="{% url 'expenses:report_detail' r.pk %}">{{ r.reference }}</a> {{ r.employee.name }}</li>{% empty %}<li class="px-4 py-2 text-slate-500">None</li>{% endfor %}</ul>
+  </div>
 </div>
-<h2 class="h5 mt-4">Recent activity</h2>
-<div class="card shadow-sm"><div class="table-responsive"><table class="table table-sm mb-0 small">
-  <thead class="table-light"><tr><th>When</th><th>Type</th><th>Report</th><th>Result</th></tr></thead>
-  <tbody>{% for log in logs %}<tr><td>{{ log.created_at }}</td><td>{{ log.get_kind_display }}</td><td>{% if log.report %}<a href="{% url 'expenses:report_detail' log.report_id %}">{{ log.report.reference }}</a>{% endif %}</td>
-  <td><i class="bi {% if log.success %}bi-check-circle text-success{% else %}bi-x-circle text-danger{% endif %}"></i> {{ log.message|truncatechars:160 }}</td></tr>{% empty %}<tr><td colspan="4" class="text-muted text-center">No activity yet.</td></tr>{% endfor %}</tbody>
-</table></div></div>
+<h2 class="mt-6 mb-2 text-lg font-semibold">Recent activity</h2>
+<div class="card overflow-x-auto"><table class="table text-xs">
+  <thead><tr><th>When</th><th>Type</th><th>Report</th><th>Result</th></tr></thead>
+  <tbody>{% for log in logs %}<tr><td class="whitespace-nowrap">{{ log.created_at }}</td><td>{{ log.get_kind_display }}</td><td>{% if log.report %}<a href="{% url 'expenses:report_detail' log.report_id %}">{{ log.report.reference }}</a>{% endif %}</td>
+  <td><i class="bi {% if log.success %}bi-check-circle text-emerald-600{% else %}bi-x-circle text-red-600{% endif %}"></i> {{ log.message|truncatechars:160 }}</td></tr>{% empty %}<tr><td colspan="4" class="py-6 text-center text-slate-500">No activity yet.</td></tr>{% endfor %}</tbody>
+</table></div>
 {% endblock %}

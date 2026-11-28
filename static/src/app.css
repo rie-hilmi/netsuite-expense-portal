@@ -1,0 +1,119 @@
+/*
+ * Tailwind CSS source for the Expense Portal.
+ * Compiled to static/css/app.css (committed, so running the app needs no Node.js).
+ * Rebuild after changing templates:  see README → "Styling (Tailwind CSS)".
+ */
+@import "tailwindcss" source(none);
+@source "../../templates";
+@source "../../expenses/templates";
+@source "../../expenses/forms.py";
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --color-brand-50: #eef4fb;
+  --color-brand-100: #d7e4f4;
+  --color-brand-500: #4a6fa5;
+  --color-brand-600: #3d5e8f;
+  --color-brand-700: #324e78;
+}
+
+@layer base {
+  body { @apply bg-slate-100 text-slate-800 antialiased; }
+  h1, h2, h3 { @apply text-slate-900; }
+  a { @apply text-brand-600 hover:text-brand-700; }
+}
+
+@layer components {
+  /* Buttons */
+  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-transparent px-3.5 py-2 text-sm font-medium
+                whitespace-nowrap transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1
+                disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer; }
+  .btn-sm { @apply px-2.5 py-1 text-xs; }
+  .btn-primary { @apply bg-brand-600 text-white hover:bg-brand-700 hover:text-white; }
+  .btn-secondary { @apply border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900; }
+  .btn-success { @apply bg-emerald-600 text-white hover:bg-emerald-700; }
+  .btn-danger { @apply border-red-300 bg-white text-red-700 hover:bg-red-50; }
+  .btn-warning { @apply bg-amber-400 text-slate-900 hover:bg-amber-300 hover:text-slate-900; }
+  .btn-link { @apply text-brand-600 underline-offset-2 hover:underline; }
+
+  /* Form controls */
+  .label { @apply mb-1 block text-sm font-medium text-slate-700; }
+  .input, .select { @apply block w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 shadow-xs
+                           placeholder:text-slate-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30 focus:outline-none
+                           disabled:bg-slate-100 disabled:text-slate-600; }
+  .select { @apply pr-8; }
+  .field-error { @apply mt-1 text-xs text-red-600; }
+
+  /* Surfaces */
+  .card { @apply rounded-lg border border-slate-200 bg-white shadow-sm; }
+  .card-body { @apply p-4 sm:p-5; }
+  .card-header { @apply border-b border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700; }
+  .stat-label { @apply text-xs font-medium tracking-wide text-slate-500 uppercase; }
+
+  /* Tables */
+  .table { @apply w-full text-left text-sm; }
+  .table thead th { @apply border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold tracking-wide whitespace-nowrap text-slate-600 uppercase; }
+  .table tbody td { @apply border-b border-slate-100 px-3 py-2.5 align-middle; }
+  .table tbody tr:last-child td { @apply border-b-0; }
+  .table-hover tbody tr { @apply cursor-pointer hover:bg-brand-50; }
+
+  /* Badges */
+  .badge { @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap; }
+  .badge-draft { @apply bg-slate-200 text-slate-700; }
+  .badge-submitted { @apply bg-amber-100 text-amber-800; }
+  .badge-rejected, .badge-sync_failed { @apply bg-red-100 text-red-700; }
+  .badge-approved { @apply bg-sky-100 text-sky-800; }
+  .badge-synced { @apply bg-emerald-100 text-emerald-800; }
+  .badge-muted { @apply bg-slate-700 text-slate-200; }
+
+  /* Alerts (Django message tags: debug, info, success, warning, error) */
+  .alert { @apply mb-4 flex items-start gap-3 rounded-md border px-4 py-3 text-sm; }
+  .alert-info, .alert-debug { @apply border-sky-200 bg-sky-50 text-sky-900; }
+  .alert-success { @apply border-emerald-200 bg-emerald-50 text-emerald-900; }
+  .alert-warning { @apply border-amber-200 bg-amber-50 text-amber-900; }
+  .alert-error { @apply border-red-200 bg-red-50 text-red-900; }
+
+  .nav-link { @apply rounded-md px-3 py-2 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white; }
+  .nav-link.active { @apply bg-slate-800 text-white; }
+
+  .filter-pill { @apply rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50; }
+  .filter-pill.active { @apply border-slate-800 bg-slate-800 text-white hover:bg-slate-700 hover:text-white; }
+}
+
+/* ------------------------------------------------------------------------
+ * Expenses sublist: dense, inline-editable grid in the style of a
+ * NetSuite transaction sublist.
+ * ---------------------------------------------------------------------- */
+@layer components {
+  .sublist-tab { @apply inline-block rounded-t border border-b-0 border-[#c3cbd6] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#2f3b4c]; }
+  .sublist-body { @apply border border-[#c3cbd6] bg-white; }
+  .sublist-scroll { @apply relative overflow-x-auto; }  /* relative: keeps the sr-only file inputs inside the scroll box */
+  .sublist-table { @apply w-full min-w-[980px] border-collapse text-[13px]; }
+  .sublist-table thead th { @apply border-r border-b border-r-[#d3d9e2] border-b-[#c3cbd6] bg-[#e4e9f0] px-1.5 py-1.5 text-left text-[11px]
+                                   font-bold tracking-wide whitespace-nowrap text-[#2f3b4c] uppercase last:border-r-0; }
+  .sublist-table thead th.num { @apply text-right; }
+  .sublist-table .req { @apply text-red-600; }
+  .sublist-table tbody td { @apply border-r border-b border-r-[#eef1f5] border-b-[#e3e7ed] p-0.5 align-top; }
+  .sublist-table tbody tr[data-line]:nth-of-type(even) { @apply bg-[#f6f8fb]; }
+  .sublist-table tbody tr[data-line].current { @apply bg-[#fff6cc]; }
+  .sublist-table tbody tr.has-error { @apply bg-red-50; }
+  .sublist-table .ln { @apply w-9 pt-2 text-center text-slate-500; }
+  .sublist-table td.num { @apply px-2 pt-2 text-right whitespace-nowrap tabular-nums; }
+  .sublist-table .input, .sublist-table .select {
+    @apply min-h-7 rounded-sm border-transparent bg-transparent px-1.5 py-1 text-[13px] shadow-none; }
+  .sublist-table tr:hover :is(.input, .select), .sublist-table tr.current :is(.input, .select) { @apply border-[#c3cbd6] bg-white; }
+  .sublist-table :is(.input, .select):focus { @apply border-brand-500 bg-white ring-1 ring-brand-500; }
+  .sublist-table input[type=number] { @apply text-right; }
+  .sublist-table .cell-err { @apply px-1.5 pb-0.5 text-[11px] text-red-600; }
+  .sublist-table tr.row-err td { @apply bg-red-50 px-2 py-1 text-xs text-red-600; }
+  .sublist-table .receipt-cell { @apply pt-1 whitespace-nowrap; }
+  .sublist-table .file-name { @apply inline-block max-w-28 truncate align-middle text-xs; }
+  .sublist-table tfoot td { @apply border-t border-[#c3cbd6] bg-[#e4e9f0] px-2 py-1.5 font-bold; }
+  .sublist-buttons { @apply flex flex-wrap items-center gap-1.5 border-t border-[#c3cbd6] bg-[#fafbfc] p-2; }
+  .sublist-btn { @apply inline-flex cursor-pointer items-center gap-1 rounded-[3px] border border-[#a9b3c0] bg-linear-to-b from-[#fdfdfe] to-[#e6eaf0]
+                        px-3 py-[3px] text-xs font-semibold text-[#2f3b4c] hover:from-white hover:to-[#dfe5ed]; }
+  .sublist-btn.primary { @apply border-[#3f5f8c] from-[#5f82b5] to-[#45679a] text-white hover:from-[#6a8cc0] hover:to-[#4a6ea3]; }
+  .sublist-btn.attach { @apply px-1.5 py-px; }
+  .btn-remove { @apply cursor-pointer px-1.5 py-1 text-slate-400 hover:text-red-600; }
+  input[data-file]:focus-visible + .sublist-btn { @apply ring-2 ring-brand-500; }
+}

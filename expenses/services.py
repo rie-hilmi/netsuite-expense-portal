@@ -101,6 +101,7 @@ def submit(report: ExpenseReport, user):
         raise ValidationError(
             "A receipt is required for: " + ", ".join(f"{l.category} on {l.expense_date}" for l in missing)
         )
+    report.apply_employee_segments()
     report.status = S.SUBMITTED
     report.submitted_at = timezone.now()
     report.rejection_reason = ""

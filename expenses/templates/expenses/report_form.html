@@ -1,28 +1,60 @@
 {% extends "base.html" %}
 {% block content %}
-<h1 class="h3 mb-3">{% if report.pk %}Edit {{ report.reference }}{% else %}New expense report{% endif %}</h1>
-{% if report.rejection_reason %}<div class="alert alert-danger"><strong>Returned by approver:</strong> {{ report.rejection_reason }}</div>{% endif %}
+<h1 class="mb-4 text-2xl font-semibold">{% if report.pk %}Edit {{ report.reference }}{% else %}New expense report{% endif %}</h1>
+{% if report.rejection_reason %}<div class="alert alert-error"><div><strong>Returned by approver:</strong> {{ report.rejection_reason }}</div></div>{% endif %}
 <form method="post" enctype="multipart/form-data" novalidate>{% csrf_token %}
-  <div class="card shadow-sm mb-3"><div class="card-body">
-    {{ form.non_field_errors }}
-    <div class="row g-3">
-      <div class="col-md-2"><label class="form-label">Date</label>{{ form.tran_date }}{{ form.tran_date.errors }}</div>
-      <div class="col-md-10"><label class="form-label">Purpose</label>{{ form.purpose }}<div class="text-danger small">{{ form.purpose.errors|striptags }}</div></div>
-      <div class="col-md-4"><label class="form-label">Department</label>{{ form.department }}</div>
-      <div class="col-md-4"><label class="form-label">Class</label>{{ form.ns_class }}</div>
-      <div class="col-md-4"><label class="form-label">Location</label>{{ form.location }}</div>
+  <div class="card card-body mb-5">
+    {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
+    <div class="grid gap-4 md:grid-cols-12">
+      <div class="md:col-span-3 lg:col-span-2"><label class="label" for="{{ form.tran_date.id_for_label }}">Date <span class="text-red-600">*</span></label>{{ form.tran_date }}{% if form.tran_date.errors %}<div class="field-error">{{ form.tran_date.errors|striptags }}</div>{% endif %}</div>
+      <div class="md:col-span-9 lg:col-span-10"><label class="label" for="{{ form.purpose.id_for_label }}">Purpose <span class="text-red-600">*</span></label>{{ form.purpose }}{% if form.purpose.errors %}<div class="field-error">{{ form.purpose.errors|striptags }}</div>{% endif %}</div>
+      <div class="md:col-span-3"><label class="label">Subsidiary</label><input class="input" value="{{ report.subsidiary|default:'–' }}" disabled></div>
+      <div class="md:col-span-3"><label class="label">Department</label><input class="input" value="{{ report.department|default:'–' }}" disabled></div>
+      <div class="md:col-span-3"><label class="label">Class</label><input class="input" value="{{ report.ns_class|default:'–' }}" disabled></div>
+      <div class="md:col-span-3"><label class="label">Location</label><input class="input" value="{{ report.location|default:'–' }}" disabled></div>
     </div>
-    <div class="small text-muted mt-2">Employee: {{ report.employee.name }} · Subsidiary: {{ report.subsidiary|default:"–" }}</div>
-  </div></div>
+    <p class="mt-3 text-xs text-slate-500"><i class="bi bi-lock"></i> Employee: {{ report.employee.name }}. Subsidiary, department, class and location come from your NetSuite employee record and apply to every line.</p>
+  </div>
 
-  <h2 class="h5">Expenses</h2>
   {{ formset.management_form }}
-  {% if formset.non_form_errors %}<div class="alert alert-danger">{{ formset.non_form_errors }}</div>{% endif %}
-  <div id="lines">{% for line in formset %}{% include "expenses/_line_form.html" %}{% endfor %}</div>
-  <template id="empty-line">{% with line=formset.empty_form %}{% include "expenses/_line_form.html" %}{% endwith %}</template>
-  <button type="button" class="btn btn-outline-primary btn-sm mb-4" id="add-line"><i class="bi bi-plus"></i> Add expense line</button>
+  {% if formset.non_form_errors %}<div class="alert alert-error">{{ formset.non_form_errors }}</div>{% endif %}
 
-  <div class="d-flex gap-2">
+  <div class="mb-6 min-w-0">
+    <span class="sublist-tab">Expenses <span class="font-normal text-slate-500" id="line-count"></span></span>
+    <div class="sublist-body">
+      <div class="sublist-scroll">
+        <table class="sublist-table">
+          <thead>
+            <tr>
+              <th class="ln">#</th>
+              <th class="w-[135px]">Date <span class="req">*</span></th>
+              <th class="w-[155px]">Category <span class="req">*</span></th>
+              <th class="min-w-36">Memo</th>
+              <th class="w-[85px]">Currency <span class="req">*</span></th>
+              <th class="num w-[110px]">Foreign amount <span class="req">*</span></th>
+              <th class="num w-[85px]">Rate</th>
+              <th class="num w-[110px]">Amount{% if report.currency %} ({{ report.currency }}){% endif %}</th>
+              <th class="w-[165px]">Receipt</th>
+              <th class="w-8"></th>
+            </tr>
+          </thead>
+          <tbody id="lines">{% for line in formset %}{% include "expenses/_line_form.html" %}{% endfor %}</tbody>
+          <tfoot>
+            <tr><td colspan="7" class="text-right">Total</td><td class="text-right tabular-nums" id="sublist-total">0.00</td><td colspan="2"></td></tr>
+          </tfoot>
+        </table>
+      </div>
+      <div class="sublist-buttons">
+        <button type="button" class="sublist-btn primary" id="add-line"><i class="bi bi-plus-lg"></i> Add</button>
+        <button type="button" class="sublist-btn" id="copy-line" title="Copy the selected line"><i class="bi bi-files"></i> Copy previous</button>
+        <button type="button" class="sublist-btn" id="remove-line" title="Remove the selected line"><i class="bi bi-dash-lg"></i> Remove</button>
+        <span class="ml-auto hidden text-xs text-slate-500 sm:inline">Tip: press Enter on the last line to add another.</span>
+      </div>
+    </div>
+  </div>
+  <template id="empty-line">{% with line=formset.empty_form %}{% include "expenses/_line_form.html" %}{% endwith %}</template>
+
+  <div class="flex flex-wrap items-center gap-2">
     <button name="save" class="btn btn-secondary">Save draft</button>
     <button name="submit" class="btn btn-primary">Save &amp; submit for approval</button>
     <a href="{% if report.pk %}{% url 'expenses:report_detail' report.pk %}{% else %}{% url 'expenses:report_list' %}{% endif %}" class="btn btn-link">Cancel</a>
@@ -33,20 +65,77 @@
 <script>
 (() => {
   const total = document.getElementById('id_lines-TOTAL_FORMS');
-  const lines = document.getElementById('lines');
-  document.getElementById('add-line').addEventListener('click', () => {
+  const tbody = document.getElementById('lines');
+  const fmt = (n) => n.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const rows = () => [...tbody.querySelectorAll('tr[data-line]')].filter(r => r.style.display !== 'none');
+  let current = null;
+
+  function select(row) {
+    if (current) current.classList.remove('current');
+    current = row || null;
+    if (current) current.classList.add('current');
+  }
+  function recalc() {
+    let sum = 0;
+    rows().forEach((row, i) => {
+      row.querySelector('[data-ln]').textContent = i + 1;
+      const amt = parseFloat(row.querySelector('input[name$="-amount"]').value) || 0;
+      const rate = parseFloat(row.querySelector('input[name$="-exchange_rate"]').value) || 0;
+      const base = Math.round(amt * rate * 100) / 100;
+      row.querySelector('[data-base]').textContent = fmt(base);
+      sum += base;
+    });
+    document.getElementById('sublist-total').textContent = fmt(sum);
+    const n = rows().length;
+    document.getElementById('line-count').textContent = `(${n})`;
+  }
+  function addLine(copyFrom) {
     const html = document.getElementById('empty-line').innerHTML.replace(/__prefix__/g, total.value);
-    lines.insertAdjacentHTML('beforeend', html);
+    tbody.insertAdjacentHTML('beforeend', html);
     total.value = Number(total.value) + 1;
-  });
-  lines.addEventListener('click', (e) => {
+    const row = rows().at(-1);
+    if (copyFrom) {
+      ['expense_date', 'category', 'memo', 'currency', 'exchange_rate'].forEach(f => {
+        const src = copyFrom.querySelector(`[name$="-${f}"]`), dst = row.querySelector(`[name$="-${f}"]`);
+        if (src && dst) dst.value = src.value;
+      });
+    }
+    select(row); recalc();
+    row.querySelector(copyFrom ? 'input[name$="-amount"]' : 'input[name$="-expense_date"]').focus();
+  }
+  function removeLine(row) {
+    if (!row) return;
+    // Mark for deletion so the formset skips (or deletes) it, then hide it.
+    const del = row.querySelector('input[name$="-DELETE"]');
+    if (del) del.checked = true;
+    row.style.display = 'none';
+    const err = row.nextElementSibling;
+    if (err && err.classList.contains('row-err')) err.style.display = 'none';
+    select(rows().at(-1)); recalc();
+  }
+
+  document.getElementById('add-line').addEventListener('click', () => addLine());
+  document.getElementById('copy-line').addEventListener('click', () => addLine(current || rows().at(-1)));
+  document.getElementById('remove-line').addEventListener('click', () => removeLine(current));
+  tbody.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-remove]');
-    if (!btn) return;
-    // Blank the unsaved row so the formset ignores it (unchanged extra forms are skipped).
-    const card = btn.closest('[data-line]');
-    card.querySelectorAll('input:not([type=hidden]), select').forEach(el => { el.value = ''; });
-    card.style.display = 'none';
+    if (btn) removeLine(btn.closest('tr[data-line]'));
   });
+  tbody.addEventListener('focusin', (e) => select(e.target.closest('tr[data-line]')));
+  tbody.addEventListener('input', recalc);
+  tbody.addEventListener('change', (e) => {
+    if (!e.target.matches('[data-file]')) return;
+    const name = e.target.files[0]?.name;
+    const label = e.target.closest('td').querySelector('[data-file-name]');
+    label.textContent = name || 'None';
+    label.title = name || '';
+  });
+  tbody.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.target.tagName === 'BUTTON') return;
+    e.preventDefault();  // never submit the whole form from inside the sublist
+    if (e.target.closest('tr[data-line]') === rows().at(-1)) addLine();
+  });
+  if (!rows().length) addLine(); else { select(rows()[0]); recalc(); }
 })();
 </script>
 {% endblock %}

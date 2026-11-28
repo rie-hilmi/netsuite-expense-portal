@@ -161,7 +161,7 @@ def build_expense_report_payload(report: ExpenseReport) -> dict:
     if settings.NETSUITE["MARK_SUPERVISOR_APPROVED"]:
         body["supervisorApproval"] = True
 
-    for line in report.lines.select_related("category", "currency", "department", "ns_class", "location"):
+    for line in report.lines.select_related("category", "currency"):
         item = {
             "expenseDate": line.expense_date.isoformat(),
             "category": _ref(line.category),
@@ -170,9 +170,10 @@ def build_expense_report_payload(report: ExpenseReport) -> dict:
             "exchangeRate": float(line.exchange_rate),
             "amount": _money(line.base_amount),
             "memo": line.memo[:999],
-            "department": _ref(line.department or report.department),
-            "class": _ref(line.ns_class or report.ns_class),
-            "location": _ref(line.location or report.location),
+            # Segments always equal the header (which follows the employee record)
+            "department": _ref(report.department),
+            "class": _ref(report.ns_class),
+            "location": _ref(report.location),
         }
         body["expense"]["items"].append({k: v for k, v in item.items() if v not in (None, "")})
 
