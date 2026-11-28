@@ -16,6 +16,7 @@ User = get_user_model()
 API = "/api/v1"
 
 
+@__import__("django.test").test.override_settings(EXPENSE_MAX_AGE_DAYS=0)  # fixed dates in payloads
 class APIBase(TestCase):
     """Hierarchy: alex (manager) <- sam (2 subsidiaries) <- rina (staff); eve is outside."""
 
@@ -533,3 +534,17 @@ class ExchangeRateTests(APIBase):
         web.post("/subsidiary/", {"employee": self.sam_id.pk})
         data = web.get("/exchange-rate/", {"currency": self.eur().pk, "date": "2026-11-20"}).json()
         self.assertEqual((data["rate"], data["base_currency"]), ("17310", "IDR"))
+
+
+class PolicyAPITests(APIBase):
+    def test_policy_in_detail_and_submit_errors(self):
+        from datetime import date, timedelta
+        payload = self.report_payload()
+        payload["lines"][0]["expense_date"] = str(date.today() + timedelta(days=2))
+        data = self.client_for(self.sam).post(f"{API}/reports/", payload, format="json").data
+        self.assertEqual(len(data["policy"]["errors"]), 1)
+        resp = self.client_for(self.sam).post(f"{API}/reports/{data['id']}/submit/")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("in the future", str(resp.data))
+        listing = self.client_for(self.sam).get(f"{API}/reports/").data["results"][0]
+        self.assertNotIn("policy", listing)                     # detail only

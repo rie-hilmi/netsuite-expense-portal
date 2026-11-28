@@ -19,6 +19,7 @@ from .models import Currency, Employee, ExpenseCategory, ExpenseReport, SyncLog
 User = get_user_model()
 
 
+@override_settings(EXPENSE_MAX_AGE_DAYS=0)  # tests use fixed dates; the age rule has its own tests
 class BaseCase(TestCase):
     def setUp(self):
         ns_client._mock_singleton = None
@@ -718,3 +719,94 @@ class ApproverRoutingTests(BaseCase):
         self.client.force_login(self.mgr_user)
         self.client.post(url, {"delete": d.pk})
         self.assertFalse(ApprovalDelegation.objects.exists())
+
+
+class PolicyTests(BaseCase):
+    def setUp(self):
+        super().setUp()
+        from .models import CategoryLimit
+        CategoryLimit.objects.create(category=self.meals, currency=self.usd, max_amount=Decimal("100"))
+
+    def report_with(self, **line):
+        from .policy import check
+        report = ExpenseReport.objects.create(employee=self.employee, purpose="Policy", **line.pop("report", {}))
+        report.apply_employee_segments()
+        report.save()
+        report.lines.create(**{"category": self.meals, "amount": Decimal("50"), "currency": self.usd, **line})
+        return report, check(report)
+
+    def test_clean_report_passes(self):
+        _, result = self.report_with()
+        self.assertEqual(result.as_dict(), {"errors": [], "warnings": []})
+
+    def test_future_dates_are_errors(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+        tomorrow = timezone.localdate() + timedelta(days=1)
+        _, result = self.report_with(expense_date=tomorrow, report={"tran_date": tomorrow})
+        self.assertEqual(len(result.errors), 2)
+        self.assertTrue(all("future" in e for e in result.errors))
+
+    def test_max_age(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+        old = timezone.localdate() - timedelta(days=91)
+        with override_settings(EXPENSE_MAX_AGE_DAYS=90):
+            _, result = self.report_with(expense_date=old)
+            self.assertIn("older than 90 days", result.errors[0])
+            _, result = self.report_with(expense_date=old + timedelta(days=2))
+            self.assertEqual(result.errors, [])
+
+    def test_closed_and_ap_locked_periods(self):
+        import datetime
+        for day, name in ((datetime.date(2026, 9, 15), "Sep 2026"), (datetime.date(2026, 10, 15), "Oct 2026")):
+            _, result = self.report_with(expense_date=day, report={"tran_date": day})
+            self.assertEqual(len(result.errors), 1, result.errors)
+            self.assertIn(f"falls in {name}, which is closed", result.errors[0])
+        _, result = self.report_with(expense_date=datetime.date(2026, 11, 2),
+                                     report={"tran_date": datetime.date(2026, 11, 2)})
+        self.assertEqual(result.errors, [])                       # Nov 2026 is open
+
+    def test_limit_and_rate_warnings(self):
+        _, result = self.report_with(amount=Decimal("120"))
+        self.assertIn("over the Meals limit of 100.00 USD", result.warnings[0])
+        import datetime
+        eur = Currency.objects.get(symbol="EUR")
+        _, result = self.report_with(currency=eur, exchange_rate=Decimal("1.30"),
+                                     expense_date=datetime.date(2026, 11, 20))
+        self.assertTrue(any("differs from NetSuite's 1.095" in w for w in result.warnings), result.warnings)
+        _, result = self.report_with(currency=eur, exchange_rate=Decimal("1.10"),
+                                     expense_date=datetime.date(2026, 11, 20))
+        self.assertFalse(any("differs" in w for w in result.warnings))   # within 5%
+
+    def test_duplicates(self):
+        first, _ = self.report_with()
+        second, result = self.report_with()
+        self.assertIn(f"already in {first.reference}", result.warnings[0])
+        # same employee in the other subsidiary counts too (same person)
+        self.assertTrue(result.warnings)
+        first.lines.create(category=self.meals, amount=Decimal("50"), currency=self.usd)
+        from .policy import check
+        self.assertTrue(any("already in this report" in w for w in check(first).warnings))
+
+    def test_submit_blocked_by_errors_not_warnings(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+        report, _ = self.report_with(amount=Decimal("500"))     # warning only
+        services.submit(report, self.emp_user)
+        self.assertEqual(report.status, "pending_approval")
+        report, _ = self.report_with(expense_date=timezone.localdate() + timedelta(days=3))
+        with self.assertRaisesMessage(ValidationError, "in the future"):
+            services.submit(report, self.emp_user)
+
+    def test_policy_shown_on_pages(self):
+        report, _ = self.report_with(amount=Decimal("150"))
+        services.submit(report, self.emp_user)
+        self.client.force_login(self.mgr_user)
+        resp = self.client.get(reverse("expenses:approval_list"))
+        self.assertContains(resp, "bi-exclamation-triangle")
+        resp = self.client.get(reverse("expenses:report_detail", args=[report.pk]))
+        self.assertContains(resp, "over the Meals limit")

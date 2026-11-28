@@ -15,7 +15,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from expenses.models import (
-    Currency, CurrencyRate, Department, Employee, ExpenseCategory, ExpenseReport, Location, NsClass, Subsidiary,
+    AccountingPeriod, Currency, CurrencyRate, Department, Employee, ExpenseCategory, ExpenseReport, Location, NsClass, Subsidiary,
     SyncLog,
 )
 
@@ -39,6 +39,12 @@ SIMPLE_QUERIES = [
 SUBSIDIARY_QUERY = "SELECT id, name, currency, isinactive FROM subsidiary"
 # Rates are only needed for recent expense dates. Dates are formatted explicitly so the
 # result does not depend on the integration user's date-format preference.
+# Posting periods (months only). Verify field names in your account's Records Catalog.
+PERIOD_QUERY = (
+    "SELECT id, periodname, TO_CHAR(startdate, 'YYYY-MM-DD') AS startdate, "
+    "TO_CHAR(enddate, 'YYYY-MM-DD') AS enddate, closed, aplocked, alllocked FROM accountingperiod "
+    "WHERE isyear = 'F' AND isquarter = 'F' AND enddate >= TO_DATE('{since}', 'YYYY-MM-DD')"
+)
 RATE_QUERY = (
     "SELECT id, basecurrency, transactioncurrency, exchangerate, "
     "TO_CHAR(effectivedate, 'YYYY-MM-DD') AS effectivedate FROM currencyrate "
@@ -102,6 +108,11 @@ def pull_reference_data(client=None, stdout=None) -> dict:
         except NetSuiteError as exc:
             log(f"Skipping currency rates ({exc}).")
             rates = None
+        try:
+            periods = _fetch(client, "accounting periods", PERIOD_QUERY.format(since=since.isoformat()))
+        except NetSuiteError as exc:
+            log(f"Skipping accounting periods ({exc}).")
+            periods = None
     except NetSuiteError as exc:
         SyncLog.objects.create(kind=SyncLog.Kind.PULL_REFERENCE, success=False, message=str(exc))
         raise
@@ -133,6 +144,14 @@ def pull_reference_data(client=None, stdout=None) -> dict:
         counts["employees"] = len(employees)
         if rates is not None:
             counts["currency rates"] = _store_rates(rates)
+        if periods is not None:
+            for row in periods:
+                _upsert(AccountingPeriod, {**row, "name": row.get("periodname") or "", "isinactive": "F"},
+                        start_date=date.fromisoformat(row["startdate"][:10]),
+                        end_date=date.fromisoformat(row["enddate"][:10]),
+                        closed=row.get("closed") == "T", ap_locked=row.get("aplocked") == "T",
+                        all_locked=row.get("alllocked") == "T")
+            counts["accounting periods"] = len(periods)
         counts["users linked"] = link_users_to_employees()
 
     SyncLog.objects.create(

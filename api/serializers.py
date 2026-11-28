@@ -145,6 +145,11 @@ class ExpenseLineSerializer(serializers.ModelSerializer):
         }
 
 
+class PolicySerializer(serializers.Serializer):
+    errors = serializers.ListField(child=serializers.CharField())
+    warnings = serializers.ListField(child=serializers.CharField())
+
+
 class PermissionsSerializer(serializers.Serializer):
     can_edit = serializers.BooleanField()
     can_submit = serializers.BooleanField()
@@ -182,6 +187,9 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
                                             "`id` are updated, lines without are created, others are deleted. "
                                             "Omit the field to leave lines unchanged.")
     permissions = serializers.SerializerMethodField()
+    policy = serializers.SerializerMethodField(
+        help_text="Policy check: `errors` block submission, `warnings` are shown to the approver. "
+                  "Only for Draft and Pending Approval reports.")
 
     class Meta:
         model = ExpenseReport
@@ -193,7 +201,7 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
             "rejection_reason", "paid_date", "payment_reference",
             "sync_status", "sync_status_display", "ns_internal_id", "ns_tran_id", "ns_status",
             "last_sync_error", "synced_at",
-            "lines", "permissions", "created_at", "updated_at",
+            "lines", "permissions", "policy", "created_at", "updated_at",
         ]
         read_only_fields = ["status", "submitted_at", "approved_at", "rejection_reason", "paid_date",
                             "payment_reference", "sync_status", "ns_internal_id", "ns_tran_id", "ns_status",
@@ -204,6 +212,13 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if request is not None and request.user.is_authenticated:
             self.fields["employee"].queryset = request.user.employees.filter(is_active=True)
+
+    @extend_schema_field(PolicySerializer(allow_null=True))
+    def get_policy(self, report):
+        from expenses.policy import check
+        if report.status not in (ExpenseReport.Status.DRAFT, ExpenseReport.Status.PENDING_APPROVAL):
+            return None
+        return check(report).as_dict()
 
     def get_pending_with(self, report) -> list[str]:
         return services.pending_with(report)
@@ -294,7 +309,7 @@ class ExpenseReportListSerializer(ExpenseReportSerializer):
     line_count = serializers.IntegerField(source="lines.count", read_only=True)
 
     class Meta(ExpenseReportSerializer.Meta):
-        fields = [f for f in ExpenseReportSerializer.Meta.fields if f != "lines"] + ["line_count"]
+        fields = [f for f in ExpenseReportSerializer.Meta.fields if f not in ("lines", "policy")] + ["line_count"]
 
 
 class RejectSerializer(serializers.Serializer):

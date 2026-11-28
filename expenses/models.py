@@ -351,3 +351,35 @@ class CurrencyRate(models.Model):
 
     def __str__(self):
         return f"1 {self.currency} = {self.rate} {self.base_currency} ({self.effective_date})"
+
+
+class CategoryLimit(models.Model):
+    """Portal policy: maximum per expense line for a category, in a subsidiary currency."""
+
+    category = models.ForeignKey(ExpenseCategory, on_delete=models.CASCADE, related_name="limits")
+    currency = models.ForeignKey(Currency, on_delete=models.CASCADE, related_name="+",
+                                 help_text="Applies to subsidiaries whose currency this is.")
+    max_amount = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+
+    class Meta:
+        unique_together = [("category", "currency")]
+
+    def __str__(self):
+        return f"{self.category}: max {self.max_amount} {self.currency}"
+
+
+class AccountingPeriod(NetSuiteRecord):
+    """NetSuite posting period (months), pulled so closed periods can be caught before submitting."""
+
+    start_date = models.DateField(db_index=True)
+    end_date = models.DateField(db_index=True)
+    closed = models.BooleanField(default=False)
+    ap_locked = models.BooleanField("A/P locked", default=False)
+    all_locked = models.BooleanField(default=False)
+
+    class Meta(NetSuiteRecord.Meta):
+        ordering = ["start_date"]
+
+    @property
+    def accepts_expense_reports(self) -> bool:
+        return not (self.closed or self.ap_locked or self.all_locked)

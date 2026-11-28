@@ -1,7 +1,7 @@
 from django.contrib import admin
 
 from .models import (
-    ApprovalDelegation, Currency, Department, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, Location, NsClass,
+    AccountingPeriod, ApprovalDelegation, CategoryLimit, Currency, Department, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, Location, NsClass,
     Subsidiary, SyncLog,
 )
 
@@ -18,10 +18,23 @@ class CurrencyAdmin(ReferenceAdmin):
     list_display = ("symbol", "name", "ns_id", "is_active")
 
 
+class CategoryLimitInline(admin.TabularInline):
+    model = CategoryLimit
+    extra = 1
+    verbose_name_plural = "limits per line (by subsidiary currency)"
+
+
 @admin.register(ExpenseCategory)
 class ExpenseCategoryAdmin(ReferenceAdmin):
     list_display = ("name", "ns_id", "requires_receipt", "is_active")
     list_editable = ("requires_receipt",)
+    inlines = [CategoryLimitInline]
+
+
+@admin.register(AccountingPeriod)
+class AccountingPeriodAdmin(admin.ModelAdmin):
+    list_display = ("name", "start_date", "end_date", "closed", "ap_locked", "all_locked", "last_synced")
+    list_filter = ("closed", "ap_locked")
 
 
 @admin.register(Employee)

@@ -24,6 +24,8 @@ SuiteTalk REST Web Services.
   the person picks which subsidiary to work in, and can switch from the top bar at any
   time. (See [Multi-subsidiary employees](#multi-subsidiary-employees).)
 * **Exchange rates from NetSuite** are filled in for each line's currency and date.
+* **Expense policy checks:** receipts, dates, closed NetSuite periods, category limits,
+  rate deviations and possible duplicates.
 * Expense reports entered in a **NetSuite-style Expenses sublist**: an inline-editable
   grid with line numbers, a running total, and Add / Copy previous / Remove buttons.
   Pressing Enter on the last line adds another. Each line has a date, category, memo,
@@ -123,6 +125,28 @@ python manage.py sync_netsuite_reference   # pull employees, categories, etc.
 * Add Finance staff to the *Finance* group. `load_demo_data` creates this group;
   in production, create it in the admin with the `approve_any_expensereport` and
   `sync_expensereport` permissions.
+
+### Expense policy
+The checks live in `expenses/policy.py` and are shared by the web pages, the API and
+submission. **Errors** block submission. **Warnings** are shown to the employee and the
+approver (on the report page, as a count in the approval queue, and as `policy` in the
+API), and the approver decides.
+
+| Rule | Type |
+|---|---|
+| Receipt required for the category (`requires_receipt`) | error |
+| Expense date or report date in the future | error |
+| Expense older than `EXPENSE_MAX_AGE_DAYS` (default 90, `0` = no limit) | error |
+| Report date in a NetSuite accounting period that is closed, A/P-locked or fully locked | error |
+| Line over the category limit for the subsidiary's currency (*Admin → Expense categories → limits*) | warning |
+| Exchange rate more than `EXPENSE_RATE_TOLERANCE` (default 5%) away from NetSuite's | warning |
+| Possible duplicate: same person, category, date, amount and currency in any report | warning |
+
+* **Accounting periods** are pulled from NetSuite with the reference data (months only,
+  same history window as exchange rates).
+* **Verify in your account:** the SuiteQL query uses the standard `accountingperiod`
+  fields (`periodname`, `startdate`, `enddate`, `closed`, `aplocked`, `alllocked`,
+  `isyear`, `isquarter`).
 
 ### Exchange rates
 The portal uses **NetSuite's currency exchange rates**, so expense amounts match what

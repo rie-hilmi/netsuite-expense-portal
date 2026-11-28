@@ -142,6 +142,16 @@ class MockNetSuiteClient:
             {"id": "505", "basecurrency": "3", "transactioncurrency": "2", "exchangerate": "17310",
              "effectivedate": "2026-01-01"},
         ],
+        "accountingperiod": [
+            {"id": "301", "periodname": "Sep 2026", "startdate": "2026-09-01", "enddate": "2026-09-30",
+             "closed": "T", "aplocked": "T", "alllocked": "T"},
+            {"id": "302", "periodname": "Oct 2026", "startdate": "2026-10-01", "enddate": "2026-10-31",
+             "closed": "F", "aplocked": "T", "alllocked": "F"},
+            {"id": "303", "periodname": "Nov 2026", "startdate": "2026-11-01", "enddate": "2026-11-30",
+             "closed": "F", "aplocked": "F", "alllocked": "F"},
+            {"id": "304", "periodname": "Dec 2026", "startdate": "2026-12-01", "enddate": "2026-12-31",
+             "closed": "F", "aplocked": "F", "alllocked": "F"},
+        ],
         "subsidiary": [
             {"id": "1", "name": "Parent Company", "currency": "1", "isinactive": "F"},
             {"id": "2", "name": "Indonesia Operations", "currency": "3", "isinactive": "F"},

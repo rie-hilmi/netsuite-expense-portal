@@ -208,14 +208,13 @@ def submit(report: ExpenseReport, user):
         raise PermissionDenied
     if not report.is_editable:
         raise ValidationError("Only Draft reports can be submitted.")
-    lines = list(report.lines.select_related("category"))
-    if not lines:
+    if not report.lines.exists():
         raise ValidationError("Add at least one expense line before submitting.")
-    missing = [l for l in lines if l.category.requires_receipt and not l.receipt]
-    if missing:
-        raise ValidationError(
-            "A receipt is required for: " + ", ".join(f"{l.category} on {l.expense_date}" for l in missing)
-        )
+    from .policy import check
+
+    result = check(report)
+    if result.errors:
+        raise ValidationError(result.errors)
     report.apply_employee_segments()
     report.status = S.PENDING_APPROVAL
     report.submitted_at = timezone.now()

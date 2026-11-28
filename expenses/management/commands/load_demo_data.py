@@ -28,6 +28,11 @@ class Command(BaseCommand):
                 user.save()
             user.groups.add(*groups)
         pull_reference_data(client=MockNetSuiteClient(), stdout=self.stdout)
+        from expenses.models import CategoryLimit, Currency, ExpenseCategory
+        meals = ExpenseCategory.objects.get(name="Meals")
+        for symbol, amount in (("USD", 100), ("IDR", 1_500_000)):
+            CategoryLimit.objects.get_or_create(category=meals, currency=Currency.objects.get(symbol=symbol),
+                                                defaults={"max_amount": amount})
         self.stdout.write(self.style.SUCCESS(
             "Demo users (password demo1234): staff -> employee -> manager hierarchy, plus finance"
         ))

@@ -15,6 +15,7 @@ from netsuite.sync import pull_reference_data, push_expense_report
 
 from . import services
 from .employee_context import set_active_employee
+from .policy import check as policy_check
 from .forms import ExpenseLineFormSet, ExpenseReportForm, RejectForm
 from .models import ExpenseLine, ExpenseReport, IntegrationLog, SyncLog
 
@@ -138,6 +139,8 @@ def report_detail(request, pk):
         "my_role": services.approval_role(request.user, report)
                    if report.status == ExpenseReport.Status.PENDING_APPROVAL else "",
         "pending_with": services.pending_with(report),
+        "policy": policy_check(report) if report.status in (ExpenseReport.Status.DRAFT,
+                                                              ExpenseReport.Status.PENDING_APPROVAL) else None,
         "can_sync_report": services.can_sync(request.user, report),
         "can_delete": services.can_delete(request.user, report),
         "can_sync": request.user.has_perm("expenses.sync_expensereport"),
@@ -201,6 +204,7 @@ def approval_list(request):
     overdue_before = timezone.now() - timezone.timedelta(days=settings.APPROVAL_REMINDER_DAYS)
     for report in reports:
         report.my_role = services.approval_role(request.user, report)
+        report.policy = policy_check(report)
         report.overdue = bool(report.submitted_at and report.submitted_at <= overdue_before)
     return render(request, "expenses/approval_list.html", {
         "reports": reports,

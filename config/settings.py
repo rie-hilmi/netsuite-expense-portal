@@ -310,6 +310,10 @@ APPROVAL_REMINDER_DAYS = int(os.environ.get("APPROVAL_REMINDER_DAYS", "3"))
 # Used to build links in emails, e.g. https://expenses.example.com
 PORTAL_BASE_URL = os.environ.get("PORTAL_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 
+# Expense policy (expenses/policy.py)
+EXPENSE_MAX_AGE_DAYS = int(os.environ.get("EXPENSE_MAX_AGE_DAYS", "90"))       # 0 = no limit
+EXPENSE_RATE_TOLERANCE = float(os.environ.get("EXPENSE_RATE_TOLERANCE", "0.05"))  # warn if >5% off NetSuite
+
 # Exchange rates pulled from NetSuite (days of history kept for back-dated expenses)
 EXCHANGE_RATE_HISTORY_DAYS = int(os.environ.get("EXCHANGE_RATE_HISTORY_DAYS", "400"))
 
