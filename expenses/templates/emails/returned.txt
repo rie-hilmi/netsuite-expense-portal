@@ -1,0 +1,4 @@
+{% autoescape off %}Your expense report {{ report.reference }} was returned to you for changes:
+
+    {{ report.rejection_reason }}
+{% include "emails/_details.txt" %}{% endautoescape %}

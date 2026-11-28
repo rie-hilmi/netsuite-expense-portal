@@ -1,0 +1,2 @@
+{% autoescape off %}{{ report.employee.name }} submitted expense report {{ report.reference }} for your approval.
+{% include "emails/_details.txt" %}{% endautoescape %}

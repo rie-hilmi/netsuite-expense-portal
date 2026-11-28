@@ -481,7 +481,8 @@ class BackgroundJobTests(BaseCase):
         services.submit(report, self.emp_user)
         with mock.patch("django_q.tasks.async_task") as queued:
             services.approve(report, self.mgr_user)
-        queued.assert_called_once_with("expenses.tasks.push_report", report.pk)
+        queued.assert_any_call("expenses.tasks.push_report", report.pk)
+        queued.assert_any_call("expenses.notifications.send", "approved", report.pk, None)
         report.refresh_from_db()
         self.assertEqual((report.status, report.sync_status), ("approved", "not_sent"))
 
@@ -512,3 +513,61 @@ class BackgroundJobTests(BaseCase):
         call_command("setup_schedules", stdout=open("/dev/null", "w"))
         self.assertEqual(dict(Schedule.objects.values_list("name", "next_run")), first)
         self.assertIn("expenses.tasks.retry_failed_pushes", Schedule.objects.values_list("func", flat=True))
+
+
+class EmailNotificationTests(BaseCase):
+    def setUp(self):
+        super().setUp()
+        from django.core import mail
+        self.mail = mail
+
+    def last(self):
+        return self.mail.outbox[-1]
+
+    def test_full_lifecycle_emails(self):
+        report = self.make_report()
+        services.submit(report, self.emp_user)
+        msg = self.last()
+        self.assertEqual(msg.to, ["manager@example.com"])
+        self.assertIn("needs your approval", msg.subject)
+        self.assertIn(f"/reports/{report.pk}/", msg.body)
+        self.assertIn("Total:", msg.body)
+        html = msg.alternatives[0][0]
+        self.assertIn("Expense Report", html)
+        self.assertIn("Pending Approval", html)
+
+        services.reject(report, self.mgr_user, "Please add the attendees")
+        self.assertEqual(self.last().to, ["employee@example.com"])
+        self.assertIn("returned", self.last().subject)
+        self.assertIn("Please add the attendees", self.last().body)
+
+        services.submit(report, self.emp_user)
+        services.approve(report, self.mgr_user)
+        approved = [m for m in self.mail.outbox if "was approved" in m.subject]
+        self.assertEqual(len(approved), 1)
+        self.assertEqual(approved[0].to, ["employee@example.com"])
+
+        report.refresh_from_db()
+        import datetime
+        services.apply_netsuite_status(report, "paid", paid_date=datetime.date(2026, 12, 5), payment_reference="PMT-9")
+        self.assertIn("has been paid", self.last().subject)
+        self.assertIn("PMT-9", self.last().body)
+        count = len(self.mail.outbox)
+        services.apply_netsuite_status(report, "paid", paid_date=datetime.date(2026, 12, 5), payment_reference="PMT-9")
+        self.assertEqual(len(self.mail.outbox), count)  # repeated NetSuite message: no duplicate email
+        services.apply_netsuite_status(report, "approved")
+        self.assertIn("reversed", self.last().subject)
+
+    def test_no_supervisor_goes_to_finance(self):
+        finance = User.objects.create_user("fin", "finance@example.com", "pw")
+        finance.user_permissions.add(Permission.objects.get(codename="approve_any_expensereport"))
+        self.employee.supervisor = None
+        self.employee.save()
+        services.submit(self.make_report(), self.emp_user)
+        self.assertEqual(self.last().to, ["finance@example.com"])
+
+    def test_switch_off(self):
+        from django.test import override_settings
+        with override_settings(EMAIL_NOTIFICATIONS=False):
+            services.submit(self.make_report(), self.emp_user)
+        self.assertEqual(len(self.mail.outbox), 0)

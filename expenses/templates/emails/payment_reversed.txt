@@ -1,0 +1,2 @@
+{% autoescape off %}The payment for your expense report {{ report.reference }} was reversed in NetSuite. The report is back to Approved and will be paid again.
+{% include "emails/_details.txt" %}{% endautoescape %}

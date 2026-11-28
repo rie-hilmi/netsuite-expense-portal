@@ -1,0 +1,2 @@
+{% autoescape off %}Your expense report {{ report.reference }} has been paid{% if report.paid_date %} on {{ report.paid_date|date:"DATE_FORMAT" }}{% endif %}{% if report.payment_reference %} (payment {{ report.payment_reference }}){% endif %}.
+{% include "emails/_details.txt" %}{% endautoescape %}

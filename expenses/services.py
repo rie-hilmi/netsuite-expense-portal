@@ -7,6 +7,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .models import Employee, ExpenseReport
+from .notifications import notify
 
 logger = logging.getLogger("expenses")
 S = ExpenseReport.Status
@@ -27,6 +28,24 @@ def can_approve(user, report: ExpenseReport) -> bool:
         return True
     supervisor = report.employee.supervisor
     return bool(supervisor and supervisor.user_id == user.id)
+
+
+def approval_recipients(report: ExpenseReport):
+    """Users who are asked (by email) to approve `report`."""
+    supervisor = report.employee.supervisor
+    if supervisor and supervisor.user and supervisor.user.is_active and supervisor.user_id != report.employee.user_id:
+        return [supervisor.user]
+    return list(finance_users())
+
+
+def finance_users():
+    from django.contrib.auth import get_user_model
+    from django.contrib.auth.models import Permission
+
+    perm = Permission.objects.get(codename="approve_any_expensereport", content_type__app_label="expenses")
+    User = get_user_model()
+    return User.objects.filter(is_active=True).filter(
+        Q(user_permissions=perm) | Q(groups__permissions=perm) | Q(is_superuser=True)).distinct()
 
 
 def reports_awaiting(user):
@@ -124,6 +143,7 @@ def submit(report: ExpenseReport, user):
     report.submitted_at = timezone.now()
     report.rejection_reason = ""
     report.save()
+    notify("submitted", report)
 
 
 def approve(report: ExpenseReport, user):
@@ -136,6 +156,7 @@ def approve(report: ExpenseReport, user):
     report.approved_by = user
     report.approved_at = timezone.now()
     report.save()
+    notify("approved", report)
 
     if settings.NETSUITE["SYNC_ON_APPROVE"]:
         # In the background: the approver never waits for NetSuite. Failures are
@@ -155,6 +176,7 @@ def reject(report: ExpenseReport, user, reason: str):
     report.status = S.DRAFT  # back to the employee, with the reason
     report.rejection_reason = reason.strip()
     report.save()
+    notify("returned", report)
 
 
 def apply_netsuite_status(report: ExpenseReport, status: str, *, paid_date=None, payment_reference="",
@@ -174,6 +196,7 @@ def apply_netsuite_status(report: ExpenseReport, status: str, *, paid_date=None,
     if status == S.PAID and not paid_date:
         raise ValidationError("paid_date is required when the status is 'paid'.")
 
+    was_paid = report.status == S.PAID
     before = (report.status, report.paid_date, report.payment_reference, report.ns_status)
     report.status = status
     if status == S.PAID:
@@ -187,4 +210,8 @@ def apply_netsuite_status(report: ExpenseReport, status: str, *, paid_date=None,
     changed = before != (report.status, report.paid_date, report.payment_reference, report.ns_status)
     if changed:
         report.save()
+        if status == S.PAID and not was_paid:
+            notify("paid", report)
+        elif status == S.APPROVED and was_paid:
+            notify("payment_reversed", report)
     return changed

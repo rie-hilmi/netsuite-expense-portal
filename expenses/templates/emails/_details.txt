@@ -1,0 +1,7 @@
+{% load humanize %}
+Purpose:    {{ report.purpose }}
+Date:       {{ report.tran_date }}
+Subsidiary: {{ report.subsidiary|default:"-" }}
+Total:      {{ report.total|intcomma }} {{ report.currency|default:"" }} ({{ lines|length }} line{{ lines|length|pluralize }})
+
+Open the report: {{ url }}

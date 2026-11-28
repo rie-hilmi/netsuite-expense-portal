@@ -123,6 +123,24 @@ python manage.py sync_netsuite_reference   # pull employees, categories, etc.
   in production, create it in the admin with the `approve_any_expensereport` and
   `sync_expensereport` permissions.
 
+### Email notifications
+Emails are sent by the background worker, so a slow mail server never delays a page.
+Each email has a plain-text and an HTML version with a link to the report.
+
+| Event | Sent to |
+|---|---|
+| Report submitted | the approver(s); Finance when the employee has no available supervisor |
+| Approved / returned (with the reason) | the employee |
+| Paid / payment reversed (reported by NetSuite) | the employee |
+
+* **Setup:** set `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
+  `DEFAULT_FROM_EMAIL` and `PORTAL_BASE_URL` (used for links). Any SMTP service works,
+  such as Microsoft 365, Google Workspace, Amazon SES, SendGrid or Mailgun.
+* **Development:** emails are printed to the console.
+* **Switching off:** set `EMAIL_NOTIFICATIONS=false`.
+* **No duplicates:** a repeated status message from NetSuite does not send a second
+  email.
+
 ### Multi-subsidiary employees
 * The portal links **every** NetSuite employee record with the same email address to
   the same portal login.

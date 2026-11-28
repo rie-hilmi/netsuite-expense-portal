@@ -1,0 +1,2 @@
+{% autoescape off %}Expense report {{ report.reference }} from {{ report.employee.name }} has been waiting for your approval since {{ report.submitted_at|date:"DATE_FORMAT" }}.
+{% include "emails/_details.txt" %}{% endautoescape %}
