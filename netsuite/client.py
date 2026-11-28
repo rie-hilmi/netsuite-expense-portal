@@ -105,7 +105,10 @@ class NetSuiteClient:
         if match:
             return match.group(1)
         record = self.get_record(record_type, f"eid:{external_id}", fields=["id"])
-        return str(record["id"])
+        internal_id = str(record.get("id") or "")
+        if not internal_id.isdigit():
+            raise NetSuiteError(f"NetSuite did not return an internal ID for {record_type} {external_id}.")
+        return internal_id
 
     def get_record(self, record_type: str, record_id: str, fields=None):
         url = f"{self.rest_base}/record/v1/{record_type}/{quote(str(record_id), safe=':')}"

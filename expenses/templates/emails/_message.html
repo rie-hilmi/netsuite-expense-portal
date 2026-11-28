@@ -3,5 +3,6 @@
 {% elif event == "approved" %}<p style="margin:0">Your expense report was approved{% if report.approved_by %} by <strong>{{ report.approved_by|person }}</strong>{% endif %}. It will be reimbursed through NetSuite.</p>
 {% elif event == "returned" %}<p style="margin:0">Your expense report was returned to you for changes:</p><p style="margin:8px 0 0;padding:10px 12px;background:#fef3c7;border-radius:6px">{{ report.rejection_reason }}</p>
 {% elif event == "paid" %}<p style="margin:0">Your expense report has been paid{% if report.paid_date %} on <strong>{{ report.paid_date|date:"DATE_FORMAT" }}</strong>{% endif %}{% if report.payment_reference %} (payment {{ report.payment_reference }}){% endif %}.</p>
+{% elif event == "netsuite_deleted" %}<p style="margin:0">The NetSuite transaction for this expense report was deleted in NetSuite{% if report.ns_deleted_by %} by <strong>{{ report.ns_deleted_by }}</strong>{% endif %}. Please <strong>reject</strong> the report in the portal with the reason, so {{ report.employee.name }} can correct and resubmit it. A new NetSuite transaction is created after it is approved again.</p>
 {% elif event == "payment_reversed" %}<p style="margin:0">The payment for your expense report was reversed in NetSuite. The report is back to <strong>Approved</strong> and will be paid again.</p>
 {% endif %}

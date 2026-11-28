@@ -45,7 +45,7 @@ SuiteTalk REST Web Services.
   * **Pending Approval:** submitted, waiting for the direct supervisor.
   * **Approved:** approved in the portal and posted to NetSuite. Whether the push to
     NetSuite succeeded is tracked separately (*Not sent*, *Posted to NetSuite*,
-    *Sync failed*).
+    *Sync failed*, *Deleted in NetSuite*).
   * **Paid:** set **by NetSuite** when the employee is reimbursed. See
     [Payment status from NetSuite](#payment-status-from-netsuite).
   * The NetSuite **supervisor** of the employee approves. Users with
@@ -272,6 +272,39 @@ The NetSuite **supervisor** hierarchy, pulled with the employee records, decides
   through the web server.
 * Django admin (`/admin`) is not restricted by the hierarchy. Give admin access only
   to Finance and IT.
+
+### When a transaction is deleted in NetSuite
+If accounting finds a problem with an approved report, they **delete the expense
+report in NetSuite**. The portal then routes it back to the employee:
+
+1. **Internal ID is the proof of creation:** a push only counts as successful when
+   NetSuite returns the new transaction's internal ID. The portal saves it on the
+   report. Without one, the push is recorded as failed.
+2. **Deletion notice:** when a portal-created expense report is deleted, the
+   `customscript_exp_portal_er_ue.js` User Event script (deployed on **Expense Report**)
+   calls `POST /api/v1/netsuite/expense-report-deleted/`. The portal then:
+   * clears the NetSuite internal ID and document number;
+   * marks the report *Deleted in NetSuite*, recording who deleted it and when;
+   * does **not** re-send it, neither automatically nor through Finance's "Send" button;
+   * gives it a new external ID for the transaction that will replace it.
+3. **Last approver reminded:** the last approver gets an email right away, and again
+   every `APPROVAL_REMINDER_DAYS` until the report is rejected. The report also appears
+   under **Needs action** on their approval queue. If that person's login is no longer
+   active, the reminder goes to whoever may approve the report now.
+4. **Reject:** an approved report **without a NetSuite internal ID** can be rejected by
+   its approver (or Finance). This covers deleted transactions and pushes that failed.
+   It goes back to the employee as Draft with the reason.
+5. **Re-approval creates a new transaction:** the employee corrects and resubmits it.
+   After approval, the portal creates a **new** NetSuite transaction.
+
+Paid reports cannot be deleted or rejected; the endpoint answers *409*. Every step is
+in the report's history and in the integration logs on both sides.
+
+Setup in NetSuite: upload `customscript_exp_portal_er_ue.js` (next to
+`exp_portal_log_lib.js`) as a User Event script, deploy it on **Expense Report**, and
+set the parameter `custscript_exp_portal_deleted_url` to
+`https://<portal>/api/v1/netsuite/expense-report-deleted/`. Allow the same API Secret
+(`custsecret_exp_portal_inbound_token`) for it.
 
 ### Payment status from NetSuite
 The **Paid** status comes from NetSuite. When a bill payment pays an expense report
@@ -524,6 +557,11 @@ Commit the updated `static/css/app.css`. Tailwind only generates classes it find
   * monthly for npm and GitHub Actions.
 
   CI runs on each pull request, so a green one is safe to merge.
+  * **Tailwind updates** (one grouped pull request) always need one manual step: check
+    out the branch, run `npm ci && npm run build:css`, and commit
+    `static/css/app.css`. Until then, the CSS check fails on purpose.
+  * **Major upgrades** (for example Django 5.2 → 6.x) can pass CI but still deserve a
+    read of the release notes and a quick manual test before merging.
 
 ## Deployment
 The app ships as one Docker image with four roles: `web` (gunicorn), `worker`

@@ -267,11 +267,19 @@ def _upload_receipts(client, report: ExpenseReport):
     return uploaded
 
 
+# Fields a push writes. Saving only these means a status change made meanwhile is kept.
+PUSH_FIELDS = ["ns_internal_id", "ns_tran_id", "sync_status", "synced_at", "last_sync_error", "sync_attempts",
+               "updated_at"]
+
+
 def push_expense_report(report: ExpenseReport, client=None) -> ExpenseReport:
     """Create/update the report in NetSuite. Idempotent thanks to upsert by external ID."""
     if report.status != ExpenseReport.Status.APPROVED:
         raise ValueError(f"{report.reference} is '{report.get_status_display()}'; only Approved reports can be "
                          "sent to NetSuite.")
+    if report.sync_status == ExpenseReport.SyncStatus.DELETED:
+        raise ValueError(f"The NetSuite transaction for {report.reference} was deleted in NetSuite. "
+                         "Reject the report so the employee can correct it; it is re-created after approval.")
 
     client = client or get_client()
     payload = build_expense_report_payload(report)
@@ -282,6 +290,9 @@ def push_expense_report(report: ExpenseReport, client=None) -> ExpenseReport:
             internal_id = client.upsert_record(
                 "expenseReport", report.netsuite_external_id, payload, replace_sublists=["expense"]
             )
+        if not str(internal_id or "").isdigit():
+            # No internal ID back from NetSuite = the transaction was not created.
+            raise NetSuiteError("NetSuite did not return an internal ID; the transaction is treated as not created.")
         with activity("Read expense report number", record_type="expense report", record_id=report.pk,
                       ns_record_id=internal_id, report=report):
             record = client.get_record("expenseReport", internal_id, fields=["tranId"])
@@ -291,7 +302,7 @@ def push_expense_report(report: ExpenseReport, client=None) -> ExpenseReport:
         report.synced_at = timezone.now()
         report.last_sync_error = ""
         report._change_reason = f"Posted to NetSuite as {report.ns_tran_id or internal_id}"
-        report.save()
+        report.save(update_fields=PUSH_FIELDS)
         n_files = _upload_receipts(client, report)
         msg = f"Posted as {report.ns_tran_id or internal_id} (internal ID {internal_id}); {n_files} receipt(s) uploaded"
         SyncLog.objects.create(
@@ -303,7 +314,7 @@ def push_expense_report(report: ExpenseReport, client=None) -> ExpenseReport:
             report.sync_status = ExpenseReport.SyncStatus.FAILED
         report.last_sync_error = str(exc)
         report._change_reason = "NetSuite push failed"
-        report.save()
+        report.save(update_fields=PUSH_FIELDS)
         SyncLog.objects.create(
             kind=SyncLog.Kind.PUSH_REPORT, report=report, success=False, message=str(exc), request_payload=payload
         )

@@ -1,0 +1,4 @@
+{% autoescape off %}The NetSuite transaction for expense report {{ report.reference }} from {{ report.employee.name }} was deleted in NetSuite{% if report.ns_deleted_by %} by {{ report.ns_deleted_by }}{% endif %}.
+
+Please reject the report in the portal with the reason, so the employee can correct and resubmit it. A new NetSuite transaction is created after it is approved again.
+{% include "emails/_details.txt" %}{% endautoescape %}

@@ -22,6 +22,12 @@
   </div>
 </div>
 
+{% if report.sync_status == 'deleted' and report.status == 'approved' %}
+<div class="alert alert-warning flex-wrap">
+  <div class="flex-1"><strong>The NetSuite transaction was deleted</strong>{% if report.ns_deleted_at %} on {{ report.ns_deleted_at|date:"DATE_FORMAT" }}{% endif %}{% if report.ns_deleted_by %} by {{ report.ns_deleted_by }}{% endif %}.
+  {% if can_reject_approved %}Reject the report below so the employee can correct it. A new NetSuite transaction is created after it is approved again.{% else %}The approver will return it to the employee for correction.{% endif %}</div>
+</div>
+{% endif %}
 {% if is_own_other_subsidiary and report.is_editable %}
 <div class="alert alert-info flex-wrap items-center">
   <span class="flex-1">This report belongs to <strong>{{ report.employee.context_label }}</strong>. Switch subsidiary to edit or submit it.</span>
@@ -51,7 +57,7 @@
   <div class="card card-body"><div class="stat-label">NetSuite</div>
     <div class="mt-1 text-sm">{% if report.ns_internal_id %}{{ report.ns_tran_id|default:report.ns_internal_id }}{% if report.ns_status %} · {{ report.ns_status }}{% endif %}{% elif report.status == 'approved' %}{{ report.get_sync_status_display }}{% if report.sync_status == 'not_sent' %} – queued{% endif %}{% else %}–{% endif %}</div></div>
   <div class="card card-body"><div class="stat-label">Payment</div>
-    <div class="mt-1 text-sm">{% if report.status == 'paid' %}Paid {{ report.paid_date|date:"DATE_FORMAT" }}{% if report.payment_reference %} · {{ report.payment_reference }}{% endif %}{% elif report.status == 'approved' %}Awaiting payment{% else %}–{% endif %}</div></div>
+    <div class="mt-1 text-sm">{% if report.status == 'paid' %}Paid {{ report.paid_date|date:"DATE_FORMAT" }}{% if report.payment_reference %} · {{ report.payment_reference }}{% endif %}{% elif report.status == 'approved' and report.ns_internal_id %}Awaiting payment{% else %}–{% endif %}</div></div>
 </div>
 
 <div class="card mb-4 overflow-x-auto">
@@ -105,6 +111,16 @@
     {% endfor %}
   </ol>
 </details>
+{% endif %}
+
+{% if can_reject_approved %}
+<div class="card card-body mb-4 border-amber-300">
+  <h2 class="mb-1 text-lg font-semibold">Return to the employee</h2>
+  <p class="mb-3 text-sm text-slate-600">This report is approved but has no NetSuite transaction{% if report.sync_status == 'failed' %} (the push to NetSuite failed){% endif %}. Rejecting it sends it back to {{ report.employee.name }} as Draft; after they resubmit and it is approved, a new NetSuite transaction is created.</p>
+  <form method="post" action="{% url 'expenses:report_reject' report.pk %}" class="flex flex-wrap gap-2">{% csrf_token %}
+    <div class="min-w-64 flex-1">{{ reject_form.reason }}</div><button class="btn btn-danger self-start">Reject</button>
+  </form>
+</div>
 {% endif %}
 
 {% if can_sync and integration_logs %}

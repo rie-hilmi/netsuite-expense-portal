@@ -722,3 +722,156 @@ class IdempotencyTests(APIBase):
         self.assertEqual(self.post(sam, f"{API}/reports/", self.report_payload(), format="json",
                                    key="x" * 300).status_code, 400)
         self.assertEqual(sam.post(f"{API}/reports/", self.report_payload(), format="json").status_code, 201)  # header optional
+
+
+@override_settings(NETSUITE=NS_SETTINGS)
+class NetSuiteDeletionTests(APIBase):
+    DELETED_URL = f"{API}/netsuite/expense-report-deleted/"
+
+    def ns(self):
+        c = APIClient()
+        c.credentials(HTTP_AUTHORIZATION=f"Api-Key {TOKEN}")
+        return c
+
+    def approved_report(self):
+        return NetSuiteInboundTests.approved_report(self)
+
+    def test_no_internal_id_means_not_created(self):
+        from unittest import mock
+        from netsuite.exceptions import NetSuiteError
+        from netsuite.sync import push_expense_report
+        data = self.create_report()
+        report = ExpenseReport.objects.get(pk=data["id"])
+        ExpenseReport.objects.filter(pk=report.pk).update(status="approved")
+        report.refresh_from_db()
+        client = MockNetSuiteClient()
+        with mock.patch.object(client, "upsert_record", return_value=""):
+            with self.assertRaisesMessage(NetSuiteError, "did not return an internal ID"):
+                push_expense_report(report, client=client)
+        report.refresh_from_db()
+        self.assertEqual((report.ns_internal_id, report.sync_status), ("", "failed"))
+        # approved without a NetSuite transaction -> the approver may reject it
+        perms = self.client_for(self.alex).get(f"{API}/reports/{report.pk}/").data["permissions"]
+        self.assertTrue(perms["can_reject"])
+
+    def test_full_cycle_delete_reject_fix_reapprove(self):
+        from django.core import mail
+        report = self.approved_report()
+        first_ns_id, first_ext = report.ns_internal_id, report.external_id
+        self.assertTrue(first_ns_id)
+        alex, sam = self.client_for(self.alex), self.client_for(self.sam)
+        # while it has a NetSuite transaction it cannot be rejected
+        self.assertEqual(alex.post(f"{API}/reports/{report.pk}/reject/", {"reason": "x"}).status_code, 400)
+
+        # 1. deleted in NetSuite -> portal clears the internal ID and tells the last approver
+        resp = self.ns().post(self.DELETED_URL, {"ns_internal_id": first_ns_id,
+                              "external_id": f"EXPPORTAL-{first_ext}", "deleted_by": "Fiona Finance (42)"},
+                              format="json")
+        self.assertEqual((resp.status_code, resp.data["changed"]), (200, True))
+        report.refresh_from_db()
+        self.assertEqual((report.status, report.ns_internal_id, report.ns_tran_id, report.sync_status),
+                         ("approved", "", "", "deleted"))
+        self.assertEqual(report.ns_deleted_by, "Fiona Finance (42)")
+        self.assertNotEqual(report.external_id, first_ext)               # new external ID for the new transaction
+        email = mail.outbox[-1]
+        self.assertEqual(email.to, ["manager@example.com"])                # the last approver
+        self.assertIn("was deleted", email.subject)
+        # repeated notice (by the old or the current ID): nothing changes
+        self.assertFalse(self.ns().post(self.DELETED_URL, {"external_id": f"EXPPORTAL-{first_ext}"},
+                                        format="json").data["changed"])
+        self.assertFalse(self.ns().post(self.DELETED_URL, {"ns_internal_id": first_ns_id},
+                                        format="json").data["changed"])
+
+        # 2. not re-sent automatically, not even by Finance
+        from expenses import tasks
+        tasks.retry_failed_pushes()
+        report.refresh_from_db()
+        self.assertEqual(report.ns_internal_id, "")
+        detail = alex.get(f"{API}/reports/{report.pk}/").data
+        self.assertTrue(detail["permissions"]["can_reject"])
+        self.assertFalse(detail["permissions"]["can_sync"])
+        self.assertFalse(sam.get(f"{API}/reports/{report.pk}/").data["permissions"]["can_reject"])  # not the author
+
+        # 3. the approver rejects -> back to the employee
+        resp = alex.post(f"{API}/reports/{report.pk}/reject/", {"reason": "Split the hotel and the meals"})
+        self.assertEqual(resp.status_code, 200, resp.data)
+        report.refresh_from_db()
+        self.assertEqual((report.status, report.approved_by, report.sync_status), ("draft", None, "not_sent"))
+        self.assertTrue(report.is_returned)
+        self.assertEqual(mail.outbox[-1].to, ["employee@example.com"])
+
+        # 4. the employee corrects and resubmits; after approval a NEW transaction is created
+        line = report.lines.first()
+        sam.patch(f"{API}/reports/{report.pk}/lines/{line.pk}/", {"amount": "90.00"}, format="json")
+        self.assertEqual(sam.post(f"{API}/reports/{report.pk}/submit/").status_code, 200)
+        resp = alex.post(f"{API}/reports/{report.pk}/approve/")
+        self.assertEqual(resp.data["sync_status"], "sent")
+        self.assertTrue(resp.data["ns_internal_id"])
+        self.assertNotEqual(resp.data["ns_internal_id"], first_ns_id)
+        reasons = [h["reason"] for h in alex.get(f"{API}/reports/{report.pk}/history/").data]
+        self.assertTrue(any(r.startswith("NetSuite: transaction") and "deleted by Fiona" in r for r in reasons))
+        self.assertIn("Returned to the employee after approval", reasons)
+
+    def test_conflicts(self):
+        report = self.approved_report()
+        c = self.ns()
+        self.assertEqual(c.post(self.DELETED_URL, {"ns_internal_id": "424242"}, format="json").status_code, 404)
+        self.assertEqual(c.post(self.DELETED_URL, {"external_id": f"EXPPORTAL-{report.external_id}",
+                                                   "ns_internal_id": "999"}, format="json").status_code, 409)
+        c.post(f"{API}/netsuite/expense-report-status/", {"ns_internal_id": report.ns_internal_id,
+               "status": "paid", "paid_date": "2026-12-05"}, format="json")
+        resp = c.post(self.DELETED_URL, {"ns_internal_id": report.ns_internal_id}, format="json")
+        self.assertEqual(resp.status_code, 409)
+        self.assertEqual(self.client_for(self.alex).post(f"{API}/reports/{report.pk}/reject/",
+                                                         {"reason": "x"}).status_code, 400)   # paid: never
+        self.assertEqual(APIClient().post(self.DELETED_URL, {"ns_internal_id": "1"}, format="json").status_code, 401)
+        logs = IntegrationLog.objects.filter(activity="Transaction deleted in NetSuite").count()
+        self.assertGreaterEqual(logs, 3)
+
+    def test_reminders_to_last_approver(self):
+        from datetime import timedelta
+
+        from django.core import mail
+        from django.utils import timezone
+
+        from expenses import services
+        report = self.approved_report()
+        self.ns().post(self.DELETED_URL, {"ns_internal_id": report.ns_internal_id}, format="json")
+        self.assertEqual(services.send_approval_reminders(), 0)            # not yet
+        ExpenseReport.objects.filter(pk=report.pk).update(ns_deleted_at=timezone.now() - timedelta(days=4))
+        self.assertEqual(services.send_approval_reminders(), 1)
+        self.assertEqual(mail.outbox[-1].to, ["manager@example.com"])
+        self.assertTrue(mail.outbox[-1].subject.startswith("Reminder: Action needed"))
+        self.assertEqual(services.send_approval_reminders(), 0)            # not again the same day
+        # last approver gone -> whoever may approve now (here: Finance, as nobody is above Alex)
+        self.alex.is_active = False
+        self.alex.save()
+        fin = User.objects.create_user("fin", "finance@example.com", "pw")
+        fin.user_permissions.add(Permission.objects.get(codename="approve_any_expensereport"))
+        self.assertEqual(services.send_approval_reminders(now=timezone.now() + timedelta(days=3, minutes=1)), 1)
+        self.assertEqual(mail.outbox[-1].to, ["finance@example.com"])
+
+    def test_push_never_overwrites_a_rejection(self):
+        from netsuite.sync import push_expense_report
+        data = self.create_report()
+        ExpenseReport.objects.filter(pk=data["id"]).update(status="approved")
+        stale = ExpenseReport.objects.get(pk=data["id"])                   # loaded by the worker
+        ExpenseReport.objects.filter(pk=data["id"]).update(status="draft")  # rejected meanwhile
+        push_expense_report(stale, client=MockNetSuiteClient())
+        self.assertEqual(ExpenseReport.objects.get(pk=data["id"]).status, "draft")
+
+    def test_web_pages(self):
+        report = self.approved_report()
+        self.ns().post(self.DELETED_URL, {"ns_internal_id": report.ns_internal_id, "deleted_by": "Fiona"},
+                       format="json")
+        from django.test import Client
+        web = Client()
+        web.force_login(self.alex)
+        self.assertContains(web.get("/approvals/"), "Needs action: NetSuite transaction deleted")
+        page = web.get(f"/reports/{report.pk}/")
+        self.assertContains(page, "The NetSuite transaction was deleted")
+        self.assertContains(page, "Return to the employee")
+        resp = web.post(f"/reports/{report.pk}/reject/", {"reason": "Please fix the dates"})
+        self.assertEqual(resp.status_code, 302)
+        report.refresh_from_db()
+        self.assertEqual(report.status, "draft")

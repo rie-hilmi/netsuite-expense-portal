@@ -151,6 +151,7 @@ class PolicySerializer(serializers.Serializer):
 
 
 class PermissionsSerializer(serializers.Serializer):
+    can_reject = serializers.BooleanField()
     can_edit = serializers.BooleanField()
     can_submit = serializers.BooleanField()
     can_delete = serializers.BooleanField()
@@ -200,11 +201,13 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
             "approved_by", "approved_on_behalf_of", "approved_at",
             "rejection_reason", "paid_date", "payment_reference",
             "sync_status", "sync_status_display", "ns_internal_id", "ns_tran_id", "ns_status",
+            "ns_deleted_at", "ns_deleted_by",
             "last_sync_error", "synced_at",
             "lines", "permissions", "policy", "created_at", "updated_at",
         ]
         read_only_fields = ["status", "submitted_at", "approved_at", "rejection_reason", "paid_date",
                             "payment_reference", "sync_status", "ns_internal_id", "ns_tran_id", "ns_status",
+                            "ns_deleted_at", "ns_deleted_by",
                             "last_sync_error", "synced_at", "created_at", "updated_at"]
 
     def __init__(self, *args, **kwargs):
@@ -237,6 +240,7 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
             "can_delete": services.can_delete(user, report),
             "can_approve": report.status == ExpenseReport.Status.PENDING_APPROVAL
                            and services.can_approve(user, report),
+            "can_reject": services.can_reject(user, report),
             "can_sync": services.can_sync(user, report),
         }
 
@@ -375,6 +379,20 @@ class NetSuiteStatusUpdateSerializer(serializers.Serializer):
             raise serializers.ValidationError("Send ns_internal_id or external_id.")
         if attrs["status"] == ExpenseReport.Status.PAID and not attrs.get("paid_date"):
             raise serializers.ValidationError({"paid_date": "Required when status is 'paid'."})
+        return attrs
+
+
+class NetSuiteDeletionSerializer(serializers.Serializer):
+    ns_internal_id = serializers.CharField(required=False, allow_blank=True, allow_null=True,
+                                           help_text="Internal ID of the deleted NetSuite expense report")
+    external_id = serializers.CharField(required=False, allow_blank=True, allow_null=True,
+                                        help_text="External ID set by the portal (EXPPORTAL-<uuid>)")
+    deleted_by = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=150,
+                                       help_text="Name of the NetSuite user who deleted it")
+
+    def validate(self, attrs):
+        if not attrs.get("ns_internal_id") and not attrs.get("external_id"):
+            raise serializers.ValidationError("Send ns_internal_id or external_id.")
         return attrs
 
 

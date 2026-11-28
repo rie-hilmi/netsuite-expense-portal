@@ -140,6 +140,8 @@ def report_detail(request, pk):
         "my_role": services.approval_role(request.user, report)
                    if report.status == ExpenseReport.Status.PENDING_APPROVAL else "",
         "pending_with": services.pending_with(report),
+        "can_reject_approved": report.status == ExpenseReport.Status.APPROVED
+                               and services.can_reject(request.user, report),
         "history": history_for(report),
         "policy": policy_check(report) if report.status in (ExpenseReport.Status.DRAFT,
                                                               ExpenseReport.Status.PENDING_APPROVAL) else None,
@@ -210,6 +212,7 @@ def approval_list(request):
         report.overdue = bool(report.submitted_at and report.submitted_at <= overdue_before)
     return render(request, "expenses/approval_list.html", {
         "reports": reports,
+        "to_reject": services.reports_to_reject(request.user),
         "reminder_days": settings.APPROVAL_REMINDER_DAYS,
         "covering_for": services.active_delegations(delegate=request.user),
     })
@@ -309,6 +312,8 @@ def integration(request):
         "failed": ExpenseReport.objects.filter(status=S.APPROVED, sync_status=ExpenseReport.SyncStatus.FAILED)
         .select_related("employee"),
         "queued": ExpenseReport.objects.filter(status=S.APPROVED, sync_status=ExpenseReport.SyncStatus.NOT_SENT)
+        .select_related("employee"),
+        "deleted": ExpenseReport.objects.filter(status=S.APPROVED, sync_status=ExpenseReport.SyncStatus.DELETED)
         .select_related("employee"),
         "logs": logs[:100],
         "directions": IntegrationLog.Direction.choices,

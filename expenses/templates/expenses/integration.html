@@ -5,9 +5,12 @@
   <form method="post">{% csrf_token %}<button class="btn btn-secondary"><i class="bi bi-arrow-repeat"></i> Refresh reference data</button></form>
 </div>
 <p class="mb-4 text-sm text-slate-500">Connection mode: <strong>{{ netsuite_mode }}</strong>. Employees, expense categories, currencies and segments come from NetSuite; approved reports are pushed back as Expense Report transactions.</p>
-<div class="grid gap-4 md:grid-cols-2">
+<div class="grid gap-4 md:grid-cols-3">
   <div class="card"><div class="card-header">Failed ({{ failed|length }})</div>
     <ul class="divide-y divide-slate-100 text-sm">{% for r in failed %}<li class="px-4 py-2"><a href="{% url 'expenses:report_detail' r.pk %}">{{ r.reference }}</a> {{ r.employee.name }} – <span class="text-red-600">{{ r.last_sync_error|truncatechars:120 }}</span></li>{% empty %}<li class="px-4 py-2 text-slate-500">None</li>{% endfor %}</ul>
+  </div>
+  <div class="card"><div class="card-header">Deleted in NetSuite – awaiting rejection ({{ deleted|length }})</div>
+    <ul class="divide-y divide-slate-100 text-sm">{% for r in deleted %}<li class="px-4 py-2"><a href="{% url 'expenses:report_detail' r.pk %}">{{ r.reference }}</a> {{ r.employee.name }}{% if r.ns_deleted_by %} <span class="text-slate-500">· by {{ r.ns_deleted_by }}</span>{% endif %}</li>{% empty %}<li class="px-4 py-2 text-slate-500">None</li>{% endfor %}</ul>
   </div>
   <div class="card"><div class="card-header">Queued ({{ queued|length }})</div>
     <ul class="divide-y divide-slate-100 text-sm">{% for r in queued %}<li class="px-4 py-2"><a href="{% url 'expenses:report_detail' r.pk %}">{{ r.reference }}</a> {{ r.employee.name }}</li>{% empty %}<li class="px-4 py-2 text-slate-500">None</li>{% endfor %}</ul>

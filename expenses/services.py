@@ -200,7 +200,31 @@ def can_delete(user, report: ExpenseReport) -> bool:
 
 
 def can_sync(user, report: ExpenseReport) -> bool:
-    return user.has_perm("expenses.sync_expensereport") and report.status == S.APPROVED
+    return (user.has_perm("expenses.sync_expensereport") and report.status == S.APPROVED
+            and report.sync_status != ExpenseReport.SyncStatus.DELETED)
+
+
+def can_reject(user, report: ExpenseReport) -> bool:
+    """
+    Pending reports: whoever may approve. Approved reports that have no NetSuite
+    transaction (deleted in NetSuite, or never created): the approver of record,
+    whoever may approve it now, or Finance. Paid reports: never.
+    """
+    if not user.is_authenticated or report.employee.user_id == user.id:
+        return False
+    if report.status == S.PENDING_APPROVAL:
+        return can_approve(user, report)
+    if report.status == S.APPROVED and not report.ns_internal_id:
+        return (report.approved_by_id == user.id or bool(approval_role(user, report))
+                or user.has_perm("expenses.approve_any_expensereport"))
+    return False
+
+
+def reports_to_reject(user):
+    """Approved reports whose NetSuite transaction was deleted and that `user` may send back."""
+    qs = ExpenseReport.objects.filter(status=S.APPROVED, sync_status=ExpenseReport.SyncStatus.DELETED) \
+        .exclude(employee__user=user).select_related("employee__supervisor__user", "approved_by")
+    return [r for r in qs if can_reject(user, r)]
 
 
 def submit(report: ExpenseReport, user):
@@ -250,17 +274,62 @@ def approve(report: ExpenseReport, user):
 
 
 def reject(report: ExpenseReport, user, reason: str):
-    if not can_approve(user, report):
+    """
+    Send a report back to the employee as Draft. Works while it is pending approval,
+    and after approval as long as it has no NetSuite transaction (see can_reject).
+    """
+    if report.status not in (S.PENDING_APPROVAL, S.APPROVED):
+        raise ValidationError("Only reports pending approval, or approved reports without a NetSuite "
+                              "transaction, can be rejected.")
+    if report.status == S.APPROVED and report.ns_internal_id:
+        raise ValidationError("This report has a NetSuite transaction. It must be deleted in NetSuite first.")
+    if not can_reject(user, report):
         raise PermissionDenied
-    if report.status != S.PENDING_APPROVAL:
-        raise ValidationError("Only reports pending approval can be rejected.")
     if not reason.strip():
         raise ValidationError("Please give a reason for the rejection.")
+    was_approved = report.status == S.APPROVED
     report.status = S.DRAFT  # back to the employee, with the reason
     report.rejection_reason = reason.strip()
-    report._change_reason = "Returned to the employee"
+    if was_approved:  # start the approval and NetSuite cycle again
+        report.approved_by = report.approved_on_behalf_of = report.approved_at = None
+        report.sync_status = ExpenseReport.SyncStatus.NOT_SENT
+        report.sync_attempts = 0
+        report.last_sync_error = ""
+    report._change_reason = "Returned to the employee" + (" after approval" if was_approved else "")
     report.save()
     notify("returned", report)
+
+
+def mark_deleted_in_netsuite(report: ExpenseReport, *, ns_internal_id="", deleted_by="") -> bool:
+    """
+    NetSuite reports that the expense report transaction was deleted there.
+    The internal ID is cleared and the report is not re-sent automatically: the
+    approver rejects it, the employee corrects it, and after approval a new
+    transaction is created (under a new external ID). Returns True if changed.
+    """
+    import uuid
+
+    if report.status == S.PAID:
+        raise ValidationError(f"{report.reference} is Paid; a paid expense report cannot be deleted in NetSuite.")
+    if not report.ns_internal_id:
+        return False  # already handled (or never created)
+    if ns_internal_id and str(ns_internal_id) != report.ns_internal_id:
+        raise ValidationError(
+            f"{report.reference} is linked to NetSuite record {report.ns_internal_id}, not {ns_internal_id}.")
+    old = report.ns_tran_id or report.ns_internal_id
+    report.ns_internal_id = ""
+    report.ns_tran_id = ""
+    report.ns_status = "Deleted in NetSuite"
+    report.sync_status = ExpenseReport.SyncStatus.DELETED
+    report.ns_deleted_at = timezone.now()
+    report.ns_deleted_by = (deleted_by or "")[:150]
+    report.external_id = uuid.uuid4()  # the re-created transaction gets a fresh external ID
+    report._change_reason = f"NetSuite: transaction {old} deleted" + (f" by {deleted_by}" if deleted_by else "")
+    report.last_reminded_at = None  # reminders count from the deletion
+    report.save()
+    if report.status == S.APPROVED:
+        notify("netsuite_deleted", report)
+    return True
 
 
 def apply_netsuite_status(report: ExpenseReport, status: str, *, paid_date=None, payment_reference="",
@@ -315,6 +384,14 @@ def send_approval_reminders(now=None) -> int:
     for report in due:
         notify("reminder", report)
         # bookkeeping only: .update() keeps it out of the audit trail
+        ExpenseReport.objects.filter(pk=report.pk).update(last_reminded_at=now)
+        count += 1
+    # NetSuite transaction deleted but the report not rejected yet: remind the last approver
+    deleted = ExpenseReport.objects.filter(
+        status=S.APPROVED, sync_status=ExpenseReport.SyncStatus.DELETED, ns_deleted_at__lte=cutoff).filter(
+        Q(last_reminded_at__isnull=True) | Q(last_reminded_at__lte=cutoff))
+    for report in deleted:
+        notify("netsuite_deleted", report, reminder=True)
         ExpenseReport.objects.filter(pk=report.pk).update(last_reminded_at=now)
         count += 1
     return count

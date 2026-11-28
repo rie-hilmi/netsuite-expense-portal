@@ -11,6 +11,11 @@ updates:
   - package-ecosystem: npm          # Tailwind CSS build tooling
     directory: /
     schedule: {interval: monthly}
+    groups:
+      tailwind:                     # the CLI and the library must move together
+        patterns: ["tailwindcss", "@tailwindcss/*"]
+    # A Tailwind update changes the compiled CSS, so the "Compiled CSS is up to date" check
+    # fails until someone runs `npm ci && npm run build:css` on the PR branch and commits.
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: monthly}

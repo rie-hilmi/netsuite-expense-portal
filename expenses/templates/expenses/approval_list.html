@@ -6,6 +6,20 @@
   <h1 class="text-2xl font-semibold">Awaiting your approval</h1>
   <a href="{% url 'expenses:delegations' %}" class="btn btn-secondary"><i class="bi bi-calendar2-x"></i> Out of office</a>
 </div>
+{% if to_reject %}
+<div class="card mb-4 border-amber-300">
+  <div class="card-header text-amber-800"><i class="bi bi-exclamation-triangle"></i> Needs action: NetSuite transaction deleted ({{ to_reject|length }})</div>
+  <ul class="divide-y divide-slate-100 text-sm">
+    {% for r in to_reject %}
+    <li class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+      <span><strong>{{ r.reference }}</strong> · {{ r.employee.name }} · {{ r.purpose|truncatechars:50 }}
+        <span class="block text-xs text-slate-500">Deleted in NetSuite{% if r.ns_deleted_by %} by {{ r.ns_deleted_by }}{% endif %}{% if r.ns_deleted_at %} on {{ r.ns_deleted_at|date:"DATE_FORMAT" }}{% endif %} – reject it so the employee can correct it</span></span>
+      <a href="{% url 'expenses:report_detail' r.pk %}" class="btn btn-sm btn-primary">Review</a>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
 {% for d in covering_for %}
 <div class="alert alert-info"><div>You are approving on behalf of <strong>{{ d.delegator|person }}</strong> until {{ d.end_date|date:"DATE_FORMAT" }}{% if d.reason %} ({{ d.reason }}){% endif %}.</div></div>
 {% endfor %}

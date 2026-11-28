@@ -82,33 +82,28 @@ def find_report(ns_internal_id: str, external_id: str):
     prefix = settings.NETSUITE["EXTERNAL_ID_PREFIX"]
     if external_id and external_id.startswith(prefix):
         try:
-            return ExpenseReport.objects.filter(external_id=uuid.UUID(external_id[len(prefix):])).first()
+            ext = uuid.UUID(external_id[len(prefix):])
         except ValueError:
             return None
+        report = ExpenseReport.objects.filter(external_id=ext).first()
+        if report is None:  # the external ID may have been rotated after an earlier deletion
+            past = ExpenseReport.history.filter(external_id=ext).order_by("-history_date").first()
+            report = ExpenseReport.objects.filter(pk=past.id).first() if past else None
+        return report
+    if ns_internal_id:  # matched a NetSuite record that is no longer linked (e.g. already deleted)
+        past = ExpenseReport.history.filter(ns_internal_id=ns_internal_id).order_by("-history_date").first()
+        return ExpenseReport.objects.filter(pk=past.id).first() if past else None
     return None
 
 
-@extend_schema(
-    tags=["netsuite (inbound)"],
-    summary="NetSuite reports an expense report's payment status",
-    description="Called by NetSuite (User Event script on Bill Payment) when an expense report created by "
-                "the portal is paid, or when that payment is voided/deleted. Idempotent: sending the same "
-                "update again returns `changed: false`. Authenticate with `Authorization: Api-Key <token>`.",
-    request=s.NetSuiteStatusUpdateSerializer,
-    responses={
-        200: s.NetSuiteStatusResultSerializer,
-        400: OpenApiResponse(description="Invalid payload"),
-        401: OpenApiResponse(description="Missing or wrong API key"),
-        404: OpenApiResponse(description="No portal report for that NetSuite record"),
-        409: OpenApiResponse(description="Report is not Approved/Paid in the portal"),
-    },
-)
-class ExpenseReportStatusFromNetSuite(APIView):
+class NetSuiteInboundView(APIView):
+    """Base for endpoints NetSuite calls: API-key auth, throttling, and an IntegrationLog row per call."""
+
     authentication_classes = [NetSuiteApiKeyAuthentication]
     permission_classes = [IsNetSuite]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "netsuite"
-    log_activity = "Payment status from NetSuite"
+    log_activity = "Call from NetSuite"
 
     def initial(self, request, *args, **kwargs):
         self._started = time.monotonic()
@@ -136,6 +131,25 @@ class ExpenseReportStatusFromNetSuite(APIView):
             )
         return response
 
+
+@extend_schema(
+    tags=["netsuite (inbound)"],
+    summary="NetSuite reports an expense report's payment status",
+    description="Called by NetSuite (User Event script on Bill Payment) when an expense report created by "
+                "the portal is paid, or when that payment is voided/deleted. Idempotent: sending the same "
+                "update again returns `changed: false`. Authenticate with `Authorization: Api-Key <token>`.",
+    request=s.NetSuiteStatusUpdateSerializer,
+    responses={
+        200: s.NetSuiteStatusResultSerializer,
+        400: OpenApiResponse(description="Invalid payload"),
+        401: OpenApiResponse(description="Missing or wrong API key"),
+        404: OpenApiResponse(description="No portal report for that NetSuite record"),
+        409: OpenApiResponse(description="Report is not Approved/Paid in the portal"),
+    },
+)
+class ExpenseReportStatusFromNetSuite(NetSuiteInboundView):
+    log_activity = "Payment status from NetSuite"
+
     def post(self, request):
         ser = s.NetSuiteStatusUpdateSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
@@ -160,5 +174,46 @@ class ExpenseReportStatusFromNetSuite(APIView):
                        if report.status == ExpenseReport.Status.PAID else "NetSuite: payment reversed, back to Approved")
                 SyncLog.objects.create(kind=SyncLog.Kind.STATUS_FROM_NETSUITE, report=report, success=True,
                                        message=msg, request_payload=request.data)
+        return Response({"id": report.pk, "reference": report.reference, "status": report.status,
+                         "changed": changed})
+
+
+@extend_schema(
+    tags=["netsuite (inbound)"],
+    summary="NetSuite reports that an expense report transaction was deleted",
+    description="Called by NetSuite (User Event script on Expense Report, on delete) for transactions created "
+                "by the portal. The portal clears the NetSuite internal ID, does not re-send the report, and asks "
+                "the approver to reject it; after correction and approval a new transaction is created. "
+                "Idempotent. Authenticate with `Authorization: Api-Key <token>`.",
+    request=s.NetSuiteDeletionSerializer,
+    responses={
+        200: s.NetSuiteStatusResultSerializer,
+        401: OpenApiResponse(description="Missing or wrong API key"),
+        404: OpenApiResponse(description="No portal report for that NetSuite record"),
+        409: OpenApiResponse(description="Report is Paid, or linked to a different NetSuite record"),
+    },
+)
+class ExpenseReportDeletedInNetSuite(NetSuiteInboundView):
+    log_activity = "Transaction deleted in NetSuite"
+
+    def post(self, request):
+        ser = s.NetSuiteDeletionSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        data = ser.validated_data
+        with transaction.atomic():
+            report = find_report(data.get("ns_internal_id") or "", data.get("external_id") or "")
+            if report is None:
+                raise exceptions.NotFound("No portal expense report matches that NetSuite record.")
+            report = ExpenseReport.objects.select_for_update().get(pk=report.pk)
+            self._report = report
+            try:
+                changed = run_service(lambda: services.mark_deleted_in_netsuite(
+                    report, ns_internal_id=data.get("ns_internal_id") or "", deleted_by=data.get("deleted_by") or ""))
+            except exceptions.ValidationError as exc:
+                return Response(exc.detail, status=status.HTTP_409_CONFLICT)
+            if changed:
+                SyncLog.objects.create(kind=SyncLog.Kind.STATUS_FROM_NETSUITE, report=report, success=True,
+                                       message=f"NetSuite: transaction deleted by {report.ns_deleted_by or 'unknown'}",
+                                       request_payload=request.data)
         return Response({"id": report.pk, "reference": report.reference, "status": report.status,
                          "changed": changed})

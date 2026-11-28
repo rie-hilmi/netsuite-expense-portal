@@ -24,6 +24,8 @@ urlpatterns = [
     path("integration/refresh-reference-data/", views.RefreshReferenceDataView.as_view(), name="refresh-reference"),
     path("netsuite/expense-report-status/", netsuite_inbound.ExpenseReportStatusFromNetSuite.as_view(),
          name="netsuite-expense-report-status"),
+    path("netsuite/expense-report-deleted/", netsuite_inbound.ExpenseReportDeletedInNetSuite.as_view(),
+         name="netsuite-expense-report-deleted"),
     path("schema/", SpectacularAPIView.as_view(api_version="v1"), name="schema"),
     path("docs/", SpectacularSwaggerView.as_view(url_name="api:schema"), name="docs"),
     path("redoc/", SpectacularRedocView.as_view(url_name="api:schema"), name="redoc"),

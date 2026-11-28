@@ -21,6 +21,7 @@ EVENTS = {
     "paid": ("Your expense report {ref} has been paid", "employee"),
     "payment_reversed": ("Payment for your expense report {ref} was reversed", "employee"),
     "reminder": ("Reminder: {ref} from {employee} is waiting for your approval", "approvers"),
+    "netsuite_deleted": ("Action needed: the NetSuite transaction for {ref} was deleted", "approver_of_record"),
 }
 
 
@@ -41,8 +42,11 @@ def _employee_address(report):
 def recipients(event: str, report) -> list[str]:
     from . import services
 
-    if EVENTS[event][1] == "employee":
+    audience = EVENTS[event][1]
+    if audience == "employee":
         addresses = [_employee_address(report)]
+    elif audience == "approver_of_record" and report.approved_by and report.approved_by.is_active:
+        addresses = [report.approved_by.email]
     else:
         addresses = [u.email for u in services.approval_recipients(report)]
     return sorted({a for a in addresses if a})
@@ -67,6 +71,8 @@ def send(event: str, report_id: int, extra=None) -> str:
         **(extra or {}),
     }
     subject = EVENTS[event][0].format(ref=report.reference, employee=report.employee.name)
+    if (extra or {}).get("reminder") and not subject.startswith("Reminder"):
+        subject = f"Reminder: {subject}"
     message = EmailMultiAlternatives(
         subject=subject,
         body=render_to_string(f"emails/{event}.txt", context),

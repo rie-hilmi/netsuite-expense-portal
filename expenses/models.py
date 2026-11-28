@@ -130,6 +130,7 @@ class ExpenseReport(models.Model):
         NOT_SENT = "not_sent", "Not sent"
         SENT = "sent", "Posted to NetSuite"
         FAILED = "failed", "Sync failed"
+        DELETED = "deleted", "Deleted in NetSuite"   # not re-sent; the approver rejects it
 
     EDITABLE_STATUSES = {Status.DRAFT}
 
@@ -168,6 +169,8 @@ class ExpenseReport(models.Model):
     sync_attempts = models.PositiveIntegerField(default=0)
     last_sync_error = models.TextField(blank=True)
     synced_at = models.DateTimeField(null=True, blank=True)
+    ns_deleted_at = models.DateTimeField("deleted in NetSuite at", null=True, blank=True)
+    ns_deleted_by = models.CharField("deleted in NetSuite by", max_length=150, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
