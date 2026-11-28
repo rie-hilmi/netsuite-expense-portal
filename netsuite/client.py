@@ -8,13 +8,15 @@ portal can be developed and demoed without a NetSuite account.
 import itertools
 import logging
 import re
-from urllib.parse import quote
+import time
+from urllib.parse import quote, urlencode
 
 import requests
 from django.conf import settings
 
 from .auth import OAuth2ClientCredentials, account_host, token_based_auth
 from .exceptions import NetSuiteError
+from .integration_log import record_call
 
 logger = logging.getLogger("netsuite")
 
@@ -33,14 +35,32 @@ class NetSuiteClient:
 
     # -- low level ----------------------------------------------------------
     def _request(self, method, url, **kwargs):
+        """Every call to NetSuite goes through here and is written to IntegrationLog."""
         kwargs.setdefault("timeout", self.timeout)
+        endpoint = url + ("?" + urlencode(kwargs["params"]) if kwargs.get("params") else "")
+        started = time.monotonic()
+        resp, error = None, ""
         try:
             resp = self.session.request(method, url, **kwargs)
+            if resp.status_code >= 400:
+                err = self._error_from_response(resp)
+                error = str(err)
+                raise err
+            return resp
         except requests.RequestException as exc:
-            raise NetSuiteError(f"Could not reach NetSuite: {exc}") from exc
-        if resp.status_code >= 400:
-            raise self._error_from_response(resp)
-        return resp
+            error = f"Could not reach NetSuite: {exc}"
+            raise NetSuiteError(error) from exc
+        finally:
+            location = resp.headers.get("Location", "") if resp is not None else ""
+            match = re.search(r"/(\d+)$", location)
+            record_call(
+                direction="outbound", method=method, endpoint=endpoint, payload=kwargs.get("json"),
+                response_status=resp.status_code if resp is not None else None,
+                response_body=(resp.text if resp is not None else "") or (f"Location: {location}" if location else ""),
+                success=resp is not None and resp.status_code < 400,
+                error=error, duration_ms=int((time.monotonic() - started) * 1000),
+                ns_record_id=match.group(1) if match else "",
+            )
 
     @staticmethod
     def _error_from_response(resp):
@@ -150,15 +170,26 @@ class MockNetSuiteClient:
         ],
     }
 
+    BASE = "mock://netsuite/services/rest"
+
     def __init__(self):
         self.records = {}
         self.files = []
         self._ids = itertools.count(1000)
 
+    def _log(self, method, endpoint, payload=None, response=None, ns_record_id=""):
+        import json
+        record_call(direction="outbound", method=method, endpoint=endpoint, payload=payload, response_status=200,
+                    response_body=json.dumps(response, default=str) if response is not None else "",
+                    success=True, duration_ms=0, ns_record_id=ns_record_id)
+
     def suiteql(self, query: str):
         match = re.search(r"\bFROM\s+(\w+)", query, re.IGNORECASE)
         table = match.group(1).lower() if match else ""
-        yield from (dict(row) for row in self.REFERENCE.get(table, []))
+        rows = [dict(row) for row in self.REFERENCE.get(table, [])]
+        self._log("POST", f"{self.BASE}/query/v1/suiteql?limit=1000&offset=0", {"q": query},
+                  {"items": rows, "hasMore": False})
+        yield from rows
 
     def upsert_record(self, record_type, external_id, body, replace_sublists=()):
         key = (record_type, external_id)
@@ -166,17 +197,25 @@ class MockNetSuiteClient:
         internal_id = existing["id"] if existing else str(next(self._ids))
         self.records[key] = {"id": internal_id, "tranId": f"EXP{internal_id}", **body}
         logger.info("[mock] upserted %s %s -> %s", record_type, external_id, internal_id)
+        replace = f"?replace={','.join(replace_sublists)}" if replace_sublists else ""
+        self._log("PUT", f"{self.BASE}/record/v1/{record_type}/eid:{external_id}{replace}", body, None,
+                  ns_record_id=internal_id)
         return internal_id
 
     def get_record(self, record_type, record_id, fields=None):
         for (rtype, ext), rec in self.records.items():
             if rtype == record_type and (rec["id"] == str(record_id) or f"eid:{ext}" == record_id):
+                fields_q = f"?fields={','.join(fields)}" if fields else ""
+                self._log("GET", f"{self.BASE}/record/v1/{record_type}/{record_id}{fields_q}", None,
+                          {k: rec[k] for k in (fields or ["id"]) if k in rec}, ns_record_id=rec["id"])
                 return rec
         raise NetSuiteError("Record not found", status_code=404)
 
     def call_restlet(self, script_id, deploy_id, payload):
         file_id = str(next(self._ids))
         self.files.append({"id": file_id, **{k: v for k, v in payload.items() if k != "contents"}})
+        self._log("POST", f"mock://netsuite/app/site/hosting/restlet.nl?script={script_id}&deploy={deploy_id}",
+                  payload, {"fileId": file_id}, ns_record_id=payload.get("expenseReportId", ""))
         return {"fileId": file_id}
 
 

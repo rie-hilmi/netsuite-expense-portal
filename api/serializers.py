@@ -6,7 +6,9 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from expenses import services
-from expenses.models import Currency, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, SyncLog
+from expenses.models import (
+    Currency, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, SyncLog,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -272,6 +274,14 @@ class SyncLogSerializer(serializers.ModelSerializer):
     class Meta:
         model = SyncLog
         fields = ["id", "kind", "report", "report_reference", "success", "message", "created_at"]
+
+
+class IntegrationLogSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = IntegrationLog
+        fields = ["id", "created_at", "direction", "activity", "method", "endpoint", "record_type", "record_id",
+                  "ns_record_id", "report", "request_payload", "response_status", "response_body", "success",
+                  "error", "duration_ms"]
 
 
 class LogoutSerializer(serializers.Serializer):

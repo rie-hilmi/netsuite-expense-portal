@@ -13,10 +13,14 @@
     <ul class="divide-y divide-slate-100 text-sm">{% for r in queued %}<li class="px-4 py-2"><a href="{% url 'expenses:report_detail' r.pk %}">{{ r.reference }}</a> {{ r.employee.name }}</li>{% empty %}<li class="px-4 py-2 text-slate-500">None</li>{% endfor %}</ul>
   </div>
 </div>
-<h2 class="mt-6 mb-2 text-lg font-semibold">Recent activity</h2>
-<div class="card overflow-x-auto"><table class="table text-xs">
-  <thead><tr><th>When</th><th>Type</th><th>Report</th><th>Result</th></tr></thead>
-  <tbody>{% for log in logs %}<tr><td class="whitespace-nowrap">{{ log.created_at }}</td><td>{{ log.get_kind_display }}</td><td>{% if log.report %}<a href="{% url 'expenses:report_detail' log.report_id %}">{{ log.report.reference }}</a>{% endif %}</td>
-  <td><i class="bi {% if log.success %}bi-check-circle text-emerald-600{% else %}bi-x-circle text-red-600{% endif %}"></i> {{ log.message|truncatechars:160 }}</td></tr>{% empty %}<tr><td colspan="4" class="py-6 text-center text-slate-500">No activity yet.</td></tr>{% endfor %}</tbody>
-</table></div>
+<div class="mt-6 mb-2 flex flex-wrap items-center justify-between gap-2">
+  <h2 class="text-lg font-semibold">Integration log</h2>
+  <div class="flex flex-wrap gap-1.5">
+    <a href="?" class="filter-pill {% if not current_direction and not only_failed %}active{% endif %}">All</a>
+    {% for value, label in directions %}<a href="?direction={{ value }}" class="filter-pill {% if current_direction == value %}active{% endif %}">{{ label }}</a>{% endfor %}
+    <a href="?failed=1" class="filter-pill {% if only_failed %}active{% endif %}">Failed only</a>
+  </div>
+</div>
+<p class="mb-2 text-xs text-slate-500">Every call between the portal and NetSuite, newest first (last 100). Secrets and file contents are never stored.</p>
+{% include "expenses/_integration_log_table.html" %}
 {% endblock %}

@@ -3,6 +3,8 @@ Endpoint NetSuite calls to report payment status (Approved -> Paid, and back
 when a payment is voided). Authenticated with a shared API key, not a user.
 """
 import hmac
+import json
+import time
 import uuid
 
 from django.conf import settings
@@ -18,6 +20,7 @@ from rest_framework.views import APIView
 
 from expenses import services
 from expenses.models import ExpenseReport, SyncLog
+from netsuite.integration_log import activity, record_call
 
 from . import serializers as s
 from .views import run_service
@@ -105,6 +108,33 @@ class ExpenseReportStatusFromNetSuite(APIView):
     permission_classes = [IsNetSuite]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "netsuite"
+    log_activity = "Payment status from NetSuite"
+
+    def initial(self, request, *args, **kwargs):
+        self._started = time.monotonic()
+        self._report = None
+        super().initial(request, *args, **kwargs)
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        """Log every inbound call, including rejected ones (bad key, bad payload, conflicts)."""
+        response = super().finalize_response(request, response, *args, **kwargs)
+        try:
+            payload = request.data if isinstance(request.data, (dict, list)) else None
+        except Exception:  # unparsable body
+            payload = None
+        ns_id = str(payload.get("ns_internal_id") or "") if isinstance(payload, dict) else ""
+        with activity(self.log_activity, record_type="expense report",
+                      record_id=self._report.pk if getattr(self, "_report", None) else "",
+                      ns_record_id=ns_id, report=getattr(self, "_report", None)):
+            record_call(
+                direction="inbound", method=request.method, endpoint=request.build_absolute_uri(),
+                payload=payload, response_status=response.status_code,
+                response_body=json.dumps(response.data, default=str) if getattr(response, "data", None) is not None else "",
+                success=response.status_code < 300,
+                error="" if response.status_code < 300 else str(getattr(response, "data", ""))[:2000],
+                duration_ms=int((time.monotonic() - getattr(self, "_started", time.monotonic())) * 1000),
+            )
+        return response
 
     def post(self, request):
         ser = s.NetSuiteStatusUpdateSerializer(data=request.data)
@@ -115,6 +145,7 @@ class ExpenseReportStatusFromNetSuite(APIView):
             if report is None:
                 raise exceptions.NotFound("No portal expense report matches that NetSuite record.")
             report = ExpenseReport.objects.select_for_update().get(pk=report.pk)
+            self._report = report
             try:
                 changed = run_service(
                     lambda: services.apply_netsuite_status(

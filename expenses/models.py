@@ -266,3 +266,39 @@ class SyncLog(models.Model):
 
     def __str__(self):
         return f"{self.get_kind_display()} {'OK' if self.success else 'FAILED'} {self.created_at:%Y-%m-%d %H:%M}"
+
+
+class IntegrationLog(models.Model):
+    """
+    One row per HTTP call between the portal and NetSuite, in either direction:
+    when, which activity, which endpoint, which record, what was sent and what
+    came back. Written outside business transactions so failures are kept too.
+    """
+
+    class Direction(models.TextChoices):
+        OUTBOUND = "outbound", "Portal → NetSuite"
+        INBOUND = "inbound", "NetSuite → Portal"
+
+    created_at = models.DateTimeField("date/time", auto_now_add=True, db_index=True)
+    direction = models.CharField(max_length=8, choices=Direction.choices, db_index=True)
+    activity = models.CharField(max_length=100, db_index=True, help_text="e.g. 'Push expense report'")
+    method = models.CharField(max_length=8)
+    endpoint = models.CharField(max_length=500)
+    record_type = models.CharField(max_length=50, blank=True)
+    record_id = models.CharField("portal record ID", max_length=64, blank=True, db_index=True)
+    ns_record_id = models.CharField("NetSuite record ID", max_length=64, blank=True, db_index=True)
+    report = models.ForeignKey(ExpenseReport, null=True, blank=True, on_delete=models.SET_NULL,
+                               related_name="integration_logs")
+    request_payload = models.JSONField(null=True, blank=True)
+    response_status = models.PositiveSmallIntegerField(null=True, blank=True)
+    response_body = models.TextField(blank=True)
+    success = models.BooleanField(default=False, db_index=True)
+    error = models.TextField(blank=True)
+    duration_ms = models.PositiveIntegerField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["direction", "-created_at"])]
+
+    def __str__(self):
+        return f"{self.created_at:%Y-%m-%d %H:%M:%S} {self.get_direction_display()} {self.activity}"

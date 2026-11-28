@@ -73,10 +73,8 @@
 </div>
 {% endif %}
 
-{% if can_sync and sync_logs %}
-<h2 class="mb-2 text-sm font-semibold text-slate-500">Integration log</h2>
-<ul class="card divide-y divide-slate-100 text-sm">
-  {% for log in sync_logs %}<li class="px-4 py-2"><i class="bi {% if log.success %}bi-check-circle text-emerald-600{% else %}bi-x-circle text-red-600{% endif %}"></i> {{ log.created_at }} – {{ log.message }}</li>{% endfor %}
-</ul>
+{% if can_sync and integration_logs %}
+<h2 class="mb-2 text-sm font-semibold text-slate-500">Integration log (this report)</h2>
+{% with logs=integration_logs %}{% include "expenses/_integration_log_table.html" %}{% endwith %}
 {% endif %}
 {% endblock %}

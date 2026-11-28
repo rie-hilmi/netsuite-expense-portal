@@ -1,8 +1,8 @@
 from django.contrib import admin
 
 from .models import (
-    Currency, Department, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, Location, NsClass, Subsidiary,
-    SyncLog,
+    Currency, Department, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, Location, NsClass,
+    Subsidiary, SyncLog,
 )
 
 
@@ -74,3 +74,25 @@ class SyncLogAdmin(admin.ModelAdmin):
     list_display = ("created_at", "kind", "report", "success", "message")
     list_filter = ("kind", "success")
     readonly_fields = ("kind", "report", "success", "message", "request_payload", "created_at")
+
+
+@admin.register(IntegrationLog)
+class IntegrationLogAdmin(admin.ModelAdmin):
+    """Read-only: the log is an audit trail."""
+
+    list_display = ("created_at", "direction", "activity", "method", "short_endpoint", "record_type", "record_id",
+                    "ns_record_id", "response_status", "success", "duration_ms")
+    list_filter = ("direction", "success", "activity", "created_at")
+    search_fields = ("endpoint", "record_id", "ns_record_id", "activity", "error")
+    date_hierarchy = "created_at"
+    list_select_related = ("report",)
+
+    @admin.display(description="endpoint")
+    def short_endpoint(self, obj):
+        return obj.endpoint if len(obj.endpoint) < 80 else obj.endpoint[:77] + "…"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False

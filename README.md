@@ -180,7 +180,8 @@ Authorization: Api-Key <NETSUITE_INBOUND_TOKEN>
 ```
 
 * **Allowed changes:** `status` can only be `paid` (Approved → Paid) or `approved`
-  (Paid → Approved, when the payment is voided or deleted). Anything else returns
+  (Paid → Approved, when the payment is deleted, voided, or no longer applied to the
+  report). Anything else returns
   *409 Conflict*. For example, NetSuite cannot mark a report Paid while it is still
   Pending Approval in the portal.
 * **Retries are safe:** repeated calls return `changed: false`. Every change is written
@@ -206,6 +207,47 @@ Setup:
      Records Browser.
    * A partial payment leaves the report *Approved*.
 
+### Integration logs (both directions)
+Every call between the portal and NetSuite is logged on **both** sides with the same
+information: date/time, direction, activity name, endpoint, record ID(s), the payload
+sent, and the response.
+
+**Portal side – `IntegrationLog` table**
+* **What's logged:** every call the portal makes to NetSuite, plus every call NetSuite
+  makes to the portal, including rejected ones (wrong key, invalid data, conflicts).
+  * Outbound calls go through the HTTP client, so nothing is missed: pulling reference
+    data, pushing an expense report, reading its document number, uploading receipts,
+    and fetching OAuth tokens.
+* **Where to see it:**
+  * the *NetSuite integration* page, with filters for direction and failed calls;
+  * each report's page, for Finance;
+  * `/admin` (read-only);
+  * the API at `GET /api/v1/integration/logs/` (Finance only).
+* **Never stored:** API keys, OAuth assertions, tokens and receipt file contents.
+  Receipts appear as `<N characters omitted>`.
+* **Failed pulls are kept:** network calls run outside database transactions, so a
+  failed pull still leaves its log rows.
+* **Retention:** `python manage.py purge_integration_logs` deletes rows older than
+  `INTEGRATION_LOG_RETENTION_DAYS` (default 180). Schedule it daily.
+
+**NetSuite side – custom record *Expense Portal Integration Log***
+(`customrecord_exp_portal_log`)
+* **Fields:** Date/Time, Direction, Activity, HTTP Method, Endpoint, Record Type,
+  Record ID, Portal Record ID, Payload, Response Code, Response Body, Success, Error,
+  Duration.
+* **Definition:** `netsuite_scripts/objects/customrecord_exp_portal_log.xml` (SDF).
+  Deploy it with your SDF project, or create the record by hand with these field IDs.
+  Run `suitecloud project:validate` first.
+* **Logging library:** `netsuite_scripts/exp_portal_log_lib.js` sends each call to the
+  portal and writes the log record. Logging never throws, so a logging problem can't
+  block a payment.
+* **Setup:** upload the library to the same File Cabinet folder as
+  `customscript_exp_portal_payment_ue.js`. Any future script that pushes to the portal
+  should use `portalLog.post(...)` so it is logged the same way.
+* **Access:** the integration role, and anyone reviewing the log, needs permission on
+  the custom record. Plan a saved search or a scheduled cleanup to keep its size in
+  check.
+
 ### 3. Scheduling
 If `NETSUITE_SYNC_ON_APPROVE=true`, a report is posted as soon as it is approved.
 Either way, schedule the retry job and the reference data refresh:
@@ -213,6 +255,7 @@ Either way, schedule the retry job and the reference data refresh:
 ```cron
 */15 * * * *  cd /srv/expense-portal && .venv/bin/python manage.py push_expense_reports
 0 2 * * *     cd /srv/expense-portal && .venv/bin/python manage.py sync_netsuite_reference
+30 3 * * *    cd /srv/expense-portal && .venv/bin/python manage.py purge_integration_logs
 ```
 
 ## Field mapping (portal → NetSuite `expenseReport`)
@@ -240,7 +283,8 @@ config/              Django settings & URLs
 api/                 REST API for the mobile app (DRF serializers, views, tests)
 expenses/            models, approval workflow (services.py), views, forms, templates, tests
 netsuite/            auth.py (OAuth2/TBA), client.py (REST + SuiteQL + mock), sync.py (mapping, push, pull)
-netsuite_scripts/    SuiteScript 2.1 RESTlet for receipt upload
+netsuite_scripts/    SuiteScript 2.1: receipt RESTlet, Bill Payment user event, logging library,
+                     objects/ (SDF custom record for the NetSuite-side integration log)
 static/src/app.css   Tailwind CSS source (component classes + sublist styles)
 static/css/app.css   compiled Tailwind CSS, committed
 static/vendor/       Bootstrap Icons font (bundled, no CDN required)

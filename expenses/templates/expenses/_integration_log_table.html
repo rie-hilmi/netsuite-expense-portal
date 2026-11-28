@@ -1,0 +1,31 @@
+{% load portal_extras %}{% comment %}Table of IntegrationLog rows (`logs`), payload and response expandable.{% endcomment %}
+<div class="card overflow-x-auto">
+<table class="table text-xs">
+  <thead><tr><th>Date/time</th><th>Direction</th><th>Activity</th><th>Endpoint</th><th>Record ID</th><th>Result</th><th>Payload</th></tr></thead>
+  <tbody>
+  {% for log in logs %}
+  <tr class="align-top">
+    <td class="whitespace-nowrap tabular-nums">{{ log.created_at|date:"Y-m-d H:i:s" }}</td>
+    <td class="whitespace-nowrap">{% if log.direction == 'outbound' %}<i class="bi bi-box-arrow-up-right text-brand-600"></i> Portal → NetSuite{% else %}<i class="bi bi-box-arrow-in-down-left text-emerald-600"></i> NetSuite → Portal{% endif %}</td>
+    <td class="font-medium">{{ log.activity }}</td>
+    <td class="max-w-72 break-all font-mono text-[11px] text-slate-600"><span class="font-semibold">{{ log.method }}</span> {{ log.endpoint }}</td>
+    <td class="whitespace-nowrap">
+      {% if log.report_id %}<a href="{% url 'expenses:report_detail' log.report_id %}">{{ log.record_type|default:"record" }} {{ log.record_id }}</a>{% elif log.record_id %}{{ log.record_type }} {{ log.record_id }}{% elif log.record_type %}{{ log.record_type }}{% endif %}
+      {% if log.ns_record_id %}<div class="text-slate-500">NetSuite {{ log.ns_record_id }}</div>{% endif %}
+    </td>
+    <td class="whitespace-nowrap"><i class="bi {% if log.success %}bi-check-circle text-emerald-600{% else %}bi-x-circle text-red-600{% endif %}"></i> {{ log.response_status|default:"–" }}{% if log.duration_ms is not None %} <span class="text-slate-400">· {{ log.duration_ms }} ms</span>{% endif %}
+      {% if log.error %}<div class="max-w-56 text-red-600">{{ log.error|truncatechars:140 }}</div>{% endif %}</td>
+    <td class="min-w-48">
+      <details><summary class="cursor-pointer text-brand-600">Show</summary>
+        <div class="mt-1 text-slate-500">Request</div>
+        <pre class="max-h-72 w-96 max-w-[70vw] overflow-auto rounded bg-slate-50 p-2 text-[11px]">{{ log.request_payload|pretty_json|default:"(none)" }}</pre>
+        <div class="mt-1 text-slate-500">Response</div>
+        <pre class="max-h-72 w-96 max-w-[70vw] overflow-auto rounded bg-slate-50 p-2 text-[11px] whitespace-pre-wrap">{{ log.response_body|truncatechars:4000|pretty_json|default:"(empty)" }}</pre>
+      </details>
+    </td>
+  </tr>
+  {% empty %}<tr><td colspan="7" class="py-6 text-center text-slate-500">No calls logged yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>

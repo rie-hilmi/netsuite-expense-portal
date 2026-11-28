@@ -17,8 +17,10 @@
  * API Secret (Setup > Company > API Secrets), allowed for this script:
  *   custsecret_exp_portal_inbound_token  – the same value as NETSUITE_INBOUND_TOKEN in the portal
  *
- * Failures are logged and never block saving the payment. Governance: about 10 units per
- * expense report on the payment, plus 10 for the query.
+ * Every call is written to the Expense Portal Integration Log custom record
+ * (exp_portal_log_lib.js). Failures are logged and never block saving the payment.
+ * Governance: about 14 units per expense report on the payment (10 HTTP + 4 log), plus 10 for the query.
+ * Upload exp_portal_log_lib.js to the same File Cabinet folder as this script.
  *
  * Verify in a sandbox: the apply sublist field ids ('apply', 'doc') and the
  * expense report status code 'I' (Paid In Full) used below are the standard ones,
@@ -27,7 +29,7 @@
  * @NApiVersion 2.1
  * @NScriptType UserEventScript
  */
-define(['N/https', 'N/query', 'N/runtime', 'N/log'], (https, query, runtime, log) => {
+define(['N/https', 'N/query', 'N/runtime', 'N/log', './exp_portal_log_lib'], (https, query, runtime, log, portalLog) => {
     const EXTERNAL_ID_PREFIX = 'EXPPORTAL-';
     const PAID_STATUS_CODE = 'I'; // Expense Report: Paid In Full
 
@@ -94,27 +96,23 @@ define(['N/https', 'N/query', 'N/runtime', 'N/log'], (https, query, runtime, log
                     ns_internal_id: String(er.id),
                     external_id: er.externalid,
                     status: paid && !voided ? 'paid' : 'approved',
-                    ns_status: String(er.status_text || '').replace(/^.*:\s*/, ''),
+                    // NetSuite may still read 'Paid In Full' while the void is being saved
+                    ns_status: voided ? 'Payment voided' : String(er.status_text || '').replace(/^.*:\s*/, ''),
                 };
                 if (body.status === 'paid') {
                     body.paid_date = paymentDate;
                     body.payment_reference = paymentRef;
                 }
-                try {
-                    const resp = https.post({
-                        url,
-                        body: JSON.stringify(body),
-                        headers: { 'Content-Type': 'application/json', Authorization: authHeader },
-                    });
-                    if (resp.code >= 300) {
-                        log.error('Expense Portal status update failed',
-                            `ER ${er.id}: HTTP ${resp.code} ${String(resp.body).slice(0, 500)}`);
-                    } else {
-                        log.debug('Expense Portal status update', `ER ${er.id}: ${body.status}`);
-                    }
-                } catch (e) {
-                    log.error('Expense Portal status update error', `ER ${er.id}: ${e.message}`);
-                }
+                // Logged to customrecord_exp_portal_log; never throws.
+                portalLog.post({
+                    activity: body.status === 'paid' ? 'Payment status to portal: Paid'
+                        : 'Payment status to portal: back to Approved',
+                    url,
+                    body,
+                    headers: { Authorization: authHeader },
+                    recordType: 'expensereport',
+                    recordId: er.id,
+                });
             });
         } catch (e) {
             // Never block the payment because the portal is unreachable.

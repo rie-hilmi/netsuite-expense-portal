@@ -344,3 +344,107 @@ class NetSuiteInboundTests(APIBase):
         finance.user_permissions.add(Permission.objects.get(codename="sync_expensereport"))
         resp = self.client_for(User.objects.get(pk=finance.pk)).post(f"{API}/reports/{report.pk}/sync/")
         self.assertEqual(resp.status_code, 400)  # paid reports are not re-sent
+
+
+from expenses.models import IntegrationLog  # noqa: E402
+
+
+@override_settings(NETSUITE={**NS_SETTINGS, "RECEIPT_RESTLET_SCRIPT_ID": "10", "RECEIPT_RESTLET_DEPLOY_ID": "1"})
+class IntegrationLogTests(APIBase):
+    URL = NetSuiteInboundTests.URL
+    approved_report = NetSuiteInboundTests.approved_report
+
+    def test_push_logs_every_call_with_endpoint_payload_and_ids(self):
+        IntegrationLog.objects.all().delete()
+        data = self.create_report()
+        line_id = data["lines"][0]["id"]
+        self.client_for(self.sam).post(f"{API}/reports/{data['id']}/lines/{line_id}/receipt/",
+                                       {"file": SimpleUploadedFile("taxi.pdf", b"%PDF-1.4 receipt")}, format="multipart")
+        self.client_for(self.sam).post(f"{API}/reports/{data['id']}/submit/")
+        self.client_for(self.alex).post(f"{API}/reports/{data['id']}/approve/")
+        report = ExpenseReport.objects.get(pk=data["id"])
+        logs = list(IntegrationLog.objects.filter(report=report).order_by("id"))
+        self.assertEqual([l.activity for l in logs],
+                         ["Push expense report", "Read expense report number", "Upload receipt"])
+        push, read, upload = logs
+        self.assertTrue(all(l.direction == "outbound" and l.success and l.created_at for l in logs))
+        self.assertEqual((push.method, push.record_type, push.record_id, push.ns_record_id),
+                         ("PUT", "expense report", str(report.pk), report.ns_internal_id))
+        self.assertIn(f"/record/v1/expenseReport/eid:{report.netsuite_external_id}", push.endpoint)
+        self.assertEqual(push.request_payload["entity"], {"id": self.sam_parent.ns_id})
+        self.assertEqual(read.method, "GET")
+        # receipt content is never stored, only its size
+        self.assertEqual(upload.record_type, "expense line")
+        self.assertEqual(upload.record_id, str(line_id))
+        self.assertRegex(upload.request_payload["contents"], r"^<\d+ characters omitted>$")
+        ExpenseLine.objects.get(pk=line_id).receipt.delete()
+
+    def test_failed_call_is_logged(self):
+        from unittest import mock
+        from netsuite.exceptions import NetSuiteError
+        from netsuite.sync import pull_reference_data as pull
+        client = MockNetSuiteClient()
+        IntegrationLog.objects.all().delete()
+        real = client.suiteql
+
+        def flaky(query):
+            if "FROM employee" in query:
+                from netsuite.integration_log import record_call
+                record_call(direction="outbound", method="POST", endpoint="mock://suiteql", payload={"q": query},
+                            response_status=500, response_body="boom", error="HTTP 500")
+                raise NetSuiteError("HTTP 500")
+            return real(query)
+        with mock.patch.object(client, "suiteql", side_effect=flaky):
+            with self.assertRaises(NetSuiteError):
+                pull(client=client)
+        failed = IntegrationLog.objects.get(success=False)
+        self.assertEqual(failed.activity, "Pull reference data: employees")
+        self.assertEqual(failed.response_status, 500)
+        # the successful calls before it are kept too (network calls run outside the DB transaction)
+        self.assertEqual(IntegrationLog.objects.filter(success=True, activity__startswith="Pull").count(), 6)
+
+    def test_inbound_calls_are_logged_including_rejections(self):
+        report = self.approved_report()
+        IntegrationLog.objects.all().delete()
+        body = {"ns_internal_id": report.ns_internal_id, "status": "paid", "paid_date": "2026-12-01",
+                "payment_reference": "BILLPMT-1"}
+        bad = APIClient()
+        bad.credentials(HTTP_AUTHORIZATION="Api-Key wrong")
+        bad.post(self.URL, body, format="json")
+        good = APIClient()
+        good.credentials(HTTP_AUTHORIZATION=f"Api-Key {TOKEN}")
+        good.post(self.URL, body, format="json")
+        # payment deleted in NetSuite -> back to Approved
+        good.post(self.URL, {"ns_internal_id": report.ns_internal_id, "status": "approved",
+                             "ns_status": "Approved by Accounting"}, format="json")
+        logs = list(IntegrationLog.objects.filter(direction="inbound").order_by("id"))
+        self.assertEqual([(l.response_status, l.success) for l in logs], [(401, False), (200, True), (200, True)])
+        self.assertTrue(all(l.activity == "Payment status from NetSuite" and l.method == "POST" for l in logs))
+        self.assertTrue(logs[1].endpoint.endswith("/api/v1/netsuite/expense-report-status/"))
+        self.assertEqual((logs[1].record_id, logs[1].ns_record_id), (str(report.pk), report.ns_internal_id))
+        self.assertEqual(logs[1].request_payload["payment_reference"], "BILLPMT-1")
+        self.assertEqual(logs[1].report_id, report.pk)
+        self.assertIn('"changed": true', logs[1].response_body)
+        report.refresh_from_db()
+        self.assertEqual((report.status, report.paid_date, report.payment_reference), ("approved", None, ""))
+
+    def test_log_api_is_finance_only(self):
+        self.approved_report()
+        self.assertEqual(self.client_for(self.alex).get(f"{API}/integration/logs/").status_code, 403)
+        fin = User.objects.create_user("fin2", "fin2@example.com", "pw")
+        fin.user_permissions.add(Permission.objects.get(codename="sync_expensereport"))
+        c = self.client_for(User.objects.get(pk=fin.pk))
+        data = c.get(f"{API}/integration/logs/", {"direction": "outbound", "activity": "Push expense report"}).data
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["results"][0]["record_type"], "expense report")
+
+    def test_purge_command(self):
+        from datetime import timedelta
+        from django.core.management import call_command
+        from django.utils import timezone
+        self.approved_report()
+        IntegrationLog.objects.filter(activity="Push expense report").update(
+            created_at=timezone.now() - timedelta(days=400))
+        call_command("purge_integration_logs", "--days", "180", stdout=open("/dev/null", "w"))
+        self.assertFalse(IntegrationLog.objects.filter(activity="Push expense report").exists())
+        self.assertTrue(IntegrationLog.objects.exists())

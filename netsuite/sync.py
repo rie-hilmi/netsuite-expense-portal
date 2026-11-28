@@ -19,6 +19,7 @@ from expenses.models import (
 
 from .client import get_client
 from .exceptions import NetSuiteError
+from .integration_log import activity
 
 logger = logging.getLogger("netsuite")
 
@@ -59,7 +60,18 @@ def _upsert(model, row, **extra):
     return obj
 
 
+def _fetch(client, label, query):
+    """Run one SuiteQL query (network only) under its own log activity."""
+    with activity(f"Pull reference data: {label}", record_type=label):
+        return list(client.suiteql(query))
+
+
 def pull_reference_data(client=None, stdout=None) -> dict:
+    """
+    Fetch everything from NetSuite first, then write it in one transaction.
+    Keeping network calls outside the transaction means their IntegrationLog
+    rows survive even when the pull fails.
+    """
     client = client or get_client()
     counts = {}
 
@@ -67,45 +79,44 @@ def pull_reference_data(client=None, stdout=None) -> dict:
         stdout.write(msg) if stdout else logger.info(msg)
 
     try:
-        with transaction.atomic():
-            for model, query, mapping in SIMPLE_QUERIES:
-                n = 0
-                for row in client.suiteql(query):
-                    _upsert(model, row, **{f: (row.get(c) or "") for f, c in mapping.items()})
-                    n += 1
-                counts[str(model._meta.verbose_name_plural)] = n
-
-            # Subsidiaries only exist in OneWorld accounts.
-            try:
-                n = 0
-                for row in client.suiteql(SUBSIDIARY_QUERY):
-                    _upsert(Subsidiary, row, currency=_fk(Currency, row.get("currency")))
-                    n += 1
-                counts["subsidiaries"] = n
-            except NetSuiteError as exc:
-                log(f"Skipping subsidiaries ({exc}) – probably not a OneWorld account.")
-
-            rows = list(client.suiteql(EMPLOYEE_QUERY))
-            for row in rows:
-                full_name = " ".join(filter(None, [row.get("firstname"), row.get("lastname")])) or row.get("entityid")
-                _upsert(
-                    Employee,
-                    {**row, "name": full_name},
-                    entity_id=row.get("entityid") or "",
-                    email=(row.get("email") or "").lower(),
-                    subsidiary=_fk(Subsidiary, row.get("subsidiary")),
-                    department=_fk(Department, row.get("department")),
-                    ns_class=_fk(NsClass, row.get("class")),
-                    location=_fk(Location, row.get("location")),
-                )
-            # Second pass: supervisors reference other employees.
-            for row in rows:
-                Employee.objects.filter(ns_id=str(row["id"])).update(supervisor=_fk(Employee, row.get("supervisor")))
-            counts["employees"] = len(rows)
-            counts["users linked"] = link_users_to_employees()
+        fetched = [(model, mapping, _fetch(client, str(model._meta.verbose_name_plural), query))
+                   for model, query, mapping in SIMPLE_QUERIES]
+        try:  # subsidiaries only exist in OneWorld accounts
+            subsidiaries = _fetch(client, "subsidiaries", SUBSIDIARY_QUERY)
+        except NetSuiteError as exc:
+            log(f"Skipping subsidiaries ({exc}) – probably not a OneWorld account.")
+            subsidiaries = None
+        employees = _fetch(client, "employees", EMPLOYEE_QUERY)
     except NetSuiteError as exc:
         SyncLog.objects.create(kind=SyncLog.Kind.PULL_REFERENCE, success=False, message=str(exc))
         raise
+
+    with transaction.atomic():
+        for model, mapping, rows in fetched:
+            for row in rows:
+                _upsert(model, row, **{f: (row.get(c) or "") for f, c in mapping.items()})
+            counts[str(model._meta.verbose_name_plural)] = len(rows)
+        if subsidiaries is not None:
+            for row in subsidiaries:
+                _upsert(Subsidiary, row, currency=_fk(Currency, row.get("currency")))
+            counts["subsidiaries"] = len(subsidiaries)
+        for row in employees:
+            full_name = " ".join(filter(None, [row.get("firstname"), row.get("lastname")])) or row.get("entityid")
+            _upsert(
+                Employee,
+                {**row, "name": full_name},
+                entity_id=row.get("entityid") or "",
+                email=(row.get("email") or "").lower(),
+                subsidiary=_fk(Subsidiary, row.get("subsidiary")),
+                department=_fk(Department, row.get("department")),
+                ns_class=_fk(NsClass, row.get("class")),
+                location=_fk(Location, row.get("location")),
+            )
+        # Second pass: supervisors reference other employees.
+        for row in employees:
+            Employee.objects.filter(ns_id=str(row["id"])).update(supervisor=_fk(Employee, row.get("supervisor")))
+        counts["employees"] = len(employees)
+        counts["users linked"] = link_users_to_employees()
 
     SyncLog.objects.create(
         kind=SyncLog.Kind.PULL_REFERENCE, success=True, message=", ".join(f"{k}: {v}" for k, v in counts.items())
@@ -188,15 +199,17 @@ def _upload_receipts(client, report: ExpenseReport):
     for line in report.lines.exclude(receipt="").filter(ns_receipt_file_id=""):
         with line.receipt.open("rb") as fh:
             contents = base64.b64encode(fh.read()).decode()
-        result = client.call_restlet(
-            cfg["RECEIPT_RESTLET_SCRIPT_ID"],
-            cfg["RECEIPT_RESTLET_DEPLOY_ID"],
-            {
-                "expenseReportId": report.ns_internal_id,
-                "fileName": f"{report.reference}_{line.pk}_{line.receipt.name.rsplit('/', 1)[-1]}",
-                "contents": contents,
-            },
-        )
+        with activity("Upload receipt", record_type="expense line", record_id=line.pk,
+                      ns_record_id=report.ns_internal_id, report=report):
+            result = client.call_restlet(
+                cfg["RECEIPT_RESTLET_SCRIPT_ID"],
+                cfg["RECEIPT_RESTLET_DEPLOY_ID"],
+                {
+                    "expenseReportId": report.ns_internal_id,
+                    "fileName": f"{report.reference}_{line.pk}_{line.receipt_filename}",
+                    "contents": contents,
+                },
+            )
         line.ns_receipt_file_id = str(result.get("fileId", ""))
         line.save(update_fields=["ns_receipt_file_id"])
         uploaded += 1
@@ -213,10 +226,14 @@ def push_expense_report(report: ExpenseReport, client=None) -> ExpenseReport:
     payload = build_expense_report_payload(report)
     report.sync_attempts += 1
     try:
-        internal_id = client.upsert_record(
-            "expenseReport", report.netsuite_external_id, payload, replace_sublists=["expense"]
-        )
-        record = client.get_record("expenseReport", internal_id, fields=["tranId"])
+        with activity("Push expense report", record_type="expense report", record_id=report.pk,
+                      ns_record_id=report.ns_internal_id, report=report):
+            internal_id = client.upsert_record(
+                "expenseReport", report.netsuite_external_id, payload, replace_sublists=["expense"]
+            )
+        with activity("Read expense report number", record_type="expense report", record_id=report.pk,
+                      ns_record_id=internal_id, report=report):
+            record = client.get_record("expenseReport", internal_id, fields=["tranId"])
         report.ns_internal_id = str(internal_id)
         report.ns_tran_id = record.get("tranId", "") or ""
         report.sync_status = ExpenseReport.SyncStatus.SENT

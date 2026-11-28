@@ -237,6 +237,9 @@ SPECTACULAR_SETTINGS = {
                           else "rest_framework.permissions.IsAuthenticated"],
 }
 
+# Integration log (expenses.IntegrationLog): purge with `manage.py purge_integration_logs`
+INTEGRATION_LOG_RETENTION_DAYS = int(os.environ.get("INTEGRATION_LOG_RETENTION_DAYS", "180"))
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

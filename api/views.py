@@ -21,7 +21,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from expenses import services
-from expenses.models import Currency, ExpenseCategory, ExpenseLine, ExpenseReport, SyncLog
+from expenses.models import Currency, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, SyncLog
 from netsuite.exceptions import NetSuiteError
 from netsuite.sync import pull_reference_data, push_expense_report
 
@@ -290,6 +290,29 @@ class SyncLogViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     serializer_class = s.SyncLogSerializer
     permission_classes = [CanSync]
     queryset = SyncLog.objects.select_related("report")
+
+
+@extend_schema_view(list=extend_schema(parameters=[
+    OpenApiParameter("direction", str, enum=["outbound", "inbound"]),
+    OpenApiParameter("report", int, description="Only calls about this expense report"),
+    OpenApiParameter("record_id", str), OpenApiParameter("ns_record_id", str),
+    OpenApiParameter("success", bool), OpenApiParameter("activity", str),
+]))
+@extend_schema(tags=["integration"], summary="Every call between the portal and NetSuite (payload, endpoint, "
+                                             "record IDs) – Finance only")
+class IntegrationLogViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = s.IntegrationLogSerializer
+    permission_classes = [CanSync]
+
+    def get_queryset(self):
+        qs = IntegrationLog.objects.all()
+        params = self.request.query_params
+        for name in ("direction", "report", "record_id", "ns_record_id", "activity"):
+            if params.get(name):
+                qs = qs.filter(**{name: params[name]})
+        if params.get("success") in ("true", "false"):
+            qs = qs.filter(success=params["success"] == "true")
+        return qs
 
 
 @extend_schema(tags=["integration"], summary="Pull reference data from NetSuite now – Finance only",

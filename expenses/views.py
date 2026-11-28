@@ -14,7 +14,7 @@ from netsuite.sync import pull_reference_data, push_expense_report
 from . import services
 from .employee_context import set_active_employee
 from .forms import ExpenseLineFormSet, ExpenseReportForm, RejectForm
-from .models import ExpenseLine, ExpenseReport, SyncLog
+from .models import ExpenseLine, ExpenseReport, IntegrationLog, SyncLog
 
 
 def _employee_or_403(request):
@@ -136,7 +136,7 @@ def report_detail(request, pk):
         "can_sync_report": services.can_sync(request.user, report),
         "can_delete": services.can_delete(request.user, report),
         "can_sync": request.user.has_perm("expenses.sync_expensereport"),
-        "sync_logs": report.sync_logs.all()[:10],
+        "integration_logs": report.integration_logs.all()[:25],
         "reject_form": RejectForm(),
     })
 
@@ -251,12 +251,22 @@ def integration(request):
             messages.error(request, f"Refresh failed: {exc}")
         return redirect("expenses:integration")
     S = ExpenseReport.Status
+    logs = IntegrationLog.objects.select_related("report")
+    direction = request.GET.get("direction", "")
+    if direction:
+        logs = logs.filter(direction=direction)
+    only_failed = request.GET.get("failed") == "1"
+    if only_failed:
+        logs = logs.filter(success=False)
     return render(request, "expenses/integration.html", {
         "failed": ExpenseReport.objects.filter(status=S.APPROVED, sync_status=ExpenseReport.SyncStatus.FAILED)
         .select_related("employee"),
         "queued": ExpenseReport.objects.filter(status=S.APPROVED, sync_status=ExpenseReport.SyncStatus.NOT_SENT)
         .select_related("employee"),
-        "logs": SyncLog.objects.select_related("report")[:50],
+        "logs": logs[:100],
+        "directions": IntegrationLog.Direction.choices,
+        "current_direction": direction,
+        "only_failed": only_failed,
     })
 
 

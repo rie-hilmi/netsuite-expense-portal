@@ -72,15 +72,27 @@ class OAuth2ClientCredentials(requests.auth.AuthBase):
         with self._lock:
             if self._token and time.time() < self._expires_at - 60:
                 return self._token
-            resp = requests.post(
-                self.token_url,
-                data={
-                    "grant_type": "client_credentials",
-                    "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-                    "client_assertion": self._client_assertion(),
-                },
-                timeout=self.timeout,
-            )
+            from .integration_log import activity, record_call
+
+            form = {
+                "grant_type": "client_credentials",
+                "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+                "client_assertion": self._client_assertion(),
+            }
+            started = time.monotonic()
+            try:
+                resp = requests.post(self.token_url, data=form, timeout=self.timeout)
+            except requests.RequestException as exc:
+                with activity("OAuth 2.0 access token"):
+                    record_call(direction="outbound", method="POST", endpoint=self.token_url, payload=form,
+                                error=str(exc), duration_ms=int((time.monotonic() - started) * 1000))
+                raise NetSuiteAuthError(f"Could not reach NetSuite: {exc}") from exc
+            with activity("OAuth 2.0 access token"):  # token response body is never stored
+                record_call(direction="outbound", method="POST", endpoint=self.token_url, payload=form,
+                            response_status=resp.status_code,
+                            response_body="" if resp.status_code == 200 else resp.text,
+                            success=resp.status_code == 200,
+                            duration_ms=int((time.monotonic() - started) * 1000))
             if resp.status_code != 200:
                 raise NetSuiteAuthError(f"Token request failed ({resp.status_code}): {resp.text[:500]}")
             data = resp.json()

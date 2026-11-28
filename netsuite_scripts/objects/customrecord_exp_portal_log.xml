@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Expense Portal integration log (NetSuite side). Validate with: suitecloud project:validate -->
+<customrecordtype scriptid="customrecord_exp_portal_log">
+  <accesstype>CUSTRECORDENTRYPERM</accesstype>
+  <allowattachments>F</allowattachments>
+  <allowinlinedeleting>F</allowinlinedeleting>
+  <allowinlineediting>F</allowinlineediting>
+  <allowquickadd>F</allowquickadd>
+  <description>One record per call NetSuite makes to the Expense Portal: when, activity, endpoint, record id, payload and response.</description>
+  <enablemailmerge>F</enablemailmerge>
+  <enablenumbering>F</enablenumbering>
+  <includename>F</includename>
+  <isinactive>F</isinactive>
+  <isordered>F</isordered>
+  <recordname>Expense Portal Integration Log</recordname>
+  <showcreationdate>T</showcreationdate>
+  <showcreationdateonlist>T</showcreationdateonlist>
+  <showlastmodified>F</showlastmodified>
+  <shownotes>F</shownotes>
+  <customrecordcustomfields>
+    <customrecordcustomfield scriptid="custrecord_epl_datetime">
+      <fieldtype>DATETIMETZ</fieldtype>
+      <label>Date/Time</label>
+      <description>When the call was made (NetSuite server time).</description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>T</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_epl_direction">
+      <fieldtype>TEXT</fieldtype>
+      <label>Direction</label>
+      <description>NetSuite → Portal for calls made by NetSuite scripts.</description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>T</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_epl_activity">
+      <fieldtype>TEXT</fieldtype>
+      <label>Activity</label>
+      <description>What was being done, e.g. 'Payment status to portal'.</description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>T</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_epl_method">
+      <fieldtype>TEXT</fieldtype>
+      <label>HTTP Method</label>
+      <description></description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>T</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_epl_endpoint">
+      <fieldtype>TEXTAREA</fieldtype>
+      <label>Endpoint</label>
+      <description>Full URL that was called.</description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>T</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_epl_record_type">
+      <fieldtype>TEXT</fieldtype>
+      <label>Record Type</label>
+      <description>NetSuite record type the call was about.</description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>T</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_epl_record_id">
+      <fieldtype>TEXT</fieldtype>
+      <label>Record ID</label>
+      <description>NetSuite internal ID of that record.</description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>T</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_epl_portal_record_id">
+      <fieldtype>TEXT</fieldtype>
+      <label>Portal Record ID</label>
+      <description>ID of the record in the portal, when known.</description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>T</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_epl_payload">
+      <fieldtype>CLOBTEXT</fieldtype>
+      <label>Payload</label>
+      <description>JSON body that was sent (no secrets).</description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>F</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_epl_response_code">
+      <fieldtype>INTEGER</fieldtype>
+      <label>Response Code</label>
+      <description>HTTP status returned by the portal.</description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>T</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_epl_response_body">
+      <fieldtype>CLOBTEXT</fieldtype>
+      <label>Response Body</label>
+      <description></description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>F</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_epl_success">
+      <fieldtype>CHECKBOX</fieldtype>
+      <label>Success</label>
+      <description></description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>T</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_epl_error">
+      <fieldtype>TEXTAREA</fieldtype>
+      <label>Error</label>
+      <description></description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>T</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+    <customrecordcustomfield scriptid="custrecord_epl_duration_ms">
+      <fieldtype>INTEGER</fieldtype>
+      <label>Duration (ms)</label>
+      <description></description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>F</ismandatory>
+      <showinlist>F</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+  </customrecordcustomfields>
+</customrecordtype>
