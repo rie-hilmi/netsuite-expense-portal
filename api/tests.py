@@ -1,0 +1,248 @@
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from expenses.models import Currency, Employee, ExpenseCategory, ExpenseLine, ExpenseReport
+from netsuite import client as ns_client
+from netsuite.client import MockNetSuiteClient
+from netsuite.sync import pull_reference_data
+
+User = get_user_model()
+API = "/api/v1"
+
+
+class APIBase(TestCase):
+    """Hierarchy: alex (manager) <- sam (2 subsidiaries) <- rina (staff); eve is outside."""
+
+    def setUp(self):
+        cache.clear()  # reset throttling counters
+        ns_client._mock_singleton = None
+        self.alex = User.objects.create_user("alex", "manager@example.com", "pw")
+        self.sam = User.objects.create_user("sam", "employee@example.com", "pw")
+        self.rina = User.objects.create_user("rina", "staff@example.com", "pw")
+        self.eve = User.objects.create_user("eve", "eve@example.com", "pw")
+        pull_reference_data(client=MockNetSuiteClient())
+        self.sam_parent = Employee.objects.get(user=self.sam, subsidiary__ns_id="1")
+        self.sam_id = Employee.objects.get(user=self.sam, subsidiary__ns_id="2")
+        self.rina_emp = Employee.objects.get(user=self.rina)
+        self.usd = Currency.objects.get(symbol="USD")
+        self.meals = ExpenseCategory.objects.get(name="Meals")
+        self.meals.requires_receipt = False
+        self.meals.save()
+        self.lodging = ExpenseCategory.objects.get(name="Lodging")  # requires a receipt
+
+    def client_for(self, user):
+        c = APIClient()
+        c.force_authenticate(user)
+        return c
+
+    def report_payload(self, **extra):
+        return {
+            "employee": self.sam_parent.pk, "tran_date": "2026-11-20", "purpose": "Client visit",
+            "lines": [
+                {"expense_date": "2026-11-19", "category": self.meals.pk, "currency": self.usd.pk,
+                 "amount": "100.00", "memo": "Dinner"},
+                {"expense_date": "2026-11-19", "category": self.meals.pk,
+                 "currency": Currency.objects.get(symbol="EUR").pk, "amount": "50", "exchange_rate": "1.1"},
+            ],
+            **extra,
+        }
+
+    def create_report(self, user=None, **extra):
+        resp = self.client_for(user or self.sam).post(f"{API}/reports/", self.report_payload(**extra), format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        return resp.data
+
+
+class AuthTests(APIBase):
+    def test_jwt_login_refresh_logout(self):
+        c = APIClient()
+        self.assertEqual(c.get(f"{API}/me/").status_code, 401)
+        self.assertEqual(c.post(f"{API}/auth/token/", {"username": "sam", "password": "bad"}).status_code, 401)
+        tokens = c.post(f"{API}/auth/token/", {"username": "sam", "password": "pw"}).data
+        c.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+        me = c.get(f"{API}/me/").data
+        self.assertEqual(me["username"], "sam")
+        self.assertEqual({e["subsidiary"]["name"] for e in me["employees"]}, {"Parent Company", "Indonesia Operations"})
+        self.assertTrue(me["has_team"])
+
+        refreshed = c.post(f"{API}/auth/token/refresh/", {"refresh": tokens["refresh"]}).data
+        self.assertIn("access", refreshed)
+        # old refresh token is rotated out
+        self.assertEqual(c.post(f"{API}/auth/token/refresh/", {"refresh": tokens["refresh"]}).status_code, 401)
+
+        self.assertEqual(c.post(f"{API}/auth/logout/", {"refresh": refreshed["refresh"]}).status_code, 205)
+        self.assertEqual(c.post(f"{API}/auth/token/refresh/", {"refresh": refreshed["refresh"]}).status_code, 401)
+
+    def test_login_is_throttled(self):
+        c = APIClient()
+        codes = [c.post(f"{API}/auth/token/", {"username": "sam", "password": "bad"}).status_code for _ in range(11)]
+        self.assertEqual(codes[-1], 429)
+
+    def test_reference_data(self):
+        c = self.client_for(self.sam)
+        self.assertIn("Meals", [x["name"] for x in c.get(f"{API}/expense-categories/").data])
+        self.assertIn("USD", [x["symbol"] for x in c.get(f"{API}/currencies/").data])
+
+
+class ReportWorkflowTests(APIBase):
+    def test_create_with_lines_segments_follow_employee(self):
+        data = self.create_report(department=999, subsidiary=999)
+        report = ExpenseReport.objects.get(pk=data["id"])
+        self.assertEqual(report.status, "draft")
+        self.assertEqual(report.department, self.sam_parent.department)
+        self.assertEqual(data["subsidiary"]["name"], "Parent Company")
+        self.assertEqual(data["total"], "155.00")
+        self.assertEqual(len(data["lines"]), 2)
+        self.assertTrue(data["permissions"]["can_edit"])
+
+    def test_employee_required_when_user_has_several_and_must_be_own(self):
+        c = self.client_for(self.sam)
+        payload = self.report_payload()
+        del payload["employee"]
+        self.assertIn("employee", c.post(f"{API}/reports/", payload, format="json").data)
+        payload["employee"] = self.rina_emp.pk  # someone else's record
+        self.assertIn("employee", c.post(f"{API}/reports/", payload, format="json").data)
+        # single-record users don't need to pass it
+        rina_payload = self.report_payload()
+        del rina_payload["employee"]
+        resp = self.client_for(self.rina).post(f"{API}/reports/", rina_payload, format="json")
+        self.assertEqual(resp.data["employee"], self.rina_emp.pk)
+
+    def test_update_replaces_lines(self):
+        data = self.create_report()
+        keep, drop = data["lines"]
+        c = self.client_for(self.sam)
+        resp = c.patch(f"{API}/reports/{data['id']}/", {"purpose": "Updated", "lines": [
+            {**keep, "amount": "120.00"},
+            {"expense_date": "2026-11-21", "category": self.meals.pk, "currency": self.usd.pk, "amount": "5"},
+        ]}, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data["purpose"], "Updated")
+        self.assertEqual(sorted(line["amount"] for line in resp.data["lines"]), ["120.00", "5.00"])
+        self.assertFalse(ExpenseLine.objects.filter(pk=drop["id"]).exists())
+        # line ids of another report are rejected
+        other = self.create_report()
+        resp = c.patch(f"{API}/reports/{data['id']}/", {"lines": [other["lines"][0]]}, format="json")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_receipt_upload_download_and_submit_rule(self):
+        data = self.create_report()
+        c = self.client_for(self.sam)
+        line_id = data["lines"][0]["id"]
+        c.patch(f"{API}/reports/{data['id']}/lines/{line_id}/", {"category": self.lodging.pk}, format="json")
+        resp = c.post(f"{API}/reports/{data['id']}/submit/")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("receipt is required", str(resp.data))
+
+        url = f"{API}/reports/{data['id']}/lines/{line_id}/receipt/"
+        self.assertEqual(c.post(url, {"file": SimpleUploadedFile("x.exe", b"MZ")}, format="multipart").status_code, 400)
+        resp = c.post(url, {"file": SimpleUploadedFile("hotel.pdf", b"%PDF-1.4")}, format="multipart")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["receipt"]["filename"], "hotel.pdf")
+        download = c.get(url)
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(b"".join(download.streaming_content), b"%PDF-1.4")
+        self.assertEqual(c.post(f"{API}/reports/{data['id']}/submit/").data["status"], "submitted")
+        ExpenseLine.objects.get(pk=line_id).receipt.delete()
+
+    def test_full_flow_submit_approve_posts_to_netsuite(self):
+        data = self.create_report()
+        sam, alex = self.client_for(self.sam), self.client_for(self.alex)
+        self.assertEqual(sam.post(f"{API}/reports/{data['id']}/submit/").data["status"], "submitted")
+        # submitted reports are locked for the author
+        self.assertEqual(sam.patch(f"{API}/reports/{data['id']}/", {"purpose": "x"}, format="json").status_code, 403)
+        self.assertEqual(sam.post(f"{API}/reports/{data['id']}/approve/").status_code, 403)  # not self
+        queue = alex.get(f"{API}/reports/", {"scope": "approvals"}).data
+        self.assertEqual([r["id"] for r in queue["results"]], [data["id"]])
+        self.assertTrue(queue["results"][0]["permissions"]["can_approve"])
+        resp = alex.post(f"{API}/reports/{data['id']}/approve/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["status"], "synced")
+        self.assertTrue(resp.data["ns_tran_id"])
+
+    def test_reject_needs_reason_then_resubmit(self):
+        data = self.create_report()
+        sam, alex = self.client_for(self.sam), self.client_for(self.alex)
+        sam.post(f"{API}/reports/{data['id']}/submit/")
+        self.assertEqual(alex.post(f"{API}/reports/{data['id']}/reject/", {}).status_code, 400)
+        resp = alex.post(f"{API}/reports/{data['id']}/reject/", {"reason": "Missing attendees"})
+        self.assertEqual(resp.data["status"], "rejected")
+        self.assertTrue(sam.get(f"{API}/reports/{data['id']}/").data["permissions"]["can_edit"])
+        self.assertEqual(sam.post(f"{API}/reports/{data['id']}/submit/").data["status"], "submitted")
+
+    def test_delete_only_drafts(self):
+        data = self.create_report()
+        c = self.client_for(self.sam)
+        c.post(f"{API}/reports/{data['id']}/submit/")
+        self.assertEqual(c.delete(f"{API}/reports/{data['id']}/").status_code, 403)
+        draft = self.create_report()
+        self.assertEqual(c.delete(f"{API}/reports/{draft['id']}/").status_code, 204)
+
+
+class VisibilityTests(APIBase):
+    def submitted(self, user, employee):
+        payload = self.report_payload(employee=employee.pk)
+        data = self.client_for(user).post(f"{API}/reports/", payload, format="json").data
+        self.client_for(user).post(f"{API}/reports/{data['id']}/submit/")
+        return data["id"]
+
+    def test_hierarchy_scopes(self):
+        rina_report = self.submitted(self.rina, self.rina_emp)
+        sam_draft = self.create_report()["id"]
+        alex = self.client_for(self.alex)
+        team = [r["id"] for r in alex.get(f"{API}/reports/", {"scope": "team"}).data["results"]]
+        self.assertIn(rina_report, team)          # two levels down
+        self.assertNotIn(sam_draft, team)          # drafts stay private
+        self.assertEqual(alex.get(f"{API}/reports/{rina_report}/").status_code, 200)
+        self.assertFalse(alex.get(f"{API}/reports/{rina_report}/").data["permissions"]["can_approve"])
+        self.assertEqual(alex.post(f"{API}/reports/{rina_report}/approve/").status_code, 403)
+
+        for user in (self.eve,):
+            c = self.client_for(user)
+            self.assertEqual(c.get(f"{API}/reports/{rina_report}/").status_code, 404)
+            self.assertEqual(c.post(f"{API}/reports/{rina_report}/approve/").status_code, 404)
+            self.assertEqual(c.get(f"{API}/reports/{rina_report}/lines/").status_code, 404)
+            self.assertEqual(c.get(f"{API}/reports/", {"scope": "team"}).data["count"], 0)
+        # nobody sees upwards
+        self.assertEqual(self.client_for(self.rina).get(f"{API}/reports/{sam_draft}/").status_code, 404)
+
+    def test_mine_scope_filters_by_subsidiary(self):
+        parent = self.create_report()["id"]
+        indo = self.create_report(employee=self.sam_id.pk)["id"]
+        c = self.client_for(self.sam)
+        self.assertEqual({r["id"] for r in c.get(f"{API}/reports/").data["results"]}, {parent, indo})
+        only = c.get(f"{API}/reports/", {"employee": self.sam_id.pk}).data["results"]
+        self.assertEqual([r["id"] for r in only], [indo])
+        self.assertEqual(only[0]["currency"]["symbol"], "IDR")
+
+    def test_supervisor_cannot_edit_team_report_lines(self):
+        rina_report = self.submitted(self.rina, self.rina_emp)
+        sam = self.client_for(self.sam)
+        line = sam.get(f"{API}/reports/{rina_report}/lines/").data[0]
+        self.assertEqual(sam.patch(f"{API}/reports/{rina_report}/lines/{line['id']}/", {"memo": "x"},
+                                   format="json").status_code, 403)
+
+    def test_finance_endpoints(self):
+        c = self.client_for(self.eve)
+        self.assertEqual(c.get(f"{API}/integration/sync-logs/").status_code, 403)
+        self.eve.user_permissions.add(Permission.objects.get(codename="sync_expensereport"))
+        c = self.client_for(User.objects.get(pk=self.eve.pk))
+        self.assertEqual(c.get(f"{API}/integration/sync-logs/").status_code, 200)
+        self.assertIn("employees", c.post(f"{API}/integration/refresh-reference-data/").data["counts"])
+        report = self.submitted(self.sam, self.sam_parent)
+        self.assertEqual(c.post(f"{API}/reports/{report}/sync/").status_code, 400)  # not approved yet
+        ExpenseReport.objects.filter(pk=report).update(status="approved")
+        self.assertEqual(c.post(f"{API}/reports/{report}/sync/").data["status"], "synced")
+
+
+class DocsTests(TestCase):
+    def test_schema_and_docs_available(self):
+        c = APIClient()
+        self.assertEqual(c.get(f"{API}/schema/").status_code, 200)
+        self.assertEqual(c.get(f"{API}/docs/").status_code, 200)

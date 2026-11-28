@@ -1,0 +1,304 @@
+"""
+REST API views. Every rule is delegated to expenses.services, the same module
+the web portal uses, so the mobile app and the web behave identically.
+"""
+from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Prefetch
+from django.http import FileResponse, Http404
+from django.shortcuts import get_object_or_404
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, extend_schema_view
+from rest_framework import exceptions, mixins, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.generics import ListAPIView, RetrieveAPIView
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import BasePermission
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+
+from expenses import services
+from expenses.models import Currency, ExpenseCategory, ExpenseLine, ExpenseReport, SyncLog
+from netsuite.exceptions import NetSuiteError
+from netsuite.sync import pull_reference_data, push_expense_report
+
+from . import serializers as s
+
+
+def run_service(fn, *args):
+    """Translate the workflow's Django exceptions into API errors."""
+    try:
+        return fn(*args)
+    except DjangoValidationError as exc:
+        raise exceptions.ValidationError({"detail": exc.messages})
+    except DjangoPermissionDenied:
+        raise exceptions.PermissionDenied()
+
+
+class CanSync(BasePermission):
+    def has_permission(self, request, view):
+        return request.user.has_perm("expenses.sync_expensereport")
+
+
+# ---------------------------------------------------------------------------
+# Authentication
+# ---------------------------------------------------------------------------
+@extend_schema(tags=["auth"], summary="Log in: exchange username and password for access + refresh tokens")
+class LoginView(TokenObtainPairView):
+    throttle_scope = "auth"
+
+    def get_throttles(self):
+        from rest_framework.throttling import ScopedRateThrottle
+        return [ScopedRateThrottle()]
+
+
+@extend_schema(tags=["auth"], summary="Get a new access token (the refresh token is rotated)")
+class RefreshView(TokenRefreshView):
+    throttle_scope = "auth"
+
+    def get_throttles(self):
+        from rest_framework.throttling import ScopedRateThrottle
+        return [ScopedRateThrottle()]
+
+
+@extend_schema(tags=["auth"], summary="Log out: revoke the refresh token", request=s.LogoutSerializer,
+               responses={205: OpenApiResponse(description="Token revoked")})
+class LogoutView(APIView):
+    def post(self, request):
+        ser = s.LogoutSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        try:
+            token = RefreshToken(ser.validated_data["refresh"])
+            if str(token.get("user_id")) != str(request.user.pk):
+                raise exceptions.PermissionDenied("Token belongs to another user.")
+            token.blacklist()
+        except TokenError as exc:
+            raise exceptions.ValidationError({"refresh": str(exc)})
+        return Response(status=status.HTTP_205_RESET_CONTENT)
+
+
+@extend_schema(tags=["me"], summary="Current user, their subsidiaries (employee records) and roles")
+class MeView(RetrieveAPIView):
+    serializer_class = s.MeSerializer
+
+    def get_object(self):
+        return self.request.user
+
+
+# ---------------------------------------------------------------------------
+# Reference data
+# ---------------------------------------------------------------------------
+@extend_schema(tags=["reference data"], summary="Active expense categories")
+class ExpenseCategoryList(ListAPIView):
+    serializer_class = s.ExpenseCategorySerializer
+    queryset = ExpenseCategory.objects.filter(is_active=True)
+    pagination_class = None
+
+
+@extend_schema(tags=["reference data"], summary="Active currencies")
+class CurrencyList(ListAPIView):
+    serializer_class = s.CurrencySerializer
+    queryset = Currency.objects.filter(is_active=True)
+    pagination_class = None
+
+
+# ---------------------------------------------------------------------------
+# Expense reports
+# ---------------------------------------------------------------------------
+SCOPE_PARAM = OpenApiParameter(
+    "scope", str, enum=["mine", "team", "approvals"], default="mine",
+    description="mine: your own reports · team: everyone below you in the NetSuite supervisor hierarchy "
+                "(everyone for Finance), drafts excluded · approvals: reports waiting for your approval")
+
+
+@extend_schema_view(
+    list=extend_schema(summary="List expense reports", parameters=[
+        SCOPE_PARAM,
+        OpenApiParameter("status", str, enum=[c[0] for c in ExpenseReport.Status.choices]),
+        OpenApiParameter("employee", int, description="scope=mine: only this employee record (subsidiary)"),
+    ]),
+    retrieve=extend_schema(summary="Get a report with its lines"),
+    create=extend_schema(summary="Create a draft report (optionally with lines)"),
+    update=extend_schema(summary="Replace a draft/rejected report"),
+    partial_update=extend_schema(summary="Update a draft/rejected report"),
+    destroy=extend_schema(summary="Delete a draft"),
+)
+@extend_schema(tags=["expense reports"])
+class ExpenseReportViewSet(viewsets.ModelViewSet):
+    serializer_class = s.ExpenseReportSerializer
+
+    def get_queryset(self):
+        user = self.request.user
+        if self.action == "list":
+            scope = self.request.query_params.get("scope", "mine")
+            if scope == "team":
+                qs = services.team_reports(user)
+            elif scope == "approvals":
+                qs = services.reports_awaiting(user)
+            elif scope == "mine":
+                qs = ExpenseReport.objects.filter(employee__user=user)
+                if employee := self.request.query_params.get("employee"):
+                    qs = qs.filter(employee_id=employee)
+            else:
+                raise exceptions.ValidationError({"scope": "Use mine, team or approvals."})
+            if report_status := self.request.query_params.get("status"):
+                qs = qs.filter(status=report_status)
+        else:
+            qs = services.visible_reports(user)
+        return qs.select_related(
+            "employee", "subsidiary__currency", "department", "ns_class", "location", "approved_by",
+            "employee__subsidiary__currency", "employee__supervisor",
+        ).prefetch_related(Prefetch("lines", queryset=ExpenseLine.objects.select_related("category", "currency")))
+
+    def get_serializer_class(self):
+        return s.ExpenseReportListSerializer if self.action == "list" else s.ExpenseReportSerializer
+
+    def _respond(self, report, code=status.HTTP_200_OK):
+        report = self.get_queryset().get(pk=report.pk) if self.action != "list" else report
+        return Response(s.ExpenseReportSerializer(report, context=self.get_serializer_context()).data, status=code)
+
+    def perform_update(self, serializer):
+        if not services.can_edit(self.request.user, serializer.instance):
+            raise exceptions.PermissionDenied("Only the author can edit a draft or rejected report.")
+        serializer.save()
+
+    def perform_destroy(self, report):
+        if not services.can_delete(self.request.user, report):
+            raise exceptions.PermissionDenied("Only the author can delete, and only drafts.")
+        for line in report.lines.all():
+            line.receipt.delete(save=False)
+        report.delete()
+
+    @extend_schema(summary="Submit for approval", request=None, responses=s.ExpenseReportSerializer)
+    @action(detail=True, methods=["post"])
+    def submit(self, request, pk=None):
+        report = self.get_object()
+        run_service(services.submit, report, request.user)
+        return self._respond(report)
+
+    @extend_schema(summary="Approve (direct supervisor or Finance). Posts to NetSuite when enabled.",
+                   request=None, responses=s.ExpenseReportSerializer)
+    @action(detail=True, methods=["post"])
+    def approve(self, request, pk=None):
+        report = self.get_object()
+        run_service(services.approve, report, request.user)
+        return self._respond(report)
+
+    @extend_schema(summary="Reject with a reason", request=s.RejectSerializer, responses=s.ExpenseReportSerializer)
+    @action(detail=True, methods=["post"])
+    def reject(self, request, pk=None):
+        report = self.get_object()
+        ser = s.RejectSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        run_service(services.reject, report, request.user, ser.validated_data["reason"])
+        return self._respond(report)
+
+    @extend_schema(summary="Send (or re-send) an approved report to NetSuite – Finance only",
+                   request=None, responses=s.ExpenseReportSerializer)
+    @action(detail=True, methods=["post"], permission_classes=[CanSync])
+    def sync(self, request, pk=None):
+        report = self.get_object()
+        try:
+            push_expense_report(report)
+        except ValueError as exc:
+            raise exceptions.ValidationError({"detail": [str(exc)]})
+        except NetSuiteError as exc:
+            return Response({"detail": f"NetSuite sync failed: {exc}"}, status=status.HTTP_502_BAD_GATEWAY)
+        return self._respond(report)
+
+
+@extend_schema_view(
+    list=extend_schema(summary="List a report's lines"),
+    create=extend_schema(summary="Add a line"),
+    retrieve=extend_schema(summary="Get a line"),
+    update=extend_schema(summary="Replace a line"),
+    partial_update=extend_schema(summary="Update a line"),
+    destroy=extend_schema(summary="Remove a line"),
+)
+@extend_schema(tags=["expense lines"], parameters=[OpenApiParameter("report_pk", int, OpenApiParameter.PATH)])
+class ExpenseLineViewSet(viewsets.ModelViewSet):
+    serializer_class = s.ExpenseLineSerializer
+    pagination_class = None
+
+    def get_report(self):
+        if not hasattr(self, "_report"):
+            self._report = get_object_or_404(services.visible_reports(self.request.user), pk=self.kwargs["report_pk"])
+        return self._report
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):  # OpenAPI schema generation
+            return ExpenseLine.objects.none()
+        return self.get_report().lines.select_related("category", "currency")
+
+    def _check_editable(self):
+        if not services.can_edit(self.request.user, self.get_report()):
+            raise exceptions.PermissionDenied("Only the author can change lines of a draft or rejected report.")
+
+    def perform_create(self, serializer):
+        self._check_editable()
+        serializer.validated_data.pop("id", None)
+        serializer.save(report=self.get_report())
+
+    def perform_update(self, serializer):
+        self._check_editable()
+        serializer.validated_data.pop("id", None)
+        serializer.save()
+
+    def perform_destroy(self, line):
+        self._check_editable()
+        line.receipt.delete(save=False)
+        line.delete()
+
+    @extend_schema(
+        methods=["GET"], summary="Download the receipt",
+        responses={(200, "application/octet-stream"): OpenApiTypes.BINARY})
+    @extend_schema(methods=["POST"], summary="Upload or replace the receipt (multipart/form-data, field `file`)",
+                   request={"multipart/form-data": s.ReceiptUploadSerializer}, responses=s.ExpenseLineSerializer)
+    @extend_schema(methods=["DELETE"], summary="Remove the receipt", request=None, responses={204: None})
+    @action(detail=True, methods=["get", "post", "delete"], parser_classes=[MultiPartParser, FormParser, JSONParser])
+    def receipt(self, request, report_pk=None, pk=None):
+        line = self.get_object()
+        if request.method == "GET":
+            if not line.receipt:
+                raise Http404
+            return FileResponse(line.receipt.open("rb"), filename=line.receipt_filename)
+        self._check_editable()
+        if request.method == "DELETE":
+            line.receipt.delete(save=False)
+            line.receipt = ""
+            line.ns_receipt_file_id = ""
+            line.save()
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        ser = s.ReceiptUploadSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        if line.receipt:
+            line.receipt.delete(save=False)
+        line.receipt = ser.validated_data["file"]
+        line.ns_receipt_file_id = ""
+        line.save()
+        return Response(self.get_serializer(line).data, status=status.HTTP_201_CREATED)
+
+
+# ---------------------------------------------------------------------------
+# Integration (Finance)
+# ---------------------------------------------------------------------------
+@extend_schema(tags=["integration"], summary="NetSuite integration activity – Finance only")
+class SyncLogViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
+    serializer_class = s.SyncLogSerializer
+    permission_classes = [CanSync]
+    queryset = SyncLog.objects.select_related("report")
+
+
+@extend_schema(tags=["integration"], summary="Pull reference data from NetSuite now – Finance only",
+               request=None, responses={200: OpenApiResponse(description="Counts per record type")})
+class RefreshReferenceDataView(APIView):
+    permission_classes = [CanSync]
+
+    def post(self, request):
+        try:
+            return Response({"counts": pull_reference_data()})
+        except NetSuiteError as exc:
+            return Response({"detail": f"Refresh failed: {exc}"}, status=status.HTTP_502_BAD_GATEWAY)

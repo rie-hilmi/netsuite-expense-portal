@@ -1,0 +1,271 @@
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.urls import reverse
+from drf_spectacular.utils import extend_schema_field
+from rest_framework import serializers
+
+from expenses import services
+from expenses.models import Currency, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, SyncLog
+
+
+# ---------------------------------------------------------------------------
+# Reference data
+# ---------------------------------------------------------------------------
+class RefSerializer(serializers.Serializer):
+    """Compact reference to a record mirrored from NetSuite."""
+
+    id = serializers.IntegerField()
+    ns_id = serializers.CharField(help_text="NetSuite internal ID")
+    name = serializers.CharField()
+
+
+class CurrencySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Currency
+        fields = ["id", "ns_id", "symbol", "name"]
+
+
+class ExpenseCategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ExpenseCategory
+        fields = ["id", "ns_id", "name", "description", "requires_receipt"]
+
+
+class EmployeeSerializer(serializers.ModelSerializer):
+    """One NetSuite employee record = one subsidiary the user can file expenses in."""
+
+    subsidiary = RefSerializer(allow_null=True)
+    currency = CurrencySerializer(allow_null=True)
+    department = RefSerializer(allow_null=True)
+    ns_class = RefSerializer(allow_null=True)
+    location = RefSerializer(allow_null=True)
+    supervisor_name = serializers.CharField(source="supervisor.name", default=None, allow_null=True)
+
+    class Meta:
+        model = Employee
+        fields = ["id", "ns_id", "name", "entity_id", "email", "subsidiary", "currency",
+                  "department", "ns_class", "location", "supervisor_name"]
+
+
+class MeSerializer(serializers.ModelSerializer):
+    employees = serializers.SerializerMethodField(
+        help_text="The user's NetSuite employee records (one per subsidiary). Pass one of these ids as "
+                  "`employee` when creating a report.")
+    is_finance = serializers.SerializerMethodField()
+    has_team = serializers.SerializerMethodField()
+    approval_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = get_user_model()
+        fields = ["id", "username", "email", "first_name", "last_name", "employees", "is_finance",
+                  "has_team", "approval_count"]
+
+    @extend_schema_field(EmployeeSerializer(many=True))
+    def get_employees(self, user):
+        qs = user.employees.filter(is_active=True).select_related(
+            "subsidiary__currency", "department", "ns_class", "location", "supervisor")
+        return EmployeeSerializer(qs, many=True).data
+
+    def get_is_finance(self, user) -> bool:
+        return services.is_finance(user)
+
+    def get_has_team(self, user) -> bool:
+        return services.is_finance(user) or bool(services.subordinate_employee_ids(user))
+
+    def get_approval_count(self, user) -> int:
+        return services.reports_awaiting(user).count()
+
+
+# ---------------------------------------------------------------------------
+# Expense reports
+# ---------------------------------------------------------------------------
+class ReceiptSerializer(serializers.Serializer):
+    filename = serializers.CharField()
+    url = serializers.CharField(help_text="Authenticated download URL")
+    netsuite_file_id = serializers.CharField(allow_blank=True)
+
+
+class ExpenseLineSerializer(serializers.ModelSerializer):
+    # Writable so that nested `lines` on a report update can address existing lines.
+    id = serializers.IntegerField(required=False, help_text="Omit for a new line.")
+    category = serializers.PrimaryKeyRelatedField(queryset=ExpenseCategory.objects.filter(is_active=True))
+    currency = serializers.PrimaryKeyRelatedField(queryset=Currency.objects.filter(is_active=True))
+    category_name = serializers.CharField(source="category.name", read_only=True)
+    currency_symbol = serializers.CharField(source="currency.symbol", read_only=True)
+    base_amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True,
+                                           help_text="amount × exchange_rate, in the subsidiary currency")
+    receipt = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExpenseLine
+        fields = ["id", "expense_date", "category", "category_name", "memo", "currency", "currency_symbol",
+                  "amount", "exchange_rate", "base_amount", "receipt"]
+        extra_kwargs = {"exchange_rate": {"required": False}, "memo": {"required": False}}
+
+    @extend_schema_field(ReceiptSerializer(allow_null=True))
+    def get_receipt(self, line):
+        if not line.receipt:
+            return None
+        path = reverse("api:line-receipt", args=[line.report_id, line.pk])
+        request = self.context.get("request")
+        return {
+            "filename": line.receipt_filename,
+            "url": request.build_absolute_uri(path) if request else path,
+            "netsuite_file_id": line.ns_receipt_file_id,
+        }
+
+
+class PermissionsSerializer(serializers.Serializer):
+    can_edit = serializers.BooleanField()
+    can_submit = serializers.BooleanField()
+    can_delete = serializers.BooleanField()
+    can_approve = serializers.BooleanField()
+    can_sync = serializers.BooleanField()
+
+
+class ExpenseReportSerializer(serializers.ModelSerializer):
+    employee = serializers.PrimaryKeyRelatedField(
+        queryset=Employee.objects.none(), required=False,
+        help_text="Employee record (subsidiary) to file under. Required on create when the user has "
+                  "more than one; ignored on update.")
+    employee_name = serializers.CharField(source="employee.name", read_only=True)
+    subsidiary = RefSerializer(read_only=True, allow_null=True)
+    department = RefSerializer(read_only=True, allow_null=True)
+    ns_class = RefSerializer(read_only=True, allow_null=True)
+    location = RefSerializer(read_only=True, allow_null=True)
+    currency = CurrencySerializer(read_only=True, allow_null=True)
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
+    reference = serializers.CharField(read_only=True)
+    total = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    approved_by = serializers.CharField(source="approved_by.get_username", read_only=True, default=None)
+    lines = ExpenseLineSerializer(many=True, required=False,
+                                  help_text="On update, the list replaces the report's lines: lines with an "
+                                            "`id` are updated, lines without are created, others are deleted. "
+                                            "Omit the field to leave lines unchanged.")
+    permissions = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExpenseReport
+        fields = [
+            "id", "reference", "employee", "employee_name", "tran_date", "purpose",
+            "subsidiary", "department", "ns_class", "location", "currency",
+            "status", "status_display", "total", "submitted_at", "approved_by", "approved_at",
+            "rejection_reason", "ns_internal_id", "ns_tran_id", "last_sync_error", "synced_at",
+            "lines", "permissions", "created_at", "updated_at",
+        ]
+        read_only_fields = ["status", "submitted_at", "approved_at", "rejection_reason", "ns_internal_id",
+                            "ns_tran_id", "last_sync_error", "synced_at", "created_at", "updated_at"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        request = self.context.get("request")
+        if request is not None and request.user.is_authenticated:
+            self.fields["employee"].queryset = request.user.employees.filter(is_active=True)
+
+    @extend_schema_field(PermissionsSerializer)
+    def get_permissions(self, report):
+        user = self.context["request"].user
+        return {
+            "can_edit": services.can_edit(user, report),
+            "can_submit": services.can_edit(user, report),
+            "can_delete": services.can_delete(user, report),
+            "can_approve": report.status == ExpenseReport.Status.SUBMITTED and services.can_approve(user, report),
+            "can_sync": services.can_sync(user, report),
+        }
+
+    def validate(self, attrs):
+        if self.instance is None and "employee" not in attrs:
+            choices = list(self.fields["employee"].queryset[:2])
+            if len(choices) != 1:
+                raise serializers.ValidationError(
+                    {"employee": "Choose the employee record (subsidiary) to file this report under."})
+            attrs["employee"] = choices[0]
+        if self.instance is not None:
+            attrs.pop("employee", None)  # a report never moves between subsidiaries
+        return attrs
+
+    def validate_lines(self, lines):
+        ids = [line["id"] for line in lines if line.get("id")]
+        if len(ids) != len(set(ids)):
+            raise serializers.ValidationError("Duplicate line ids.")
+        if self.instance is not None:
+            unknown = set(ids) - set(self.instance.lines.values_list("id", flat=True))
+            if unknown:
+                raise serializers.ValidationError(f"Lines {sorted(unknown)} do not belong to this report.")
+        elif ids:
+            raise serializers.ValidationError("New reports cannot reference existing line ids.")
+        return lines
+
+    @transaction.atomic
+    def create(self, validated_data):
+        lines = validated_data.pop("lines", [])
+        report = ExpenseReport(**validated_data)
+        report.apply_employee_segments()
+        report.save()
+        for line in lines:
+            line.pop("id", None)
+            ExpenseLine.objects.create(report=report, **line)
+        return report
+
+    @transaction.atomic
+    def update(self, report, validated_data):
+        lines = validated_data.pop("lines", None)
+        for field, value in validated_data.items():
+            setattr(report, field, value)
+        report.apply_employee_segments()
+        report.save()
+        if lines is not None:
+            keep = []
+            for data in lines:
+                line_id = data.pop("id", None)
+                if line_id:
+                    line = report.lines.get(pk=line_id)
+                    for field, value in data.items():
+                        setattr(line, field, value)
+                    line.save()
+                else:
+                    line = ExpenseLine.objects.create(report=report, **data)
+                keep.append(line.pk)
+            for line in report.lines.exclude(pk__in=keep):
+                line.receipt.delete(save=False)
+                line.delete()
+        return report
+
+
+class ExpenseReportListSerializer(ExpenseReportSerializer):
+    """Lighter representation for lists (no lines)."""
+
+    line_count = serializers.IntegerField(source="lines.count", read_only=True)
+
+    class Meta(ExpenseReportSerializer.Meta):
+        fields = [f for f in ExpenseReportSerializer.Meta.fields if f != "lines"] + ["line_count"]
+
+
+class RejectSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=2000)
+
+
+class ReceiptUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(help_text="PDF, PNG or JPG")
+
+    def validate_file(self, f):
+        ext = f.name.rsplit(".", 1)[-1].lower() if "." in f.name else ""
+        if ext not in settings.ALLOWED_RECEIPT_EXTENSIONS:
+            raise serializers.ValidationError(
+                f"Unsupported file type. Allowed: {', '.join(settings.ALLOWED_RECEIPT_EXTENSIONS)}.")
+        if f.size > settings.MAX_RECEIPT_SIZE_MB * 1024 * 1024:
+            raise serializers.ValidationError(f"Receipt must be smaller than {settings.MAX_RECEIPT_SIZE_MB} MB.")
+        return f
+
+
+class SyncLogSerializer(serializers.ModelSerializer):
+    report_reference = serializers.CharField(source="report.reference", default=None, read_only=True)
+
+    class Meta:
+        model = SyncLog
+        fields = ["id", "kind", "report", "report_reference", "success", "message", "created_at"]
+
+
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField()

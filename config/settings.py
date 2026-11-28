@@ -42,8 +42,13 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "django.contrib.humanize",
+    "rest_framework",
+    "rest_framework_simplejwt.token_blacklist",
+    "drf_spectacular",
+    "drf_spectacular_sidecar",
     "expenses",
     "netsuite",
+    "api",
 ]
 
 MIDDLEWARE = [
@@ -166,6 +171,60 @@ NETSUITE = {
     # Web Services cannot create File Cabinet files). Leave blank to skip.
     "RECEIPT_RESTLET_SCRIPT_ID": os.environ.get("NETSUITE_RECEIPT_RESTLET_SCRIPT_ID", ""),
     "RECEIPT_RESTLET_DEPLOY_ID": os.environ.get("NETSUITE_RECEIPT_RESTLET_DEPLOY_ID", ""),
+}
+
+# ---------------------------------------------------------------------------
+# REST API (for the mobile app) – see api/ and /api/v1/docs/
+# ---------------------------------------------------------------------------
+from datetime import timedelta  # noqa: E402
+
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        # Mobile app: JWT bearer tokens. Browser (docs "Try it out", browsable API): session.
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "rest_framework.authentication.SessionAuthentication",
+    ],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
+    "PAGE_SIZE": 25,
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": os.environ.get("API_THROTTLE_ANON", "30/min"),
+        "user": os.environ.get("API_THROTTLE_USER", "600/min"),
+        "auth": os.environ.get("API_THROTTLE_AUTH", "10/min"),  # login / refresh attempts per IP
+    },
+}
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=int(os.environ.get("JWT_ACCESS_MINUTES", "15"))),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=int(os.environ.get("JWT_REFRESH_DAYS", "14"))),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
+    "UPDATE_LAST_LOGIN": True,
+    "AUTH_HEADER_TYPES": ("Bearer",),
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Expense Portal API",
+    "DESCRIPTION": (
+        "REST API for the Expense Portal mobile app. Authenticate with `POST /api/v1/auth/token/` "
+        "and send `Authorization: Bearer <access>`. All business rules (approval workflow, "
+        "visibility through the NetSuite supervisor hierarchy, segments following the employee "
+        "record) are the same as in the web portal."
+    ),
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "SWAGGER_UI_DIST": "SIDECAR",
+    "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
+    "REDOC_DIST": "SIDECAR",
+    "COMPONENT_SPLIT_REQUEST": True,
+    # Docs are public while developing; in production only logged-in users see them.
+    "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny" if DEBUG
+                          else "rest_framework.permissions.IsAuthenticated"],
 }
 
 LOGGING = {

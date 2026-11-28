@@ -88,6 +88,19 @@ def visible_reports(user):
     return ExpenseReport.objects.filter(own | team)
 
 
+def can_edit(user, report: ExpenseReport) -> bool:
+    """Only the author edits, and only while the report is a draft or was rejected."""
+    return report.employee.user_id == user.id and report.is_editable
+
+
+def can_delete(user, report: ExpenseReport) -> bool:
+    return report.employee.user_id == user.id and report.status == S.DRAFT
+
+
+def can_sync(user, report: ExpenseReport) -> bool:
+    return user.has_perm("expenses.sync_expensereport") and report.status in (S.APPROVED, S.SYNC_FAILED, S.SYNCED)
+
+
 def submit(report: ExpenseReport, user):
     if report.employee.user_id != user.id:
         raise PermissionDenied

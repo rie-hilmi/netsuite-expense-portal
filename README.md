@@ -69,6 +69,9 @@ page.
 
 Run the tests with `python manage.py test`.
 
+The REST API for the mobile app is documented at http://127.0.0.1:8000/api/v1/docs/
+(see [REST API](#rest-api-for-the-mobile-app)).
+
 ## Connecting to NetSuite
 
 ### 1. NetSuite setup
@@ -188,6 +191,7 @@ before they become payable.
 
 ```
 config/              Django settings & URLs
+api/                 REST API for the mobile app (DRF serializers, views, tests)
 expenses/            models, approval workflow (services.py), views, forms, templates, tests
 netsuite/            auth.py (OAuth2/TBA), client.py (REST + SuiteQL + mock), sync.py (mapping, push, pull)
 netsuite_scripts/    SuiteScript 2.1 RESTlet for receipt upload
@@ -195,6 +199,50 @@ static/src/app.css   Tailwind CSS source (component classes + sublist styles)
 static/css/app.css   compiled Tailwind CSS, committed
 static/vendor/       Bootstrap Icons font (bundled, no CDN required)
 ```
+
+## REST API (for the mobile app)
+A versioned REST API built with **Django REST Framework** lives under `/api/v1/`. It uses
+the same rules as the web portal: the approval workflow, visibility through the supervisor
+hierarchy, and subsidiary/department/class/location following the employee record. Both
+call the same `expenses/services.py`.
+
+* **Interactive docs:** `/api/v1/docs/` (Swagger UI, with "Try it out") and
+  `/api/v1/redoc/`.
+* **OpenAPI 3 schema:** `/api/v1/schema/`. Use it to generate a typed client for the
+  mobile app, e.g. with `openapi-generator` for Kotlin, Swift or Dart.
+* **Authentication:** JWT.
+  1. `POST /api/v1/auth/token/` with `username` and `password` returns `access`
+     (15 min) and `refresh` (14 days).
+  2. Send `Authorization: Bearer <access>` on every request.
+  3. `POST /auth/token/refresh/` returns a new access token. The refresh token is
+     **rotated**: store the new one, because the old one stops working.
+  4. `POST /auth/logout/` with `refresh` revokes it.
+  * Login attempts are limited to 10 per minute per IP.
+* **Subsidiaries:** the API keeps no session state. `GET /me/` lists the user's employee
+  records (one per subsidiary). The app passes the chosen one as `employee` when creating
+  a report. If the user has only one record, it can be left out.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /me/` | User, employee records (subsidiary, currency, department, class, location), `is_finance`, `has_team`, `approval_count` |
+| `GET /expense-categories/`, `GET /currencies/` | Active reference data for pickers |
+| `GET /reports/?scope=mine\|team\|approvals&status=&employee=` | Paginated lists: own reports, everyone below you in the hierarchy (drafts excluded), or reports waiting for your approval |
+| `POST /reports/` | Create a draft, optionally with `lines` in the same request |
+| `GET/PATCH/PUT/DELETE /reports/{id}/` | Read; edit (drafts and rejected reports, author only); delete (drafts only). A `lines` list on update replaces the lines: with `id` = update, without = create, missing = delete. |
+| `POST /reports/{id}/submit/` · `approve/` · `reject/` (`reason`) · `sync/` | Workflow actions. `sync` is Finance only. |
+| `GET/POST/PATCH/DELETE /reports/{id}/lines/[{line_id}/]` | Manage single lines |
+| `GET/POST/DELETE /reports/{id}/lines/{line_id}/receipt/` | Download, upload (multipart field `file`) or remove a receipt photo or PDF |
+| `GET /integration/sync-logs/`, `POST /integration/refresh-reference-data/` | Finance only |
+
+* **Permissions on reports:** every report includes a `permissions` object
+  (`can_edit`, `can_submit`, `can_delete`, `can_approve`, `can_sync`), so the app can
+  show or hide buttons without copying the rules.
+* **Error codes:** reports the user may not see return 404. Actions they may not take
+  return 403. Validation errors return 400 with field messages. NetSuite failures on
+  `sync` return 502.
+* **Browser use:** the API also accepts the web session, so the docs' "Try it out" works
+  after logging in to the portal. Native apps don't need CORS. If a browser-based client
+  on another domain is added later, add `django-cors-headers`.
 
 ## Styling (Tailwind CSS)
 The UI uses **Tailwind CSS v4**.

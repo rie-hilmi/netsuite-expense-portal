@@ -73,7 +73,7 @@ def pull_reference_data(client=None, stdout=None) -> dict:
                 for row in client.suiteql(query):
                     _upsert(model, row, **{f: (row.get(c) or "") for f, c in mapping.items()})
                     n += 1
-                counts[model._meta.verbose_name_plural] = n
+                counts[str(model._meta.verbose_name_plural)] = n
 
             # Subsidiaries only exist in OneWorld accounts.
             try:
