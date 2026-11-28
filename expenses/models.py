@@ -67,10 +67,17 @@ class ExpenseCategory(NetSuiteRecord):
 
 
 class Employee(NetSuiteRecord):
-    """A NetSuite employee record. Linked to a portal login by email."""
+    """
+    A NetSuite employee record, linked to a portal login by email.
 
-    user = models.OneToOneField(
-        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="employee"
+    NetSuite ties an employee to exactly one subsidiary, so a person who claims
+    expenses in several subsidiaries has one employee record per subsidiary.
+    All of those records point to the same portal user, and the user chooses
+    which one (i.e. which subsidiary) to work in after logging in.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="employees"
     )
     entity_id = models.CharField(max_length=100, blank=True)
     email = models.EmailField(blank=True, db_index=True)
@@ -85,6 +92,11 @@ class Employee(NetSuiteRecord):
     @property
     def currency(self):
         return self.subsidiary.currency if self.subsidiary else None
+
+    @property
+    def context_label(self):
+        """How the record is shown in the subsidiary picker / navbar."""
+        return str(self.subsidiary) if self.subsidiary else self.name
 
 
 # ---------------------------------------------------------------------------

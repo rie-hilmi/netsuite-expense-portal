@@ -29,7 +29,14 @@ def reports_awaiting(user):
 
 
 def visible_reports(user):
-    """Reports a user may open: their own, their direct reports', or all for finance."""
+    """
+    Reports a user may open: their own (in every subsidiary they belong to),
+    their direct reports', or all of them for Finance.
+
+    Approvals are person-based rather than subsidiary-based: a supervisor sees
+    every report whose employee record points at any of their own records,
+    whichever subsidiary they are currently working in.
+    """
     if user.has_perm("expenses.approve_any_expensereport") or user.has_perm("expenses.sync_expensereport"):
         return ExpenseReport.objects.all()
     return ExpenseReport.objects.filter(Q(employee__user=user) | Q(employee__supervisor__user=user))

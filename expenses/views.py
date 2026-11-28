@@ -4,18 +4,21 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from netsuite.exceptions import NetSuiteError
 from netsuite.sync import pull_reference_data, push_expense_report
 
 from . import services
+from .employee_context import set_active_employee
 from .forms import ExpenseLineFormSet, ExpenseReportForm, RejectForm
 from .models import ExpenseLine, ExpenseReport, SyncLog
 
 
 def _employee_or_403(request):
-    emp = getattr(request.user, "employee", None)
+    emp = request.employee
     if emp is None:
         raise PermissionDenied(
             "Your login is not linked to a NetSuite employee. Ask Finance to check your email address in NetSuite."
@@ -27,9 +30,45 @@ def _error_text(exc: ValidationError) -> str:
     return " ".join(exc.messages)
 
 
+def _safe_next(request, fallback="expenses:report_list"):
+    nxt = request.POST.get("next") or request.GET.get("next")
+    if nxt and url_has_allowed_host_and_scheme(nxt, {request.get_host()}, request.is_secure()):
+        return nxt
+    return reverse(fallback)
+
+
+@login_required
+def select_employee(request):
+    """Ask users linked to several NetSuite employee records which subsidiary to work in."""
+    choices = request.employee_choices
+    if request.method == "POST":
+        chosen = next((e for e in choices if str(e.pk) == request.POST.get("employee")), None)
+        if chosen is None:
+            messages.error(request, "Please choose one of your subsidiaries.")
+        else:
+            set_active_employee(request, chosen)
+            messages.info(request, f"You are now working in {chosen.context_label}.")
+            return redirect(_safe_next(request))
+    elif len(choices) <= 1:
+        return redirect(_safe_next(request))
+
+    S = ExpenseReport.Status
+    rows = [
+        {
+            "employee": e,
+            "drafts": e.expense_reports.filter(status__in=[S.DRAFT, S.REJECTED]).count(),
+            "pending": e.expense_reports.filter(status=S.SUBMITTED).count(),
+        }
+        for e in choices
+    ]
+    return render(request, "expenses/select_employee.html", {
+        "rows": rows, "next": request.GET.get("next") or request.POST.get("next", ""),
+    })
+
+
 @login_required
 def report_list(request):
-    emp = getattr(request.user, "employee", None)
+    emp = request.employee
     reports = emp.expense_reports.prefetch_related("lines") if emp else ExpenseReport.objects.none()
     status = request.GET.get("status")
     if status:
@@ -82,9 +121,15 @@ def report_edit(request, pk=None):
 
 @login_required
 def report_detail(request, pk):
-    report = get_object_or_404(services.visible_reports(request.user).select_related("employee"), pk=pk)
+    report = get_object_or_404(
+        services.visible_reports(request.user).select_related("employee__subsidiary"), pk=pk
+    )
+    is_own = report.employee.user_id == request.user.id
+    is_active = request.employee is not None and report.employee_id == request.employee.pk
     return render(request, "expenses/report_detail.html", {
         "report": report,
+        "is_own_active": is_own and is_active,
+        "is_own_other_subsidiary": is_own and not is_active,
         "lines": report.lines.select_related("category", "currency"),
         "can_approve": report.status == ExpenseReport.Status.SUBMITTED and services.can_approve(request.user, report),
         "can_sync": request.user.has_perm("expenses.sync_expensereport"),
@@ -96,7 +141,7 @@ def report_detail(request, pk):
 @login_required
 @require_POST
 def report_submit(request, pk):
-    report = get_object_or_404(ExpenseReport, pk=pk, employee__user=request.user)
+    report = get_object_or_404(ExpenseReport, pk=pk, employee=_employee_or_403(request))
     try:
         services.submit(report, request.user)
         messages.success(request, f"{report.reference} submitted for approval.")
@@ -108,7 +153,7 @@ def report_submit(request, pk):
 @login_required
 @require_POST
 def report_delete(request, pk):
-    report = get_object_or_404(ExpenseReport, pk=pk, employee__user=request.user)
+    report = get_object_or_404(ExpenseReport, pk=pk, employee=_employee_or_403(request))
     if report.status != ExpenseReport.Status.DRAFT:
         messages.error(request, "Only drafts can be deleted.")
         return redirect("expenses:report_detail", pk=pk)

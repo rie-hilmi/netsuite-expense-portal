@@ -2,7 +2,7 @@
 {% load humanize %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-3">
-  <h1 class="h3 mb-0">My expense reports</h1>
+  <h1 class="h3 mb-0">My expense reports{% if employee.subsidiary %} <small class="text-muted fs-6"><i class="bi bi-building"></i> {{ employee.subsidiary }}</small>{% endif %}</h1>
   {% if employee %}<a href="{% url 'expenses:report_create' %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> New report</a>{% endif %}
 </div>
 {% if not employee %}

@@ -6,6 +6,7 @@ app_name = "expenses"
 
 urlpatterns = [
     path("", views.report_list, name="report_list"),
+    path("subsidiary/", views.select_employee, name="select_employee"),
     path("reports/new/", views.report_edit, name="report_create"),
     path("reports/<int:pk>/", views.report_detail, name="report_detail"),
     path("reports/<int:pk>/edit/", views.report_edit, name="report_edit"),

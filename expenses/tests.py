@@ -26,7 +26,8 @@ class BaseCase(TestCase):
         self.mgr_user = User.objects.create_user("alex", "manager@example.com", "pw")
         self.other_user = User.objects.create_user("eve", "eve@example.com", "pw")
         pull_reference_data(client=MockNetSuiteClient())
-        self.employee = Employee.objects.get(user=self.emp_user)
+        self.employee = Employee.objects.get(user=self.emp_user, subsidiary__ns_id="1")
+        self.employee_id_sub = Employee.objects.get(user=self.emp_user, subsidiary__ns_id="2")
         self.usd = Currency.objects.get(symbol="USD")
         self.eur = Currency.objects.get(symbol="EUR")
         self.meals = ExpenseCategory.objects.get(name="Meals")
@@ -48,7 +49,10 @@ class ReferenceSyncTests(BaseCase):
     def test_reference_data_and_user_linking(self):
         self.assertEqual(self.employee.supervisor.user, self.mgr_user)
         self.assertEqual(self.employee.currency, self.usd)
-        self.assertFalse(hasattr(self.other_user, "employee"))
+        self.assertFalse(self.other_user.employees.exists())
+        # One login, one NetSuite employee record per subsidiary
+        self.assertEqual(self.emp_user.employees.count(), 2)
+        self.assertEqual(self.employee_id_sub.currency.symbol, "IDR")
         self.assertTrue(SyncLog.objects.filter(kind="pull_reference", success=True).exists())
 
 
@@ -160,8 +164,14 @@ class PushTests(BaseCase):
 
 
 class ViewTests(BaseCase):
+    def login(self, user, employee=None):
+        """Log in through the real login view (fires the signal), then pick a subsidiary."""
+        self.client.post(reverse("login"), {"username": user.username, "password": "pw"})
+        if employee:
+            self.client.post(reverse("expenses:select_employee"), {"employee": employee.pk})
+
     def test_create_report_through_form(self):
-        self.client.force_login(self.emp_user)
+        self.login(self.emp_user, self.employee)
         data = {
             "tran_date": "2026-11-20", "purpose": "Conference",
             "lines-TOTAL_FORMS": "1", "lines-INITIAL_FORMS": "0", "lines-MIN_NUM_FORMS": "0", "lines-MAX_NUM_FORMS": "1000",
@@ -177,16 +187,98 @@ class ViewTests(BaseCase):
 
     def test_other_users_cannot_see_report(self):
         report = self.make_report()
-        self.client.force_login(self.other_user)
+        self.login(self.other_user)
         self.assertEqual(self.client.get(reverse("expenses:report_detail", args=[report.pk])).status_code, 404)
-        self.client.force_login(self.mgr_user)
+        self.login(self.mgr_user)
         self.assertEqual(self.client.get(reverse("expenses:report_detail", args=[report.pk])).status_code, 200)
 
     def test_unlinked_user_gets_403_on_create(self):
-        self.client.force_login(self.other_user)
+        self.login(self.other_user)
         self.assertEqual(self.client.get(reverse("expenses:report_create")).status_code, 403)
 
     def test_pages_render(self):
-        self.client.force_login(self.emp_user)
+        self.login(self.emp_user, self.employee)
         for name in ["expenses:report_list", "expenses:report_create", "expenses:approval_list"]:
             self.assertEqual(self.client.get(reverse(name)).status_code, 200, name)
+
+
+class SubsidiaryContextTests(BaseCase):
+    def login(self, user):
+        return self.client.post(reverse("login"), {"username": user.username, "password": "pw"}, follow=True)
+
+    def test_multi_subsidiary_user_must_choose_after_login(self):
+        resp = self.login(self.emp_user)
+        self.assertTemplateUsed(resp, "expenses/select_employee.html")
+        self.assertContains(resp, "Parent Company")
+        self.assertContains(resp, "Indonesia Operations")
+        # Any page redirects to the picker until a choice is made
+        resp = self.client.get(reverse("expenses:report_create"))
+        self.assertRedirects(resp, reverse("expenses:select_employee") + "?next=%2Freports%2Fnew%2F")
+
+    def test_single_subsidiary_user_skips_picker(self):
+        resp = self.login(self.mgr_user)
+        self.assertTemplateUsed(resp, "expenses/report_list.html")
+
+    def test_choice_scopes_new_reports_and_list(self):
+        self.login(self.emp_user)
+        resp = self.client.post(reverse("expenses:select_employee"),
+                                {"employee": self.employee_id_sub.pk, "next": reverse("expenses:report_create")})
+        self.assertRedirects(resp, reverse("expenses:report_create"))
+        resp = self.client.get(reverse("expenses:report_create"))
+        self.assertContains(resp, "Indonesia Operations")
+        self.assertEqual(resp.context["formset"].forms[0].fields["currency"].initial,
+                         Currency.objects.get(symbol="IDR").pk)
+        # A report in the parent subsidiary is not listed while working in Indonesia
+        parent_report = self.make_report()
+        resp = self.client.get(reverse("expenses:report_list"))
+        self.assertNotIn(parent_report, resp.context["reports"])
+        # ...and can't be edited/submitted from here, but can be viewed with a switch prompt
+        self.assertEqual(self.client.get(reverse("expenses:report_edit", args=[parent_report.pk])).status_code, 404)
+        self.assertEqual(self.client.post(reverse("expenses:report_submit", args=[parent_report.pk])).status_code, 404)
+        resp = self.client.get(reverse("expenses:report_detail", args=[parent_report.pk]))
+        self.assertContains(resp, "Switch to Parent Company")
+
+    def test_navbar_switch_lands_on_new_subsidiary_list(self):
+        self.login(self.emp_user)
+        self.client.post(reverse("expenses:select_employee"), {"employee": self.employee.pk})
+        resp = self.client.get(reverse("expenses:report_list"))
+        self.assertContains(resp, f'href="{reverse("expenses:select_employee")}"')
+        resp = self.client.post(reverse("expenses:select_employee"), {"employee": self.employee_id_sub.pk})
+        self.assertRedirects(resp, reverse("expenses:report_list"))
+
+    def test_cannot_choose_someone_elses_employee_record(self):
+        self.login(self.emp_user)
+        mgr_emp = self.mgr_user.employees.get()
+        resp = self.client.post(reverse("expenses:select_employee"), {"employee": mgr_emp.pk})
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotEqual(self.client.session.get("active_employee_id"), mgr_emp.pk)
+
+    def test_choice_is_asked_again_on_next_login(self):
+        self.login(self.emp_user)
+        self.client.post(reverse("expenses:select_employee"), {"employee": self.employee.pk})
+        self.client.post(reverse("logout"))
+        resp = self.login(self.emp_user)
+        self.assertTemplateUsed(resp, "expenses/select_employee.html")
+
+    def test_open_redirect_is_blocked(self):
+        self.login(self.emp_user)
+        resp = self.client.post(reverse("expenses:select_employee"),
+                                {"employee": self.employee.pk, "next": "https://evil.example.com/"})
+        self.assertRedirects(resp, reverse("expenses:report_list"))
+
+    def test_supervisor_approves_reports_from_every_subsidiary(self):
+        report = ExpenseReport.objects.create(employee=self.employee_id_sub, purpose="Jakarta trip",
+                                              subsidiary=self.employee_id_sub.subsidiary)
+        report.lines.create(category=self.meals, amount=Decimal("150000"), currency=Currency.objects.get(symbol="IDR"))
+        services.submit(report, self.emp_user)
+        self.assertIn(report, services.reports_awaiting(self.mgr_user))
+        # Still cannot approve your own report, even from another subsidiary's record
+        self.assertFalse(services.can_approve(self.emp_user, report))
+
+    def test_push_uses_subsidiary_specific_employee_record(self):
+        report = ExpenseReport.objects.create(employee=self.employee_id_sub, purpose="Jakarta trip",
+                                              subsidiary=self.employee_id_sub.subsidiary)
+        report.lines.create(category=self.meals, amount=Decimal("150000"), currency=Currency.objects.get(symbol="IDR"))
+        payload = build_expense_report_payload(report)
+        self.assertEqual(payload["entity"], {"id": "13"})
+        self.assertEqual(payload["subsidiary"], {"id": "2"})

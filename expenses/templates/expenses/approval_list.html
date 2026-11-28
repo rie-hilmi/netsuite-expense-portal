@@ -4,16 +4,16 @@
 <h1 class="h3 mb-3">Awaiting your approval</h1>
 <div class="card shadow-sm"><div class="table-responsive">
 <table class="table table-hover mb-0">
-  <thead class="table-light"><tr><th>Reference</th><th>Employee</th><th>Date</th><th>Purpose</th><th class="text-end">Total</th><th>Submitted</th><th></th></tr></thead>
+  <thead class="table-light"><tr><th>Reference</th><th>Employee</th><th>Subsidiary</th><th>Date</th><th>Purpose</th><th class="text-end">Total</th><th>Submitted</th><th></th></tr></thead>
   <tbody>
   {% for report in reports %}
   <tr>
-    <td class="fw-semibold">{{ report.reference }}</td><td>{{ report.employee.name }}</td><td>{{ report.tran_date }}</td>
+    <td class="fw-semibold">{{ report.reference }}</td><td>{{ report.employee.name }}</td><td>{{ report.subsidiary|default:report.employee.subsidiary }}</td><td>{{ report.tran_date }}</td>
     <td>{{ report.purpose|truncatechars:50 }}</td><td class="text-end">{{ report.total|intcomma }} {{ report.currency|default:"" }}</td>
     <td>{{ report.submitted_at|naturaltime }}</td>
     <td class="text-end"><a href="{% url 'expenses:report_detail' report.pk %}" class="btn btn-sm btn-primary">Review</a></td>
   </tr>
-  {% empty %}<tr><td colspan="7" class="text-center text-muted py-4">Nothing to approve.</td></tr>
+  {% empty %}<tr><td colspan="8" class="text-center text-muted py-4">Nothing to approve.</td></tr>
   {% endfor %}
   </tbody>
 </table>

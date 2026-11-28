@@ -116,11 +116,17 @@ def pull_reference_data(client=None, stdout=None) -> dict:
 
 
 def link_users_to_employees() -> int:
-    """Attach portal logins to NetSuite employees with the same email address."""
+    """
+    Attach portal logins to NetSuite employees with the same email address.
+
+    Several employee records (one per subsidiary) may share an email; they are
+    all linked to the same login. Records with a different email can be
+    linked manually in the admin.
+    """
     User = get_user_model()
     linked = 0
     for emp in Employee.objects.filter(user__isnull=True).exclude(email=""):
-        user = User.objects.filter(email__iexact=emp.email, employee__isnull=True).first()
+        user = User.objects.filter(email__iexact=emp.email).order_by("pk").first()
         if user:
             emp.user = user
             emp.save(update_fields=["user"])

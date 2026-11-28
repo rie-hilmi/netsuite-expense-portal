@@ -18,6 +18,11 @@ SuiteTalk REST Web Services.
 
 * Employees log in with a normal portal account, which is linked to their NetSuite
   employee record by email address.
+* **One login, several subsidiaries.** NetSuite ties each employee record to a single
+  subsidiary, so a person who claims expenses in several subsidiaries has several
+  employee records. All of those records link to one portal login. After logging in,
+  the person picks which subsidiary to work in, and can switch from the top bar at any
+  time. (See [Multi-subsidiary employees](#multi-subsidiary-employees).)
 * Expense reports with multiple lines: category, date, foreign currency and exchange
   rate, department/class/location, and a receipt upload (PDF/PNG/JPG).
 * Workflow: **Draft → Pending approval → Approved → Posted to NetSuite**. The approver
@@ -50,8 +55,9 @@ python manage.py createsuperuser     # optional, for /admin
 python manage.py runserver
 ```
 
-Log in as `employee` / `demo1234`, create and submit a report, then log in as
-`manager` / `demo1234` to approve it. The *finance* user sees the integration
+Log in as `employee` / `demo1234`. This demo employee has records in two
+subsidiaries, so you are asked to pick one. Create and submit a report, then log
+in as `manager` / `demo1234` to approve it. The *finance* user sees the integration
 page.
 
 Run the tests with `python manage.py test`.
@@ -98,6 +104,28 @@ python manage.py sync_netsuite_reference   # pull employees, categories, etc.
 * Add Finance staff to the *Finance* group. `load_demo_data` creates this group;
   in production, create it in the admin with the `approve_any_expensereport` and
   `sync_expensereport` permissions.
+
+### Multi-subsidiary employees
+* The portal links **every** NetSuite employee record with the same email address to
+  the same portal login.
+  * If a person's records use different emails, set the *User* field on the extra
+    records in **Admin → Employees**. Manual links are kept on the next sync.
+* At each login, a person with more than one active employee record sees a
+  **"Which subsidiary are you working in?"** page. It shows each subsidiary with its
+  currency, department, and counts of drafts and pending reports.
+  * Until they choose, every page redirects to this one.
+  * A person with a single record skips this page.
+* The chosen record decides:
+  * which employee (`entity`) and subsidiary are sent to NetSuite;
+  * the default currency, department, class and location of new reports;
+  * which reports appear under *My reports*.
+* A person can open their own reports from any subsidiary. To edit or submit one, they
+  switch to that report's subsidiary; the report page offers a one-click switch.
+* **Approvals follow the person, not the selected subsidiary.** A supervisor sees every
+  report where they are the NetSuite supervisor, in any subsidiary, and the list shows
+  each report's subsidiary.
+  * Nobody can approve their own report, even one filed under another subsidiary's
+    employee record.
 
 ### 3. Scheduling
 If `NETSUITE_SYNC_ON_APPROVE=true`, a report is posted as soon as it is approved.

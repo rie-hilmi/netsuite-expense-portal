@@ -32,8 +32,16 @@
       </ul>
       <span class="navbar-text me-3 small">
         {% if netsuite_mode == "mock" %}<span class="badge bg-secondary">NetSuite: mock mode</span>{% endif %}
-        {{ user.employee.name|default:user.username }}
+        {{ active_employee.name|default:user.username }}
       </span>
+      {% if active_employee %}
+        {% if employee_choice_count > 1 %}
+        <a href="{% url 'expenses:select_employee' %}" class="btn btn-sm btn-warning me-2" title="Switch subsidiary">
+          <i class="bi bi-building"></i> {{ active_employee.context_label }} <i class="bi bi-arrow-left-right"></i></a>
+        {% else %}
+        <span class="badge text-bg-light me-2"><i class="bi bi-building"></i> {{ active_employee.context_label }}</span>
+        {% endif %}
+      {% endif %}
       <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="btn btn-outline-light btn-sm">Log out</button></form>
     </div>
     {% endif %}
