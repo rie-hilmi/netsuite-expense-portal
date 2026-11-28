@@ -220,6 +220,7 @@ def submit(report: ExpenseReport, user):
     report.submitted_at = timezone.now()
     report.rejection_reason = ""
     report.last_reminded_at = None
+    report._change_reason = "Submitted for approval"
     report.save()
     notify("submitted", report)
 
@@ -235,6 +236,8 @@ def approve(report: ExpenseReport, user):
     report.approved_by = user
     report.approved_on_behalf_of = approver if approval_role(user, report).startswith("Delegated") else None
     report.approved_at = timezone.now()
+    report._change_reason = "Approved" + (" on behalf of " + display_name(report.approved_on_behalf_of)
+                                          if report.approved_on_behalf_of else "")
     report.save()
     notify("approved", report)
 
@@ -255,6 +258,7 @@ def reject(report: ExpenseReport, user, reason: str):
         raise ValidationError("Please give a reason for the rejection.")
     report.status = S.DRAFT  # back to the employee, with the reason
     report.rejection_reason = reason.strip()
+    report._change_reason = "Returned to the employee"
     report.save()
     notify("returned", report)
 
@@ -289,6 +293,8 @@ def apply_netsuite_status(report: ExpenseReport, status: str, *, paid_date=None,
         report.ns_status = ns_status
     changed = before != (report.status, report.paid_date, report.payment_reference, report.ns_status)
     if changed:
+        report._change_reason = ("NetSuite: paid" if status == S.PAID else "NetSuite: payment reversed") \
+            + (f" ({ns_status})" if ns_status else "")
         report.save()
         if status == S.PAID and not was_paid:
             notify("paid", report)
@@ -308,7 +314,7 @@ def send_approval_reminders(now=None) -> int:
     count = 0
     for report in due:
         notify("reminder", report)
-        report.last_reminded_at = now
-        report.save(update_fields=["last_reminded_at"])
+        # bookkeeping only: .update() keeps it out of the audit trail
+        ExpenseReport.objects.filter(pk=report.pk).update(last_reminded_at=now)
         count += 1
     return count

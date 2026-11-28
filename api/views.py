@@ -226,6 +226,12 @@ class ExpenseReportViewSet(viewsets.ModelViewSet):
         run_service(services.reject, report, request.user, ser.validated_data["reason"])
         return self._respond(report)
 
+    @extend_schema(summary="Audit trail: who changed what and when", responses=s.HistoryEntrySerializer(many=True))
+    @action(detail=True, methods=["get"])
+    def history(self, request, pk=None):
+        from expenses.audit import history_for
+        return Response(s.HistoryEntrySerializer(history_for(self.get_object()), many=True).data)
+
     @extend_schema(summary="Send (or re-send) an approved report to NetSuite – Finance only",
                    request=None, responses=s.ExpenseReportSerializer)
     @action(detail=True, methods=["post"], permission_classes=[CanSync])

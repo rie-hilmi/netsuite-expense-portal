@@ -1,4 +1,5 @@
 from django.contrib import admin
+from simple_history.admin import SimpleHistoryAdmin
 
 from .models import (
     AccountingPeriod, ApprovalDelegation, CategoryLimit, Currency, Department, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, Location, NsClass,
@@ -59,7 +60,7 @@ class SyncLogInline(admin.TabularInline):
 
 
 @admin.register(ExpenseReport)
-class ExpenseReportAdmin(admin.ModelAdmin):
+class ExpenseReportAdmin(SimpleHistoryAdmin):
     list_display = ("id", "employee", "tran_date", "purpose", "status", "ns_tran_id", "sync_attempts")
     list_filter = ("status", "subsidiary")
     search_fields = ("purpose", "employee__name", "ns_tran_id", "ns_internal_id")
@@ -112,7 +113,7 @@ class IntegrationLogAdmin(admin.ModelAdmin):
 
 
 @admin.register(ApprovalDelegation)
-class ApprovalDelegationAdmin(admin.ModelAdmin):
+class ApprovalDelegationAdmin(SimpleHistoryAdmin):
     list_display = ("delegator", "delegate", "start_date", "end_date", "reason")
     list_filter = ("start_date", "end_date")
     search_fields = ("delegator__username", "delegator__email", "delegate__username", "delegate__email")

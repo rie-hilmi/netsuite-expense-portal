@@ -570,3 +570,60 @@ class ReceiptUploadAPITests(APIBase):
         resp = self.client_for(self.sam).post(url, {"file": SimpleUploadedFile("x.jpg", b"not an image")},
                                               format="multipart")
         self.assertEqual(resp.status_code, 400)
+
+
+@override_settings(NETSUITE=NS_SETTINGS)
+class AuditTrailTests(APIBase):
+    def jwt_client(self, username):
+        c = APIClient()
+        token = c.post(f"{API}/auth/token/", {"username": username, "password": "pw"}).data["access"]
+        c.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        return c
+
+    def test_who_changed_what_and_why(self):
+        sam = self.jwt_client("sam")                                  # real JWT, as the mobile app
+        data = sam.post(f"{API}/reports/", self.report_payload(), format="json").data
+        rid, keep, drop = data["id"], data["lines"][0], data["lines"][1]
+        sam.patch(f"{API}/reports/{rid}/", {"purpose": "Client visit Jakarta", "lines": [
+            {**keep, "amount": "120.00"}]}, format="json")             # edit + delete a line
+        sam.post(f"{API}/reports/{rid}/submit/")
+        self.jwt_client("alex").post(f"{API}/reports/{rid}/approve/")
+        report = ExpenseReport.objects.get(pk=rid)
+        ns = APIClient()
+        ns.credentials(HTTP_AUTHORIZATION=f"Api-Key {TOKEN}")
+        ns.post(f"{API}/netsuite/expense-report-status/", {"ns_internal_id": report.ns_internal_id,
+                "status": "paid", "paid_date": "2026-12-05", "ns_status": "Paid In Full"}, format="json")
+
+        history = sam.get(f"{API}/reports/{rid}/history/").data
+        by_reason = {h["reason"]: h for h in history if h["reason"]}
+        self.assertEqual(by_reason["Submitted for approval"]["user"], "Sam Employee")
+        self.assertEqual(by_reason["Approved"]["user"], "Alex Manager")
+        self.assertIn("Posted to NetSuite as EXP", " ".join(by_reason))
+        paid = by_reason["NetSuite: paid (Paid In Full)"]
+        self.assertIsNone(paid["user"])                               # NetSuite, not a person
+        self.assertIn({"field": "Status", "old": "Approved", "new": "Paid"}, paid["changes"])
+
+        purpose = next(h for h in history if any(c["field"] == "Purpose / memo" for c in h["changes"]))
+        self.assertEqual(purpose["user"], "Sam Employee")
+        self.assertIn({"field": "Purpose / memo", "old": "Client visit", "new": "Client visit Jakarta"},
+                      purpose["changes"])
+        amount = next(h for h in history if any(c["field"] == "Amount (foreign)" for c in h["changes"]))
+        self.assertIn({"field": "Amount (foreign)", "old": "100.00", "new": "120.00"}, amount["changes"])
+        deleted = [h for h in history if h["action"] == "deleted"]
+        self.assertEqual(len(deleted), 1)
+        self.assertIn("50.00 EUR", deleted[0]["what"])
+        self.assertEqual(deleted[0]["user"], "Sam Employee")
+
+        # same visibility rules as the report
+        self.assertEqual(self.client_for(self.eve).get(f"{API}/reports/{rid}/history/").status_code, 404)
+
+    def test_history_on_report_page(self):
+        data = self.create_report()
+        self.client_for(self.sam).patch(f"{API}/reports/{data['id']}/", {"purpose": "Changed"}, format="json")
+        from django.test import Client
+        web = Client()
+        web.force_login(self.sam)
+        web.post("/subsidiary/", {"employee": self.sam_parent.pk})
+        resp = web.get(f"/reports/{data['id']}/")
+        self.assertContains(resp, "History (")
+        self.assertContains(resp, "Purpose / memo:")

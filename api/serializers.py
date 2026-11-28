@@ -411,3 +411,21 @@ class DelegationSerializer(serializers.ModelSerializer):
         if attrs["end_date"] < timezone.localdate():
             raise serializers.ValidationError({"end_date": "Is in the past."})
         return attrs
+
+
+class HistoryChangeSerializer(serializers.Serializer):
+    field = serializers.CharField()
+    old = serializers.CharField()
+    new = serializers.CharField()
+
+
+class HistoryEntrySerializer(serializers.Serializer):
+    when = serializers.DateTimeField()
+    user = serializers.SerializerMethodField(help_text="Who made the change; null for NetSuite and background jobs")
+    what = serializers.CharField()
+    action = serializers.CharField(help_text="created, changed or deleted")
+    reason = serializers.CharField()
+    changes = HistoryChangeSerializer(many=True)
+
+    def get_user(self, entry) -> str | None:
+        return services.display_name(entry["user"]) if entry["user"] else None

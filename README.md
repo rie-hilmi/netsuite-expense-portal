@@ -26,6 +26,7 @@ SuiteTalk REST Web Services.
 * **Exchange rates from NetSuite** are filled in for each line's currency and date.
 * **Expense policy checks:** receipts, dates, closed NetSuite periods, category limits,
   rate deviations and possible duplicates.
+* **Audit trail** of every change to a report: who, when, why, and old → new values.
 * **Phone-friendly receipts:** HEIC photos are converted, photos are shrunk and stripped
   of GPS and other metadata, and an optional ClamAV malware scan runs on every upload.
 * Expense reports entered in a **NetSuite-style Expenses sublist**: an inline-editable
@@ -310,6 +311,24 @@ Setup:
      expense report status code `I` (*Paid In Full*). Confirm them in your account's
      Records Browser.
    * A partial payment leaves the report *Approved*.
+
+### Audit trail
+Every change to an expense report, its lines, out-of-office delegations and category
+limits is recorded with `django-simple-history`.
+
+* **What's recorded:** who made the change, when, why ("Submitted for approval",
+  "Approved on behalf of …", "Returned to the employee", "Posted to NetSuite as …",
+  "NetSuite: paid"), and each changed field with its old and new value. Deleted lines
+  are kept in the history.
+* **Who is recorded:** the person for changes made in the browser and through the API
+  (with the mobile app's token). NetSuite and background jobs show as *System*.
+* **Where to see it:**
+  * the *History* section on each report, for everyone who can open the report;
+  * `GET /api/v1/reports/{id}/history/`;
+  * *History* in `/admin` for reports and delegations.
+* **Retention:** history is never purged automatically. It complements the
+  [integration logs](#integration-logs-both-directions), which record the calls to and
+  from NetSuite.
 
 ### Integration logs (both directions)
 Every call between the portal and NetSuite is logged on **both** sides with the same

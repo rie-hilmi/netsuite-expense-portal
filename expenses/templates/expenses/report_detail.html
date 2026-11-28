@@ -84,6 +84,29 @@
 </div>
 {% endif %}
 
+{% if history %}
+<details class="card mb-4" {% if request.GET.history %}open{% endif %}>
+  <summary class="card-header cursor-pointer select-none"><i class="bi bi-clock-history"></i> History ({{ history|length }})</summary>
+  <ol class="divide-y divide-slate-100 text-sm">
+    {% for h in history %}
+    <li class="px-4 py-2.5">
+      <div class="flex flex-wrap items-baseline gap-x-2">
+        <span class="tabular-nums text-slate-500">{{ h.when|date:"Y-m-d H:i" }}</span>
+        <strong>{% if h.user %}{{ h.user|person }}{% else %}System{% endif %}</strong>
+        <span class="text-slate-600">{{ h.action }} {% if h.what == "Report" %}the report{% else %}{{ h.what }}{% endif %}</span>
+        {% if h.reason %}<span class="badge badge-draft">{{ h.reason }}</span>{% endif %}
+      </div>
+      {% if h.changes %}
+      <ul class="mt-1 ml-4 space-y-0.5 text-xs text-slate-600">
+        {% for c in h.changes %}<li><span class="font-medium text-slate-700">{{ c.field }}:</span> <span class="line-through decoration-slate-400">{{ c.old }}</span> → {{ c.new }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+</details>
+{% endif %}
+
 {% if can_sync and integration_logs %}
 <h2 class="mb-2 text-sm font-semibold text-slate-500">Integration log (this report)</h2>
 {% with logs=integration_logs %}{% include "expenses/_integration_log_table.html" %}{% endwith %}

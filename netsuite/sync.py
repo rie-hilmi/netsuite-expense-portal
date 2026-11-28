@@ -261,6 +261,7 @@ def _upload_receipts(client, report: ExpenseReport):
                 },
             )
         line.ns_receipt_file_id = str(result.get("fileId", ""))
+        line._change_reason = "Receipt uploaded to NetSuite"
         line.save(update_fields=["ns_receipt_file_id"])
         uploaded += 1
     return uploaded
@@ -289,6 +290,7 @@ def push_expense_report(report: ExpenseReport, client=None) -> ExpenseReport:
         report.sync_status = ExpenseReport.SyncStatus.SENT
         report.synced_at = timezone.now()
         report.last_sync_error = ""
+        report._change_reason = f"Posted to NetSuite as {report.ns_tran_id or internal_id}"
         report.save()
         n_files = _upload_receipts(client, report)
         msg = f"Posted as {report.ns_tran_id or internal_id} (internal ID {internal_id}); {n_files} receipt(s) uploaded"
@@ -300,6 +302,7 @@ def push_expense_report(report: ExpenseReport, client=None) -> ExpenseReport:
         if not report.ns_internal_id:  # a failed re-send keeps the record that already exists
             report.sync_status = ExpenseReport.SyncStatus.FAILED
         report.last_sync_error = str(exc)
+        report._change_reason = "NetSuite push failed"
         report.save()
         SyncLog.objects.create(
             kind=SyncLog.Kind.PUSH_REPORT, report=report, success=False, message=str(exc), request_payload=payload

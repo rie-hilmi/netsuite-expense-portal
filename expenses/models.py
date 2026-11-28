@@ -6,6 +6,19 @@ from django.core.validators import FileExtensionValidator, MinValueValidator
 from django.db import models
 from django.db.models import F, Sum
 from django.utils import timezone
+from simple_history.models import HistoricalRecords
+
+
+def history_user(instance=None, request=None, **kwargs):
+    """The portal user behind a change; None for NetSuite, background jobs and API keys."""
+    from django.contrib.auth import get_user_model
+
+    user = getattr(request, "user", None)
+    return user if isinstance(user, get_user_model()) and user.is_authenticated else None
+
+
+def audit_trail(**kwargs):
+    return HistoricalRecords(get_user=history_user, **kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -159,6 +172,8 @@ class ExpenseReport(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    history = audit_trail(excluded_fields=["updated_at", "last_reminded_at"])
+
     class Meta:
         ordering = ["-tran_date", "-id"]
         permissions = [
@@ -233,6 +248,8 @@ class ExpenseLine(models.Model):
         validators=[FileExtensionValidator(settings.ALLOWED_RECEIPT_EXTENSIONS)],
     )
     ns_receipt_file_id = models.CharField(max_length=32, blank=True)
+
+    history = audit_trail()
 
     class Meta:
         ordering = ["expense_date", "id"]
@@ -318,6 +335,8 @@ class ApprovalDelegation(models.Model):
     reason = models.CharField(max_length=200, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+    history = audit_trail()
+
     class Meta:
         ordering = ["-start_date"]
         constraints = [
@@ -360,6 +379,8 @@ class CategoryLimit(models.Model):
     currency = models.ForeignKey(Currency, on_delete=models.CASCADE, related_name="+",
                                  help_text="Applies to subsidiaries whose currency this is.")
     max_amount = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+
+    history = audit_trail()
 
     class Meta:
         unique_together = [("category", "currency")]
