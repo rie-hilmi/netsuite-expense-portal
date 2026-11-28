@@ -94,15 +94,18 @@ class WorkflowTests(BaseCase):
             services.reject(report, self.mgr_user, "  ")
         services.reject(report, self.mgr_user, "Missing attendees")
         self.assertTrue(report.is_editable)
+        self.assertEqual(report.status, ExpenseReport.Status.DRAFT)
+        self.assertTrue(report.is_returned)
         services.submit(report, self.emp_user)
-        self.assertEqual(report.status, ExpenseReport.Status.SUBMITTED)
+        self.assertEqual(report.status, ExpenseReport.Status.PENDING_APPROVAL)
 
     def test_approve_pushes_to_netsuite(self):
         report = self.make_report()
         services.submit(report, self.emp_user)
         services.approve(report, self.mgr_user)
         report.refresh_from_db()
-        self.assertEqual(report.status, ExpenseReport.Status.SYNCED)
+        self.assertEqual(report.status, ExpenseReport.Status.APPROVED)
+        self.assertEqual(report.sync_status, ExpenseReport.SyncStatus.SENT)
         self.assertTrue(report.ns_internal_id)
         self.assertTrue(report.ns_tran_id.startswith("EXP"))
 
@@ -140,7 +143,8 @@ class PushTests(BaseCase):
             with self.assertRaises(NetSuiteError):
                 push_expense_report(report, client=client)
         report.refresh_from_db()
-        self.assertEqual(report.status, ExpenseReport.Status.SYNC_FAILED)
+        self.assertEqual(report.status, ExpenseReport.Status.APPROVED)
+        self.assertEqual(report.sync_status, ExpenseReport.SyncStatus.FAILED)
         self.assertIn("Invalid category", report.last_sync_error)
         self.assertEqual(report.sync_attempts, 1)
 
@@ -182,7 +186,7 @@ class ViewTests(BaseCase):
         resp = self.client.post(reverse("expenses:report_create"), data)
         report = ExpenseReport.objects.get(purpose="Conference")
         self.assertRedirects(resp, reverse("expenses:report_detail", args=[report.pk]))
-        self.assertEqual(report.status, ExpenseReport.Status.SUBMITTED)
+        self.assertEqual(report.status, ExpenseReport.Status.PENDING_APPROVAL)
         self.assertEqual(report.total, Decimal("25.50"))
 
     def test_other_users_cannot_see_report(self):
@@ -420,3 +424,52 @@ class SegmentsFollowEmployeeTests(BaseCase):
             self.assertEqual(item["department"], {"id": self.employee.department.ns_id})
             self.assertEqual(item["class"], {"id": self.employee.ns_class.ns_id})
             self.assertEqual(item["location"], {"id": self.employee.location.ns_id})
+
+
+class StatusTests(BaseCase):
+    def test_four_statuses_in_order(self):
+        self.assertEqual([s.label for s in ExpenseReport.Status],
+                         ["Draft", "Pending Approval", "Approved", "Paid"])
+
+    def test_header_shows_netsuite_style_status(self):
+        report = self.make_report()
+        self.client.force_login(self.emp_user)
+        self.client.post(reverse("expenses:select_employee"), {"employee": self.employee.pk})
+        resp = self.client.get(reverse("expenses:report_detail", args=[report.pk]))
+        self.assertContains(resp, '<div class="record-type">Expense Report</div>', html=True)
+        self.assertContains(resp, 'data-status="draft">Draft</span>')
+        services.submit(report, self.emp_user)
+        resp = self.client.get(reverse("expenses:report_detail", args=[report.pk]))
+        self.assertContains(resp, 'data-status="pending_approval">Pending Approval</span>')
+        resp = self.client.get(reverse("expenses:report_create"))
+        self.assertContains(resp, "To Be Generated")
+        self.assertContains(resp, 'data-status="draft">Draft</span>')
+
+    def test_returned_draft_visible_to_approver_but_new_drafts_private(self):
+        report = self.make_report()
+        self.assertNotIn(report, services.visible_reports(self.mgr_user))
+        services.submit(report, self.emp_user)
+        services.reject(report, self.mgr_user, "Add attendees")
+        self.assertEqual(report.status, ExpenseReport.Status.DRAFT)
+        self.assertIn(report, services.visible_reports(self.mgr_user))
+        self.assertFalse(services.can_delete(self.emp_user, report))  # keeps its history
+
+    def test_old_statuses_are_migrated(self):
+        import importlib
+        from django.apps import apps as global_apps
+        mig = importlib.import_module("expenses.migrations.0004_four_statuses_and_payment")
+        old = {"draft": None, "rejected": "Wrong project", "submitted": None, "approved": None,
+               "synced": None, "sync_failed": None}
+        ids = {}
+        for status, reason in old.items():
+            r = self.make_report()
+            ExpenseReport.objects.filter(pk=r.pk).update(status=status, rejection_reason=reason or "")
+            ids[status] = r.pk
+        mig.forwards(global_apps, None)
+        got = {k: tuple(ExpenseReport.objects.filter(pk=v).values_list("status", "sync_status")[0])
+               for k, v in ids.items()}
+        self.assertEqual(got, {
+            "draft": ("draft", "not_sent"), "rejected": ("draft", "not_sent"),
+            "submitted": ("pending_approval", "not_sent"), "approved": ("approved", "not_sent"),
+            "synced": ("approved", "sent"), "sync_failed": ("approved", "failed"),
+        })

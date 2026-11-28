@@ -31,9 +31,17 @@ SuiteTalk REST Web Services.
   the employee record and apply to every line. They are applied again on every save
   and submit, so changes synced from NetSuite are picked up and nothing typed into
   the form can override them.
-* Workflow: **Draft → Pending approval → Approved → Posted to NetSuite**. The approver
-  can also reject a report with a reason, and the employee can then fix it and
-  resubmit.
+* **Statuses, as in NetSuite:** **Draft → Pending Approval → Approved → Paid**. The
+  status is shown in a NetSuite-style record header: the record type, document number
+  and employee, with the status label next to the title.
+  * **Draft:** being entered. If the approver rejects a report, it goes back to Draft
+    with the reason and is marked *Returned*.
+  * **Pending Approval:** submitted, waiting for the direct supervisor.
+  * **Approved:** approved in the portal and posted to NetSuite. Whether the push to
+    NetSuite succeeded is tracked separately (*Not sent*, *Posted to NetSuite*,
+    *Sync failed*).
+  * **Paid:** set **by NetSuite** when the employee is reimbursed. See
+    [Payment status from NetSuite](#payment-status-from-netsuite).
   * The NetSuite **supervisor** of the employee approves. Users with
     `approve_any_expensereport` (the *Finance* group) can approve any report.
   * Nobody can approve their own report.
@@ -159,6 +167,44 @@ The NetSuite **supervisor** hierarchy, pulled with the employee records, decides
   through the web server.
 * Django admin (`/admin`) is not restricted by the hierarchy. Give admin access only
   to Finance and IT.
+
+### Payment status from NetSuite
+The **Paid** status comes from NetSuite. When a bill payment pays an expense report
+that the portal created, NetSuite calls the portal:
+
+```
+POST /api/v1/netsuite/expense-report-status/
+Authorization: Api-Key <NETSUITE_INBOUND_TOKEN>
+{ "ns_internal_id": "1234", "external_id": "EXPPORTAL-<uuid>", "status": "paid",
+  "paid_date": "2026-12-05", "payment_reference": "BILLPMT-0042", "ns_status": "Paid In Full" }
+```
+
+* **Allowed changes:** `status` can only be `paid` (Approved → Paid) or `approved`
+  (Paid → Approved, when the payment is voided or deleted). Anything else returns
+  *409 Conflict*. For example, NetSuite cannot mark a report Paid while it is still
+  Pending Approval in the portal.
+* **Retries are safe:** repeated calls return `changed: false`. Every change is written
+  to the integration log.
+* **Separate key:** the API key works only on this endpoint, and portal logins cannot
+  call it.
+
+Setup:
+1. Generate a token with `python -c "import secrets; print(secrets.token_urlsafe(48))"`
+   and set it as `NETSUITE_INBOUND_TOKEN` in the portal's `.env`. While it is blank, the
+   endpoint refuses all calls.
+2. In NetSuite, create an **API Secret** (Setup → Company → API Secrets) with the ID
+   `custsecret_exp_portal_inbound_token`, the same value, and allow it for the script
+   in the next step.
+3. Upload `netsuite_scripts/customscript_exp_portal_payment_ue.js` as a **User Event
+   script** and deploy it on **Bill Payment**.
+   * Set the script parameter `custscript_exp_portal_status_url` (Free-Form Text) to
+     `https://<portal>/api/v1/netsuite/expense-report-status/`.
+4. Test in a sandbox. Pay an expense report one at a time and through *Pay Bills*, then
+   void the payment, and check the portal after each step.
+   * The script uses the standard apply-sublist field ids (`apply`, `doc`) and the
+     expense report status code `I` (*Paid In Full*). Confirm them in your account's
+     Records Browser.
+   * A partial payment leaves the report *Approved*.
 
 ### 3. Scheduling
 If `NETSUITE_SYNC_ON_APPROVE=true`, a report is posted as soon as it is approved.

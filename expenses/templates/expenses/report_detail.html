@@ -1,22 +1,22 @@
 {% extends "base.html" %}
 {% load humanize %}
 {% block content %}
+{% include "expenses/_record_header.html" %}
 <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
   <div>
-    <h1 class="flex flex-wrap items-center gap-2 text-2xl font-semibold">{{ report.reference }} {% include "expenses/_status.html" %}</h1>
-    <div class="mt-1 text-sm text-slate-600">{{ report.employee.name }} · <i class="bi bi-building"></i> {{ report.subsidiary|default:report.employee.subsidiary }} · {{ report.tran_date }} · {{ report.purpose }}</div>
+    <div class="text-sm text-slate-600"><i class="bi bi-building"></i> {{ report.subsidiary|default:report.employee.subsidiary }} · {{ report.tran_date }} · {{ report.purpose }}</div>
     <div class="text-xs text-slate-500">Department: {{ report.department|default:"–" }} · Class: {{ report.ns_class|default:"–" }} · Location: {{ report.location|default:"–" }}</div>
   </div>
   <div class="flex flex-wrap gap-2">
     {% if report.is_editable and is_own_active %}
       <a href="{% url 'expenses:report_edit' report.pk %}" class="btn btn-secondary"><i class="bi bi-pencil"></i> Edit</a>
       <form method="post" action="{% url 'expenses:report_submit' report.pk %}">{% csrf_token %}<button class="btn btn-primary">Submit for approval</button></form>
-      {% if report.status == 'draft' %}
+      {% if can_delete %}
       <form method="post" action="{% url 'expenses:report_delete' report.pk %}" onsubmit="return confirm('Delete this draft?')">{% csrf_token %}<button class="btn btn-danger" title="Delete draft"><i class="bi bi-trash"></i></button></form>
       {% endif %}
     {% endif %}
-    {% if can_sync and report.status in 'approved,sync_failed,synced' %}
-      <form method="post" action="{% url 'expenses:report_sync' report.pk %}">{% csrf_token %}<button class="btn btn-secondary"><i class="bi bi-cloud-upload"></i> {% if report.status == 'synced' %}Re-send{% else %}Send{% endif %} to NetSuite</button></form>
+    {% if can_sync_report %}
+      <form method="post" action="{% url 'expenses:report_sync' report.pk %}">{% csrf_token %}<button class="btn btn-secondary"><i class="bi bi-cloud-upload"></i> {% if report.sync_status == 'sent' %}Re-send{% else %}Send{% endif %} to NetSuite</button></form>
     {% endif %}
   </div>
 </div>
@@ -30,14 +30,17 @@
   </form>
 </div>
 {% endif %}
-{% if report.status == 'rejected' %}<div class="alert alert-error"><div><strong>Rejected:</strong> {{ report.rejection_reason }}</div></div>{% endif %}
-{% if report.status == 'sync_failed' %}<div class="alert alert-error"><div><strong>NetSuite error:</strong> {{ report.last_sync_error }}</div></div>{% endif %}
+{% if report.is_returned %}<div class="alert alert-warning"><div><strong>Returned by approver:</strong> {{ report.rejection_reason }}</div></div>{% endif %}
+{% if report.status == 'approved' and report.sync_status == 'failed' %}<div class="alert alert-error"><div><strong>NetSuite error:</strong> {{ report.last_sync_error }}</div></div>{% endif %}
 
 <div class="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
   <div class="card card-body"><div class="stat-label">Total</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</div></div>
-  <div class="card card-body"><div class="stat-label">Submitted</div><div class="mt-1 text-sm">{{ report.submitted_at|default:"–" }}</div></div>
-  <div class="card card-body"><div class="stat-label">Approved</div><div class="mt-1 text-sm">{% if report.approved_at %}{{ report.approved_at }} by {{ report.approved_by }}{% else %}–{% endif %}</div></div>
-  <div class="card card-body"><div class="stat-label">NetSuite</div><div class="mt-1 text-sm">{% if report.ns_internal_id %}{{ report.ns_tran_id }} (ID {{ report.ns_internal_id }}){% else %}Not posted{% endif %}</div></div>
+  <div class="card card-body"><div class="stat-label">Approval</div>
+    <div class="mt-1 text-sm">{% if report.approved_at %}Approved {{ report.approved_at|date:"DATE_FORMAT" }} by {{ report.approved_by }}{% elif report.submitted_at and report.status == 'pending_approval' %}Submitted {{ report.submitted_at|date:"DATE_FORMAT" }}{% else %}–{% endif %}</div></div>
+  <div class="card card-body"><div class="stat-label">NetSuite</div>
+    <div class="mt-1 text-sm">{% if report.ns_internal_id %}{{ report.ns_tran_id|default:report.ns_internal_id }}{% if report.ns_status %} · {{ report.ns_status }}{% endif %}{% elif report.status == 'approved' %}{{ report.get_sync_status_display }}{% if report.sync_status == 'not_sent' %} – queued{% endif %}{% else %}–{% endif %}</div></div>
+  <div class="card card-body"><div class="stat-label">Payment</div>
+    <div class="mt-1 text-sm">{% if report.status == 'paid' %}Paid {{ report.paid_date|date:"DATE_FORMAT" }}{% if report.payment_reference %} · {{ report.payment_reference }}{% endif %}{% elif report.status == 'approved' %}Awaiting payment{% else %}–{% endif %}</div></div>
 </div>
 
 <div class="card mb-4 overflow-x-auto">

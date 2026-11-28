@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
-<h1 class="mb-4 text-2xl font-semibold">{% if report.pk %}Edit {{ report.reference }}{% else %}New expense report{% endif %}</h1>
-{% if report.rejection_reason %}<div class="alert alert-error"><div><strong>Returned by approver:</strong> {{ report.rejection_reason }}</div></div>{% endif %}
+{% include "expenses/_record_header.html" %}
+{% if report.is_returned %}<div class="alert alert-warning"><div><strong>Returned by approver:</strong> {{ report.rejection_reason }}</div></div>{% endif %}
 <form method="post" enctype="multipart/form-data" novalidate>{% csrf_token %}
   <div class="card card-body mb-5">
     {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}

@@ -205,9 +205,9 @@ def _upload_receipts(client, report: ExpenseReport):
 
 def push_expense_report(report: ExpenseReport, client=None) -> ExpenseReport:
     """Create/update the report in NetSuite. Idempotent thanks to upsert by external ID."""
-    if report.status not in (ExpenseReport.Status.APPROVED, ExpenseReport.Status.SYNC_FAILED,
-                             ExpenseReport.Status.SYNCED):
-        raise ValueError(f"Report {report.pk} is '{report.status}', only approved reports can be pushed.")
+    if report.status != ExpenseReport.Status.APPROVED:
+        raise ValueError(f"{report.reference} is '{report.get_status_display()}'; only Approved reports can be "
+                         "sent to NetSuite.")
 
     client = client or get_client()
     payload = build_expense_report_payload(report)
@@ -219,7 +219,7 @@ def push_expense_report(report: ExpenseReport, client=None) -> ExpenseReport:
         record = client.get_record("expenseReport", internal_id, fields=["tranId"])
         report.ns_internal_id = str(internal_id)
         report.ns_tran_id = record.get("tranId", "") or ""
-        report.status = ExpenseReport.Status.SYNCED
+        report.sync_status = ExpenseReport.SyncStatus.SENT
         report.synced_at = timezone.now()
         report.last_sync_error = ""
         report.save()
@@ -230,7 +230,8 @@ def push_expense_report(report: ExpenseReport, client=None) -> ExpenseReport:
         )
         logger.info("Expense report %s: %s", report.pk, msg)
     except NetSuiteError as exc:
-        report.status = ExpenseReport.Status.SYNC_FAILED if not report.ns_internal_id else report.status
+        if not report.ns_internal_id:  # a failed re-send keeps the record that already exists
+            report.sync_status = ExpenseReport.SyncStatus.FAILED
         report.last_sync_error = str(exc)
         report.save()
         SyncLog.objects.create(
@@ -246,7 +247,8 @@ def push_pending_reports(client=None, max_attempts=5):
     client = client or get_client()
     ok = failed = 0
     qs = ExpenseReport.objects.filter(
-        status__in=[ExpenseReport.Status.APPROVED, ExpenseReport.Status.SYNC_FAILED],
+        status=ExpenseReport.Status.APPROVED,
+        sync_status__in=[ExpenseReport.SyncStatus.NOT_SENT, ExpenseReport.SyncStatus.FAILED],
         sync_attempts__lt=max_attempts,
     )
     for report in qs:

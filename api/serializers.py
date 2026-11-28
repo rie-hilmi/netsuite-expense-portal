@@ -136,6 +136,9 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
     location = RefSerializer(read_only=True, allow_null=True)
     currency = CurrencySerializer(read_only=True, allow_null=True)
     status_display = serializers.CharField(source="get_status_display", read_only=True)
+    sync_status_display = serializers.CharField(source="get_sync_status_display", read_only=True)
+    is_returned = serializers.BooleanField(read_only=True,
+                                           help_text="Draft that the approver sent back; see rejection_reason")
     reference = serializers.CharField(read_only=True)
     total = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
     approved_by = serializers.CharField(source="approved_by.get_username", read_only=True, default=None)
@@ -150,12 +153,15 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         fields = [
             "id", "reference", "employee", "employee_name", "tran_date", "purpose",
             "subsidiary", "department", "ns_class", "location", "currency",
-            "status", "status_display", "total", "submitted_at", "approved_by", "approved_at",
-            "rejection_reason", "ns_internal_id", "ns_tran_id", "last_sync_error", "synced_at",
+            "status", "status_display", "is_returned", "total", "submitted_at", "approved_by", "approved_at",
+            "rejection_reason", "paid_date", "payment_reference",
+            "sync_status", "sync_status_display", "ns_internal_id", "ns_tran_id", "ns_status",
+            "last_sync_error", "synced_at",
             "lines", "permissions", "created_at", "updated_at",
         ]
-        read_only_fields = ["status", "submitted_at", "approved_at", "rejection_reason", "ns_internal_id",
-                            "ns_tran_id", "last_sync_error", "synced_at", "created_at", "updated_at"]
+        read_only_fields = ["status", "submitted_at", "approved_at", "rejection_reason", "paid_date",
+                            "payment_reference", "sync_status", "ns_internal_id", "ns_tran_id", "ns_status",
+                            "last_sync_error", "synced_at", "created_at", "updated_at"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -170,7 +176,8 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
             "can_edit": services.can_edit(user, report),
             "can_submit": services.can_edit(user, report),
             "can_delete": services.can_delete(user, report),
-            "can_approve": report.status == ExpenseReport.Status.SUBMITTED and services.can_approve(user, report),
+            "can_approve": report.status == ExpenseReport.Status.PENDING_APPROVAL
+                           and services.can_approve(user, report),
             "can_sync": services.can_sync(user, report),
         }
 
@@ -269,3 +276,38 @@ class SyncLogSerializer(serializers.ModelSerializer):
 
 class LogoutSerializer(serializers.Serializer):
     refresh = serializers.CharField()
+
+
+# ---------------------------------------------------------------------------
+# Inbound from NetSuite
+# ---------------------------------------------------------------------------
+class NetSuiteStatusUpdateSerializer(serializers.Serializer):
+    """Payment status pushed by NetSuite (see netsuite_scripts/customscript_exp_portal_payment_ue.js)."""
+
+    ns_internal_id = serializers.CharField(required=False, allow_blank=True, allow_null=True,
+                                           help_text="Internal ID of the NetSuite expense report")
+    external_id = serializers.CharField(required=False, allow_blank=True, allow_null=True,
+                                        help_text="External ID set by the portal (EXPPORTAL-<uuid>)")
+    status = serializers.ChoiceField(
+        choices=[ExpenseReport.Status.PAID, ExpenseReport.Status.APPROVED],
+        help_text="'paid' when the employee has been reimbursed; 'approved' when that payment was voided "
+                  "or deleted")
+    paid_date = serializers.DateField(required=False, allow_null=True, help_text="Required when status is 'paid'")
+    payment_reference = serializers.CharField(required=False, allow_blank=True, max_length=64,
+                                              help_text="Payment document number, e.g. the bill payment's tranid")
+    ns_status = serializers.CharField(required=False, allow_blank=True, max_length=64,
+                                      help_text="NetSuite status text, e.g. 'Paid In Full'")
+
+    def validate(self, attrs):
+        if not attrs.get("ns_internal_id") and not attrs.get("external_id"):
+            raise serializers.ValidationError("Send ns_internal_id or external_id.")
+        if attrs["status"] == ExpenseReport.Status.PAID and not attrs.get("paid_date"):
+            raise serializers.ValidationError({"paid_date": "Required when status is 'paid'."})
+        return attrs
+
+
+class NetSuiteStatusResultSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    reference = serializers.CharField()
+    status = serializers.CharField()
+    changed = serializers.BooleanField()

@@ -148,13 +148,13 @@ class ReportWorkflowTests(APIBase):
         download = c.get(url)
         self.assertEqual(download.status_code, 200)
         self.assertEqual(b"".join(download.streaming_content), b"%PDF-1.4")
-        self.assertEqual(c.post(f"{API}/reports/{data['id']}/submit/").data["status"], "submitted")
+        self.assertEqual(c.post(f"{API}/reports/{data['id']}/submit/").data["status"], "pending_approval")
         ExpenseLine.objects.get(pk=line_id).receipt.delete()
 
     def test_full_flow_submit_approve_posts_to_netsuite(self):
         data = self.create_report()
         sam, alex = self.client_for(self.sam), self.client_for(self.alex)
-        self.assertEqual(sam.post(f"{API}/reports/{data['id']}/submit/").data["status"], "submitted")
+        self.assertEqual(sam.post(f"{API}/reports/{data['id']}/submit/").data["status"], "pending_approval")
         # submitted reports are locked for the author
         self.assertEqual(sam.patch(f"{API}/reports/{data['id']}/", {"purpose": "x"}, format="json").status_code, 403)
         self.assertEqual(sam.post(f"{API}/reports/{data['id']}/approve/").status_code, 403)  # not self
@@ -163,7 +163,8 @@ class ReportWorkflowTests(APIBase):
         self.assertTrue(queue["results"][0]["permissions"]["can_approve"])
         resp = alex.post(f"{API}/reports/{data['id']}/approve/")
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data["status"], "synced")
+        self.assertEqual(resp.data["status"], "approved")
+        self.assertEqual(resp.data["sync_status"], "sent")
         self.assertTrue(resp.data["ns_tran_id"])
 
     def test_reject_needs_reason_then_resubmit(self):
@@ -172,9 +173,11 @@ class ReportWorkflowTests(APIBase):
         sam.post(f"{API}/reports/{data['id']}/submit/")
         self.assertEqual(alex.post(f"{API}/reports/{data['id']}/reject/", {}).status_code, 400)
         resp = alex.post(f"{API}/reports/{data['id']}/reject/", {"reason": "Missing attendees"})
-        self.assertEqual(resp.data["status"], "rejected")
+        self.assertEqual(resp.data["status"], "draft")
+        self.assertTrue(resp.data["is_returned"])
+        self.assertEqual(resp.data["rejection_reason"], "Missing attendees")
         self.assertTrue(sam.get(f"{API}/reports/{data['id']}/").data["permissions"]["can_edit"])
-        self.assertEqual(sam.post(f"{API}/reports/{data['id']}/submit/").data["status"], "submitted")
+        self.assertEqual(sam.post(f"{API}/reports/{data['id']}/submit/").data["status"], "pending_approval")
 
     def test_delete_only_drafts(self):
         data = self.create_report()
@@ -238,7 +241,7 @@ class VisibilityTests(APIBase):
         report = self.submitted(self.sam, self.sam_parent)
         self.assertEqual(c.post(f"{API}/reports/{report}/sync/").status_code, 400)  # not approved yet
         ExpenseReport.objects.filter(pk=report).update(status="approved")
-        self.assertEqual(c.post(f"{API}/reports/{report}/sync/").data["status"], "synced")
+        self.assertEqual(c.post(f"{API}/reports/{report}/sync/").data["sync_status"], "sent")
 
 
 class DocsTests(TestCase):
@@ -246,3 +249,98 @@ class DocsTests(TestCase):
         c = APIClient()
         self.assertEqual(c.get(f"{API}/schema/").status_code, 200)
         self.assertEqual(c.get(f"{API}/docs/").status_code, 200)
+
+
+from django.test import override_settings  # noqa: E402
+
+TOKEN = "test-inbound-token-0123456789"
+NS_SETTINGS = {**__import__("django.conf").conf.settings.NETSUITE, "INBOUND_TOKEN": TOKEN}
+
+
+@override_settings(NETSUITE=NS_SETTINGS)
+class NetSuiteInboundTests(APIBase):
+    URL = f"{API}/netsuite/expense-report-status/"
+
+    def approved_report(self):
+        data = self.create_report()
+        self.client_for(self.sam).post(f"{API}/reports/{data['id']}/submit/")
+        self.client_for(self.alex).post(f"{API}/reports/{data['id']}/approve/")  # posts to mock NetSuite
+        return ExpenseReport.objects.get(pk=data["id"])
+
+    def ns(self, token=TOKEN):
+        c = APIClient()
+        c.credentials(HTTP_AUTHORIZATION=f"Api-Key {token}")
+        return c
+
+    def test_authentication(self):
+        report = self.approved_report()
+        body = {"ns_internal_id": report.ns_internal_id, "status": "paid", "paid_date": "2026-12-01"}
+        self.assertEqual(APIClient().post(self.URL, body, format="json").status_code, 401)
+        self.assertEqual(self.ns("wrong").post(self.URL, body, format="json").status_code, 401)
+        # a logged-in portal user (even Finance) cannot call it
+        self.assertEqual(self.client_for(self.alex).post(self.URL, body, format="json").status_code, 403)
+        # the API key does not open any other endpoint
+        self.assertEqual(self.ns().get(f"{API}/reports/").status_code, 401)
+        with override_settings(NETSUITE={**NS_SETTINGS, "INBOUND_TOKEN": ""}):
+            self.assertEqual(self.ns().post(self.URL, body, format="json").status_code, 401)
+
+    def test_paid_then_reversed_idempotent(self):
+        report = self.approved_report()
+        body = {"ns_internal_id": report.ns_internal_id, "external_id": report.netsuite_external_id,
+                "status": "paid", "paid_date": "2026-12-01", "payment_reference": "BILLPMT-42",
+                "ns_status": "Paid In Full"}
+        resp = self.ns().post(self.URL, body, format="json")
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual((resp.data["status"], resp.data["changed"]), ("paid", True))
+        report.refresh_from_db()
+        self.assertEqual((report.status, str(report.paid_date), report.payment_reference, report.ns_status),
+                         ("paid", "2026-12-01", "BILLPMT-42", "Paid In Full"))
+        # same message again: no change, no duplicate log
+        self.assertFalse(self.ns().post(self.URL, body, format="json").data["changed"])
+        self.assertEqual(report.sync_logs.filter(kind="status_update").count(), 1)
+        # employee sees it through the API
+        detail = self.client_for(self.sam).get(f"{API}/reports/{report.pk}/").data
+        self.assertEqual((detail["status"], detail["status_display"], detail["payment_reference"]),
+                         ("paid", "Paid", "BILLPMT-42"))
+        # payment voided in NetSuite -> back to Approved
+        resp = self.ns().post(self.URL, {"ns_internal_id": None, "external_id": report.netsuite_external_id,
+                                         "status": "approved",
+                                         "ns_status": "Approved by Accounting"}, format="json")
+        self.assertEqual(resp.data["status"], "approved")
+        report.refresh_from_db()
+        self.assertIsNone(report.paid_date)
+        self.assertEqual(report.payment_reference, "")
+
+    def test_validation_and_conflicts(self):
+        report = self.approved_report()
+        c = self.ns()
+        self.assertEqual(c.post(self.URL, {"status": "paid", "paid_date": "2026-12-01"}, format="json").status_code, 400)
+        self.assertEqual(c.post(self.URL, {"ns_internal_id": report.ns_internal_id, "status": "paid"},
+                                format="json").status_code, 400)  # paid_date missing
+        self.assertEqual(c.post(self.URL, {"ns_internal_id": report.ns_internal_id, "status": "draft"},
+                                format="json").status_code, 400)  # NetSuite may only set paid/approved
+        self.assertEqual(c.post(self.URL, {"ns_internal_id": "999999", "status": "approved"},
+                                format="json").status_code, 404)
+        self.assertEqual(c.post(self.URL, {"external_id": "EXPPORTAL-not-a-uuid", "status": "approved"},
+                                format="json").status_code, 404)
+        pending = self.create_report()
+        self.client_for(self.sam).post(f"{API}/reports/{pending['id']}/submit/")
+        pending = ExpenseReport.objects.get(pk=pending["id"])
+        resp = c.post(self.URL, {"external_id": pending.netsuite_external_id, "status": "paid",
+                                 "paid_date": "2026-12-01"}, format="json")
+        self.assertEqual(resp.status_code, 409)
+        pending.refresh_from_db()
+        self.assertEqual(pending.status, "pending_approval")
+
+    def test_paid_report_is_locked(self):
+        report = self.approved_report()
+        self.ns().post(self.URL, {"ns_internal_id": report.ns_internal_id, "status": "paid",
+                                  "paid_date": "2026-12-01"}, format="json")
+        sam = self.client_for(self.sam)
+        perms = sam.get(f"{API}/reports/{report.pk}/").data["permissions"]
+        self.assertFalse(any(perms.values()))
+        self.assertEqual(sam.patch(f"{API}/reports/{report.pk}/", {"purpose": "x"}, format="json").status_code, 403)
+        finance = User.objects.create_user("fin", "fin@example.com", "pw")
+        finance.user_permissions.add(Permission.objects.get(codename="sync_expensereport"))
+        resp = self.client_for(User.objects.get(pk=finance.pk)).post(f"{API}/reports/{report.pk}/sync/")
+        self.assertEqual(resp.status_code, 400)  # paid reports are not re-sent

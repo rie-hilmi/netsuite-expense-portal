@@ -171,6 +171,10 @@ NETSUITE = {
     # Web Services cannot create File Cabinet files). Leave blank to skip.
     "RECEIPT_RESTLET_SCRIPT_ID": os.environ.get("NETSUITE_RECEIPT_RESTLET_SCRIPT_ID", ""),
     "RECEIPT_RESTLET_DEPLOY_ID": os.environ.get("NETSUITE_RECEIPT_RESTLET_DEPLOY_ID", ""),
+    # Shared secret NetSuite sends (header "Authorization: Api-Key <token>") when it reports
+    # payment status to /api/v1/netsuite/expense-report-status/. Blank = endpoint disabled.
+    # Generate with: python -c "import secrets; print(secrets.token_urlsafe(48))"
+    "INBOUND_TOKEN": os.environ.get("NETSUITE_INBOUND_TOKEN", ""),
 }
 
 # ---------------------------------------------------------------------------
@@ -196,6 +200,7 @@ REST_FRAMEWORK = {
         "anon": os.environ.get("API_THROTTLE_ANON", "30/min"),
         "user": os.environ.get("API_THROTTLE_USER", "600/min"),
         "auth": os.environ.get("API_THROTTLE_AUTH", "10/min"),  # login / refresh attempts per IP
+        "netsuite": os.environ.get("API_THROTTLE_NETSUITE", "300/min"),  # inbound calls from NetSuite
     },
 }
 
@@ -222,6 +227,11 @@ SPECTACULAR_SETTINGS = {
     "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
     "REDOC_DIST": "SIDECAR",
     "COMPONENT_SPLIT_REQUEST": True,
+    "ENUM_NAME_OVERRIDES": {
+        "ExpenseReportStatusEnum": "expenses.models.ExpenseReport.Status",
+        "SyncStatusEnum": "expenses.models.ExpenseReport.SyncStatus",
+        "NetSuiteSettableStatusEnum": [("paid", "Paid"), ("approved", "Approved")],
+    },
     # Docs are public while developing; in production only logged-in users see them.
     "SERVE_PERMISSIONS": ["rest_framework.permissions.AllowAny" if DEBUG
                           else "rest_framework.permissions.IsAuthenticated"],

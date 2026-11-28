@@ -60,10 +60,22 @@
   /* Badges */
   .badge { @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap; }
   .badge-draft { @apply bg-slate-200 text-slate-700; }
-  .badge-submitted { @apply bg-amber-100 text-amber-800; }
-  .badge-rejected, .badge-sync_failed { @apply bg-red-100 text-red-700; }
+  .badge-pending_approval { @apply bg-amber-100 text-amber-800; }
   .badge-approved { @apply bg-sky-100 text-sky-800; }
-  .badge-synced { @apply bg-emerald-100 text-emerald-800; }
+  .badge-paid { @apply bg-emerald-100 text-emerald-800; }
+  .badge-returned { @apply bg-red-100 text-red-700; }
+
+  /* NetSuite-style record header: record type, document number + entity, status label */
+  .record-header { @apply mb-3 border-b border-slate-300 pb-3; }
+  .record-type { @apply text-xs font-semibold tracking-wider text-slate-500 uppercase; }
+  .record-title { @apply text-2xl font-semibold text-slate-900; }
+  .record-entity { @apply ml-2 font-normal text-slate-600; }
+  .ns-status { @apply inline-block rounded-sm border px-2 py-0.5 text-[11px] font-bold tracking-wider uppercase; }
+  .ns-status-draft { @apply border-slate-300 bg-slate-100 text-slate-700; }
+  .ns-status-pending_approval { @apply border-amber-300 bg-amber-50 text-amber-800; }
+  .ns-status-approved { @apply border-sky-300 bg-sky-50 text-sky-800; }
+  .ns-status-paid { @apply border-emerald-300 bg-emerald-50 text-emerald-800; }
+  .ns-status-returned { @apply border-red-300 bg-red-50 text-red-700; }
   .badge-muted { @apply bg-slate-700 text-slate-200; }
 
   /* Alerts (Django message tags: debug, info, success, warning, error) */

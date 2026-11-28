@@ -1,1 +1,1 @@
-<span class="badge badge-{{ report.status }}">{{ report.get_status_display }}</span>
+<span class="badge badge-{{ report.status }}">{{ report.get_status_display }}</span>{% if report.is_returned %} <span class="badge badge-returned" title="Returned by the approver">Returned</span>{% endif %}

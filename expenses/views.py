@@ -56,8 +56,8 @@ def select_employee(request):
     rows = [
         {
             "employee": e,
-            "drafts": e.expense_reports.filter(status__in=[S.DRAFT, S.REJECTED]).count(),
-            "pending": e.expense_reports.filter(status=S.SUBMITTED).count(),
+            "drafts": e.expense_reports.filter(status=S.DRAFT).count(),
+            "pending": e.expense_reports.filter(status=S.PENDING_APPROVAL).count(),
         }
         for e in choices
     ]
@@ -131,7 +131,10 @@ def report_detail(request, pk):
         "is_own_active": is_own and is_active,
         "is_own_other_subsidiary": is_own and not is_active,
         "lines": report.lines.select_related("category", "currency"),
-        "can_approve": report.status == ExpenseReport.Status.SUBMITTED and services.can_approve(request.user, report),
+        "can_approve": report.status == ExpenseReport.Status.PENDING_APPROVAL
+                       and services.can_approve(request.user, report),
+        "can_sync_report": services.can_sync(request.user, report),
+        "can_delete": services.can_delete(request.user, report),
         "can_sync": request.user.has_perm("expenses.sync_expensereport"),
         "sync_logs": report.sync_logs.all()[:10],
         "reject_form": RejectForm(),
@@ -154,8 +157,8 @@ def report_submit(request, pk):
 @require_POST
 def report_delete(request, pk):
     report = get_object_or_404(ExpenseReport, pk=pk, employee=_employee_or_403(request))
-    if report.status != ExpenseReport.Status.DRAFT:
-        messages.error(request, "Only drafts can be deleted.")
+    if not services.can_delete(request.user, report):
+        messages.error(request, "Only drafts that were never submitted can be deleted.")
         return redirect("expenses:report_detail", pk=pk)
     report.delete()
     messages.success(request, "Draft deleted.")
@@ -177,7 +180,7 @@ def team_list(request):
               .select_related("employee")}
     return render(request, "expenses/team_list.html", {
         "reports": reports,
-        "statuses": [c for c in ExpenseReport.Status.choices if c[0] != ExpenseReport.Status.DRAFT],
+        "statuses": ExpenseReport.Status.choices,
         "current_status": status,
         "people": sorted({e.user_id: e for e in people.values() if e.user_id}.values(), key=lambda e: e.name),
         "current_employee": employee,
@@ -201,9 +204,9 @@ def report_approve(request, pk):
         messages.error(request, _error_text(exc))
         return redirect("expenses:report_detail", pk=pk)
     report.refresh_from_db()
-    if report.status == ExpenseReport.Status.SYNCED:
+    if report.sync_status == ExpenseReport.SyncStatus.SENT:
         messages.success(request, f"Approved and posted to NetSuite as {report.ns_tran_id or report.ns_internal_id}.")
-    elif report.status == ExpenseReport.Status.SYNC_FAILED:
+    elif report.sync_status == ExpenseReport.SyncStatus.FAILED:
         messages.warning(request, f"Approved, but NetSuite sync failed: {report.last_sync_error}")
     else:
         messages.success(request, "Approved. The report will be posted to NetSuite shortly.")
@@ -249,8 +252,10 @@ def integration(request):
         return redirect("expenses:integration")
     S = ExpenseReport.Status
     return render(request, "expenses/integration.html", {
-        "failed": ExpenseReport.objects.filter(status=S.SYNC_FAILED).select_related("employee"),
-        "queued": ExpenseReport.objects.filter(status=S.APPROVED).select_related("employee"),
+        "failed": ExpenseReport.objects.filter(status=S.APPROVED, sync_status=ExpenseReport.SyncStatus.FAILED)
+        .select_related("employee"),
+        "queued": ExpenseReport.objects.filter(status=S.APPROVED, sync_status=ExpenseReport.SyncStatus.NOT_SENT)
+        .select_related("employee"),
         "logs": SyncLog.objects.select_related("report")[:50],
     })
 

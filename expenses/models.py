@@ -104,14 +104,21 @@ class Employee(NetSuiteRecord):
 # ---------------------------------------------------------------------------
 class ExpenseReport(models.Model):
     class Status(models.TextChoices):
-        DRAFT = "draft", "Draft"
-        SUBMITTED = "submitted", "Pending approval"
-        REJECTED = "rejected", "Rejected"
-        APPROVED = "approved", "Approved – queued for NetSuite"
-        SYNCED = "synced", "Posted to NetSuite"
-        SYNC_FAILED = "sync_failed", "NetSuite sync failed"
+        """Document status, as shown to users (mirrors the NetSuite lifecycle)."""
 
-    EDITABLE_STATUSES = {Status.DRAFT, Status.REJECTED}
+        DRAFT = "draft", "Draft"                                # being entered, or returned by the approver
+        PENDING_APPROVAL = "pending_approval", "Pending Approval"
+        APPROVED = "approved", "Approved"                      # approved in the portal, posted (or queued) to NetSuite
+        PAID = "paid", "Paid"                                  # set by NetSuite when the employee is reimbursed
+
+    class SyncStatus(models.TextChoices):
+        """Technical state of the push to NetSuite, separate from the document status."""
+
+        NOT_SENT = "not_sent", "Not sent"
+        SENT = "sent", "Posted to NetSuite"
+        FAILED = "failed", "Sync failed"
+
+    EDITABLE_STATUSES = {Status.DRAFT}
 
     employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name="expense_reports")
     tran_date = models.DateField("date", default=timezone.localdate)
@@ -127,9 +134,17 @@ class ExpenseReport(models.Model):
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
     approved_at = models.DateTimeField(null=True, blank=True)
-    rejection_reason = models.TextField(blank=True)
+    rejection_reason = models.TextField(blank=True, help_text="Set when the approver returns the report to Draft.")
+
+    # Payment (reported by NetSuite)
+    paid_date = models.DateField(null=True, blank=True)
+    payment_reference = models.CharField(max_length=64, blank=True, help_text="NetSuite payment document number")
+    ns_status = models.CharField("NetSuite status", max_length=64, blank=True,
+                                 help_text="Last status text reported by NetSuite, e.g. 'Paid In Full'")
 
     # Integration fields
+    sync_status = models.CharField(max_length=10, choices=SyncStatus.choices, default=SyncStatus.NOT_SENT,
+                                   db_index=True)
     external_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     ns_internal_id = models.CharField("NetSuite internal ID", max_length=32, blank=True)
     ns_tran_id = models.CharField("NetSuite document #", max_length=64, blank=True)
@@ -173,6 +188,11 @@ class ExpenseReport(models.Model):
     @property
     def is_editable(self):
         return self.status in self.EDITABLE_STATUSES
+
+    @property
+    def is_returned(self) -> bool:
+        """A draft that an approver sent back (NetSuite: 'Rejected by Supervisor')."""
+        return self.status == self.Status.DRAFT and bool(self.rejection_reason)
 
     @property
     def total(self) -> Decimal:
@@ -232,6 +252,7 @@ class SyncLog(models.Model):
     class Kind(models.TextChoices):
         PUSH_REPORT = "push_report", "Push expense report"
         PULL_REFERENCE = "pull_reference", "Pull reference data"
+        STATUS_FROM_NETSUITE = "status_update", "Status update from NetSuite"
 
     kind = models.CharField(max_length=20, choices=Kind.choices)
     report = models.ForeignKey(ExpenseReport, null=True, blank=True, on_delete=models.CASCADE, related_name="sync_logs")
