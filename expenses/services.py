@@ -138,14 +138,11 @@ def approve(report: ExpenseReport, user):
     report.save()
 
     if settings.NETSUITE["SYNC_ON_APPROVE"]:
-        from netsuite.exceptions import NetSuiteError
-        from netsuite.sync import push_expense_report
+        # In the background: the approver never waits for NetSuite. Failures are
+        # recorded on the report and retried every 15 minutes.
+        from .tasks import enqueue
 
-        try:
-            push_expense_report(report)
-        except NetSuiteError:
-            # Error is recorded on the report and in SyncLog; the cron job retries.
-            pass
+        enqueue("expenses.tasks.push_report", report.pk)
 
 
 def reject(report: ExpenseReport, user, reason: str):

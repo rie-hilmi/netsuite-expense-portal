@@ -1,0 +1,12 @@
+.git
+.venv
+**/__pycache__
+*.pyc
+.env
+*.pem
+db.sqlite3
+media/
+staticfiles/
+node_modules/
+*.zip
+*.bundle

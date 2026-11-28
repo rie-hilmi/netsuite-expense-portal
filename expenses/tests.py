@@ -473,3 +473,42 @@ class StatusTests(BaseCase):
             "submitted": ("pending_approval", "not_sent"), "approved": ("approved", "not_sent"),
             "synced": ("approved", "sent"), "sync_failed": ("approved", "failed"),
         })
+
+
+class BackgroundJobTests(BaseCase):
+    def test_approve_only_queues_the_push(self):
+        report = self.make_report()
+        services.submit(report, self.emp_user)
+        with mock.patch("django_q.tasks.async_task") as queued:
+            services.approve(report, self.mgr_user)
+        queued.assert_called_once_with("expenses.tasks.push_report", report.pk)
+        report.refresh_from_db()
+        self.assertEqual((report.status, report.sync_status), ("approved", "not_sent"))
+
+    def test_push_job_is_safe_to_run_late_or_twice(self):
+        from . import tasks
+        report = self.make_report()
+        self.assertEqual(tasks.push_report(report.pk), "skipped")       # still a draft
+        self.assertEqual(tasks.push_report(999999), "skipped")          # deleted meanwhile
+        ExpenseReport.objects.filter(pk=report.pk).update(status="approved")
+        self.assertEqual(tasks.push_report(report.pk), "sent")
+        self.assertEqual(tasks.push_report(report.pk), "skipped")       # already sent
+
+    def test_push_job_failure_is_recorded_not_raised(self):
+        from . import tasks
+        report = self.make_report()
+        ExpenseReport.objects.filter(pk=report.pk).update(status="approved")
+        with mock.patch("netsuite.sync.get_client") as gc:
+            gc.return_value.upsert_record.side_effect = NetSuiteError("NetSuite is down")
+            self.assertIn("NetSuite is down", tasks.push_report(report.pk))
+        report.refresh_from_db()
+        self.assertEqual(report.sync_status, "failed")
+
+    def test_setup_schedules_is_idempotent(self):
+        from django.core.management import call_command
+        from django_q.models import Schedule
+        call_command("setup_schedules", stdout=open("/dev/null", "w"))
+        first = dict(Schedule.objects.values_list("name", "next_run"))
+        call_command("setup_schedules", stdout=open("/dev/null", "w"))
+        self.assertEqual(dict(Schedule.objects.values_list("name", "next_run")), first)
+        self.assertIn("expenses.tasks.retry_failed_pushes", Schedule.objects.values_list("func", flat=True))

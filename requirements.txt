@@ -5,8 +5,15 @@ PyJWT[crypto]>=2.9
 cryptography>=43
 whitenoise>=6.7
 gunicorn>=23 ; sys_platform != "win32"
-# psycopg[binary]>=3.2   # uncomment when DB_ENGINE=postgresql
 djangorestframework>=3.15
 djangorestframework-simplejwt>=5.3
 drf-spectacular>=0.28
 drf-spectacular-sidecar>=2024.11
+dj-database-url>=2.2
+psycopg[binary]>=3.2
+django-storages[s3]>=1.14
+sentry-sdk>=2.0
+django-q2>=1.7
+django-simple-history>=3.7
+Pillow>=11.0
+pillow-heif>=0.20

@@ -31,6 +31,10 @@ def env_bool(name: str, default: bool = False) -> bool:
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-insecure-change-me")
 DEBUG = env_bool("DJANGO_DEBUG", True)
+if not DEBUG and (SECRET_KEY == "dev-insecure-change-me" or len(SECRET_KEY) < 40):
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured("Set DJANGO_SECRET_KEY to a long random value when DJANGO_DEBUG is false.")
 ALLOWED_HOSTS = [h for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h]
 CSRF_TRUSTED_ORIGINS = [o for o in os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",") if o]
 
@@ -42,6 +46,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "django.contrib.humanize",
+    "django_q",
     "rest_framework",
     "rest_framework_simplejwt.token_blacklist",
     "drf_spectacular",
@@ -83,8 +88,15 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
-# SQLite by default; set DATABASE_URL-style vars for PostgreSQL in production.
-if os.environ.get("DB_ENGINE") == "postgresql":
+# Production: DATABASE_URL, e.g. postgres://user:pass@host:5432/expense_portal (what Render,
+# Railway, Heroku and most hosts provide). Development: SQLite.
+if os.environ.get("DATABASE_URL"):
+    import dj_database_url
+
+    DATABASES = {"default": dj_database_url.parse(
+        os.environ["DATABASE_URL"], conn_max_age=int(os.environ.get("DB_CONN_MAX_AGE", "60")),
+        conn_health_checks=True, ssl_require=env_bool("DB_SSL_REQUIRE", False))}
+elif os.environ.get("DB_ENGINE") == "postgresql":
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
@@ -118,8 +130,29 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
+# Receipts: local disk in development; S3-compatible object storage in production
+# (AWS S3, Cloudflare R2, MinIO, or Google Cloud Storage via its S3 interoperability endpoint).
+RECEIPT_STORAGE = os.environ.get("RECEIPT_STORAGE", "filesystem")
+if RECEIPT_STORAGE == "s3":
+    _default_storage = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "bucket_name": os.environ["AWS_STORAGE_BUCKET_NAME"],
+            "region_name": os.environ.get("AWS_S3_REGION_NAME") or None,
+            "endpoint_url": os.environ.get("AWS_S3_ENDPOINT_URL") or None,
+            "location": os.environ.get("AWS_LOCATION", "media"),
+            "default_acl": None,          # bucket stays private
+            "querystring_auth": True,     # any URL handed out is signed and short-lived
+            "querystring_expire": 300,
+            "file_overwrite": False,
+            "object_parameters": {"ServerSideEncryption": "AES256"}
+            if env_bool("AWS_S3_SSE", True) else {},
+        },
+    }
+else:
+    _default_storage = {"BACKEND": "django.core.files.storage.FileSystemStorage"}
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "default": _default_storage,
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage" if not DEBUG
                     else "django.contrib.staticfiles.storage.StaticFilesStorage"},
 }
@@ -175,6 +208,8 @@ NETSUITE = {
     # payment status to /api/v1/netsuite/expense-report-status/. Blank = endpoint disabled.
     # Generate with: python -c "import secrets; print(secrets.token_urlsafe(48))"
     "INBOUND_TOKEN": os.environ.get("NETSUITE_INBOUND_TOKEN", ""),
+    # Stop retrying a report after this many failed pushes (Finance can still re-send manually).
+    "MAX_PUSH_ATTEMPTS": int(os.environ.get("NETSUITE_MAX_PUSH_ATTEMPTS", "5")),
 }
 
 # ---------------------------------------------------------------------------
@@ -237,6 +272,25 @@ SPECTACULAR_SETTINGS = {
                           else "rest_framework.permissions.IsAuthenticated"],
 }
 
+# ---------------------------------------------------------------------------
+# Background jobs (django-q2, database as the queue – no Redis needed).
+# Run the worker with `python manage.py qcluster` (Docker: `worker` role).
+# TASKS_SYNC=true runs jobs inline instead (default while DEBUG, so the demo
+# works without a worker).
+# ---------------------------------------------------------------------------
+Q_CLUSTER = {
+    "name": "expense-portal",
+    "orm": "default",
+    "workers": int(os.environ.get("TASK_WORKERS", "2")),
+    "timeout": int(os.environ.get("TASK_TIMEOUT", "300")),   # seconds a job may run
+    "retry": int(os.environ.get("TASK_RETRY", "360")),       # must be > timeout
+    "max_attempts": 1,          # NetSuite pushes have their own retry schedule
+    "catch_up": False,          # don't replay missed schedules after downtime
+    "save_limit": 500,          # keep the last 500 successful jobs
+    "ack_failures": True,
+    "sync": env_bool("TASKS_SYNC", DEBUG),
+}
+
 # Integration log (expenses.IntegrationLog): purge with `manage.py purge_integration_logs`
 INTEGRATION_LOG_RETENTION_DAYS = int(os.environ.get("INTEGRATION_LOG_RETENTION_DAYS", "180"))
 
@@ -244,6 +298,7 @@ LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "root": {"handlers": ["console"], "level": os.environ.get("LOG_LEVEL", "WARNING")},
     "loggers": {
         "netsuite": {"handlers": ["console"], "level": os.environ.get("NETSUITE_LOG_LEVEL", "INFO")},
         "expenses": {"handlers": ["console"], "level": "INFO"},
@@ -253,5 +308,24 @@ LOGGING = {
 if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
-    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")  # set by the platform's load balancer
     SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT", True)
+    SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]  # platform health checks often use plain HTTP
+    # HSTS: browsers refuse plain HTTP for this domain. Start low (e.g. 3600) on a new domain.
+    SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_HSTS_SECONDS", "31536000"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("DJANGO_HSTS_INCLUDE_SUBDOMAINS", False)
+    SECURE_HSTS_PRELOAD = env_bool("DJANGO_HSTS_PRELOAD", False)
+    SECURE_REFERRER_POLICY = "same-origin"
+    X_FRAME_OPTIONS = "DENY"
+
+# Error monitoring (optional): set SENTRY_DSN. Personal data is not sent.
+if os.environ.get("SENTRY_DSN"):
+    import sentry_sdk
+
+    sentry_sdk.init(
+        dsn=os.environ["SENTRY_DSN"],
+        environment=os.environ.get("SENTRY_ENVIRONMENT", "production"),
+        traces_sample_rate=float(os.environ.get("SENTRY_TRACES_SAMPLE_RATE", "0")),
+        send_default_pii=False,
+    )

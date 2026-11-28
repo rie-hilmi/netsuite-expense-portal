@@ -1,12 +1,12 @@
 /*
  * Tailwind CSS source for the Expense Portal.
- * Compiled to static/css/app.css (committed, so running the app needs no Node.js).
+ * Compiled to static/css/app.css (kept outside static/ so it is never published) (committed, so running the app needs no Node.js).
  * Rebuild after changing templates:  see README → "Styling (Tailwind CSS)".
  */
 @import "tailwindcss" source(none);
-@source "../../templates";
-@source "../../expenses/templates";
-@source "../../expenses/forms.py";
+@source "../templates";
+@source "../expenses/templates";
+@source "../expenses/forms.py";
 
 @theme {
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;

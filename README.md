@@ -248,15 +248,28 @@ sent, and the response.
   the custom record. Plan a saved search or a scheduled cleanup to keep its size in
   check.
 
-### 3. Scheduling
-If `NETSUITE_SYNC_ON_APPROVE=true`, a report is posted as soon as it is approved.
-Either way, schedule the retry job and the reference data refresh:
+### 3. Background jobs and schedules
+Background work runs in a separate **worker** process (`python manage.py qcluster`, or
+the Docker `worker` role). The job queue lives in the same PostgreSQL database, so no
+Redis is needed.
 
-```cron
-*/15 * * * *  cd /srv/expense-portal && .venv/bin/python manage.py push_expense_reports
-0 2 * * *     cd /srv/expense-portal && .venv/bin/python manage.py sync_netsuite_reference
-30 3 * * *    cd /srv/expense-portal && .venv/bin/python manage.py purge_integration_logs
-```
+* **On approval,** the push to NetSuite is queued and the approver gets an instant
+  response. If the push fails, it is recorded on the report and in the integration
+  log, then retried.
+* **Schedules** are created by `python manage.py setup_schedules`, which the Docker
+  `release` role runs on every deploy:
+
+  | Job | When |
+  |---|---|
+  | Retry failed NetSuite pushes (up to `NETSUITE_MAX_PUSH_ATTEMPTS`, default 5) | every 15 minutes |
+  | Refresh reference data from NetSuite | daily 02:00 |
+  | Purge old integration logs | daily 03:30 |
+
+  You can see them, and every job run, in `/admin` under *Django Q*.
+* **Development:** while `DJANGO_DEBUG` is true, jobs run immediately inside the web
+  process (`TASKS_SYNC`), so the demo works without a worker.
+* **Without a worker,** you can still use cron with the management commands
+  `push_expense_reports`, `sync_netsuite_reference` and `purge_integration_logs`.
 
 ## Field mapping (portal → NetSuite `expenseReport`)
 
@@ -283,9 +296,10 @@ config/              Django settings & URLs
 api/                 REST API for the mobile app (DRF serializers, views, tests)
 expenses/            models, approval workflow (services.py), views, forms, templates, tests
 netsuite/            auth.py (OAuth2/TBA), client.py (REST + SuiteQL + mock), sync.py (mapping, push, pull)
+docker/, Dockerfile, docker-compose.yml   container image (web / worker / release roles)
 netsuite_scripts/    SuiteScript 2.1: receipt RESTlet, Bill Payment user event, logging library,
                      objects/ (SDF custom record for the NetSuite-side integration log)
-static/src/app.css   Tailwind CSS source (component classes + sublist styles)
+assets/app.css       Tailwind CSS source (component classes + sublist styles), not published
 static/css/app.css   compiled Tailwind CSS, committed
 static/vendor/       Bootstrap Icons font (bundled, no CDN required)
 ```
@@ -339,10 +353,10 @@ The UI uses **Tailwind CSS v4**.
 * `static/css/app.css` is compiled and committed, so running the app does **not** need
   Node.js.
 * Reusable classes such as `.btn`, `.input`, `.card`, `.badge-*` and the `.sublist-*`
-  grid are defined in `static/src/app.css`. Django form widgets get `.input` / `.select`
+  grid are defined in `assets/app.css`. Django form widgets get `.input` / `.select`
   from `expenses/forms.py`.
 
-After changing templates or `static/src/app.css`, rebuild the CSS (Node.js 20+):
+After changing templates or `assets/app.css`, rebuild the CSS (Node.js 20+):
 ```bash
 npm install
 npm run build:css      # or: npm run watch:css while developing
@@ -350,12 +364,42 @@ npm run build:css      # or: npm run watch:css while developing
 Commit the updated `static/css/app.css`. Tailwind only generates classes it finds in
 `templates/`, `expenses/templates/` and `expenses/forms.py`.
 
-## Production notes
+## Deployment
+The app ships as one Docker image with four roles: `web` (gunicorn), `worker`
+(background jobs), `release` (migrations and schedules, run once per deploy) and
+`manage <command>`. It runs on any container platform: Render, Railway, Fly.io, Google
+Cloud Run, AWS App Runner/ECS, or Azure Container Apps.
 
-* Set `DJANGO_DEBUG=false`, a strong `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS` and
-  `DJANGO_CSRF_TRUSTED_ORIGINS`.
-* Run `collectstatic`. Static files are served by WhiteNoise.
-* Use PostgreSQL (`DB_ENGINE=postgresql`).
-* Serve with `gunicorn config.wsgi` behind HTTPS.
-* Store receipts (`MEDIA_ROOT`) on persistent or object storage, and keep the
-  private key / tokens out of the repository.
+**Local production-like stack**
+```bash
+cp .env.example .env                # set DJANGO_SECRET_KEY etc.
+docker compose up --build -d db web worker
+docker compose run --rm release
+docker compose run --rm web manage createsuperuser
+# http://localhost:8000
+```
+
+**What a production deployment needs**
+
+| Piece | How |
+|---|---|
+| Web service | image, command `web`, port `$PORT` (default 8000), health check `GET /healthz/` |
+| Worker | same image, command `worker` (one instance is enough) |
+| Release step | same image, command `release` before each rollout (pre-deploy command / job) |
+| Database | managed PostgreSQL; set `DATABASE_URL` (`DB_SSL_REQUIRE=true` if the provider requires TLS). Turn on automatic backups and **test a restore**. |
+| Receipts | private S3-compatible bucket: `RECEIPT_STORAGE=s3`, `AWS_STORAGE_BUCKET_NAME`, `AWS_S3_REGION_NAME`, credentials (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, or the platform's IAM role); for Cloudflare R2, MinIO or Google Cloud Storage (interoperability/HMAC keys) also set `AWS_S3_ENDPOINT_URL` |
+| Secrets | `DJANGO_SECRET_KEY` (50+ random characters; the app refuses to start without it when not in debug), NetSuite credentials and private key, `NETSUITE_INBOUND_TOKEN`, all in the platform's secret store |
+| Settings | `DJANGO_DEBUG=false`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS=https://your.domain` |
+| Monitoring | optional `SENTRY_DSN` for error reports (no personal data is sent) |
+
+**Security defaults when `DJANGO_DEBUG=false`**
+* HTTP is redirected to HTTPS (`/healthz/` is exempt for platform health checks), and
+  the app trusts the platform's `X-Forwarded-Proto` header.
+* **HSTS** is set for one year (`DJANGO_HSTS_SECONDS`). On a brand-new domain, start
+  with `3600` and raise it once HTTPS is confirmed.
+* Subdomain HSTS and browser preloading are off; switch them on with
+  `DJANGO_HSTS_INCLUDE_SUBDOMAINS` / `DJANGO_HSTS_PRELOAD` once you are sure.
+* Cookies are secure-only, framing is denied, and the referrer policy is `same-origin`.
+* Receipts in S3 are private and encrypted at rest, and are only served through the
+  portal's access check.
+* Static files are collected into the image at build time and served by WhiteNoise.

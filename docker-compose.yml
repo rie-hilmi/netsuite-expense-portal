@@ -1,0 +1,46 @@
+# Production-like local stack: PostgreSQL + web + worker.
+#   docker compose up --build
+#   docker compose run --rm release
+#   docker compose run --rm web manage createsuperuser
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: expense_portal
+      POSTGRES_USER: expense
+      POSTGRES_PASSWORD: expense
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U expense -d expense_portal"]
+      interval: 5s
+      retries: 10
+
+  web: &app
+    build: .
+    command: web
+    env_file: [.env]
+    environment: &appenv
+      DATABASE_URL: postgres://expense:expense@db:5432/expense_portal
+      DJANGO_DEBUG: "false"
+      DJANGO_SECURE_SSL_REDIRECT: "false"   # no TLS locally
+      DJANGO_HSTS_SECONDS: "0"
+      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
+    ports: ["8000:8000"]
+    volumes: [media:/app/media]
+    depends_on:
+      db: {condition: service_healthy}
+
+  worker:
+    <<: *app
+    command: worker
+    ports: []
+
+  release:
+    <<: *app
+    command: release
+    ports: []
+    profiles: [tools]
+
+volumes:
+  pgdata:
+  media:

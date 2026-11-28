@@ -3,8 +3,8 @@
   "private": true,
   "description": "Only needed to rebuild static/css/app.css after changing templates. Running the Django app does not need Node.js.",
   "scripts": {
-    "build:css": "tailwindcss -i static/src/app.css -o static/css/app.css --minify",
-    "watch:css": "tailwindcss -i static/src/app.css -o static/css/app.css --watch"
+    "build:css": "tailwindcss -i assets/app.css -o static/css/app.css --minify",
+    "watch:css": "tailwindcss -i assets/app.css -o static/css/app.css --watch"
   },
   "devDependencies": {
     "@tailwindcss/cli": "4.1.17",

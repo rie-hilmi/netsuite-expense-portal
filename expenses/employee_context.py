@@ -68,5 +68,5 @@ class ActiveEmployeeMiddleware:
         from django.conf import settings
 
         prefixes = [reverse(name) for name in self.EXEMPT_URL_NAMES]
-        prefixes += [reverse("admin:index"), settings.STATIC_URL, settings.MEDIA_URL, "/api/"]
+        prefixes += [reverse("admin:index"), settings.STATIC_URL, settings.MEDIA_URL, "/api/", "/healthz/"]
         return any(path.startswith(p if p.startswith("/") else "/" + p) for p in prefixes)
