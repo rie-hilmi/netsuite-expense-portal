@@ -98,6 +98,36 @@ class ExpenseCategoryList(ListAPIView):
     pagination_class = None
 
 
+@extend_schema(
+    tags=["reference data"],
+    summary="NetSuite exchange rate for a currency and date into an employee record's subsidiary currency",
+    parameters=[OpenApiParameter("currency", int, required=True), OpenApiParameter("date", OpenApiTypes.DATE, required=True),
+                OpenApiParameter("employee", int, description="Employee record (subsidiary); optional if the user has one")],
+    responses=s.ExchangeRateSerializer)
+class ExchangeRateView(APIView):
+    def get(self, request):
+        from datetime import date as _date
+
+        from expenses.rates import lookup
+        params = request.query_params
+        try:
+            currency = Currency.objects.get(pk=params.get("currency"))
+            on = _date.fromisoformat(params.get("date", ""))
+        except (Currency.DoesNotExist, ValueError, TypeError):
+            raise exceptions.ValidationError({"detail": ["currency (id) and date (YYYY-MM-DD) are required."]})
+        employees = request.user.employees.filter(is_active=True).select_related("subsidiary__currency")
+        if params.get("employee"):
+            employees = employees.filter(pk=params["employee"])
+        employee = employees.first() if employees.count() == 1 or params.get("employee") else None
+        if employee is None:
+            raise exceptions.ValidationError({"employee": ["Pass one of your employee record ids."]})
+        base = employee.currency
+        result = lookup(currency, base, on)
+        return Response(s.ExchangeRateSerializer({
+            "rate": result.rate, "base_currency": base.symbol if base else None,
+            "effective_date": result.effective_date, "source": result.source}).data)
+
+
 @extend_schema(tags=["reference data"], summary="Active currencies")
 class CurrencyList(ListAPIView):
     serializer_class = s.CurrencySerializer
@@ -240,11 +270,14 @@ class ExpenseLineViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         self._check_editable()
         serializer.validated_data.pop("id", None)
+        s.fill_exchange_rate(self.get_report(), serializer.validated_data)
         serializer.save(report=self.get_report())
 
     def perform_update(self, serializer):
         self._check_editable()
         serializer.validated_data.pop("id", None)
+        if serializer.validated_data.get("exchange_rate", 0) is None:
+            serializer.validated_data.pop("exchange_rate")
         serializer.save()
 
     def perform_destroy(self, line):

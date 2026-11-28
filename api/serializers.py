@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -88,6 +90,28 @@ class ReceiptSerializer(serializers.Serializer):
     netsuite_file_id = serializers.CharField(allow_blank=True)
 
 
+def fill_exchange_rate(report, data: dict, index=None):
+    """Use NetSuite's rate when the client did not send one; refuse to guess when there is none."""
+    from expenses.rates import base_currency_for, lookup
+
+    if data.get("exchange_rate") is not None:
+        return
+    result = lookup(data["currency"], base_currency_for(report), data["expense_date"])
+    if result.rate is None:
+        msg = (f"No NetSuite exchange rate for {data['currency']} on {data['expense_date']}; "
+               "send exchange_rate.")
+        raise serializers.ValidationError({"lines": {index: {"exchange_rate": [msg]}}} if index is not None
+                                          else {"exchange_rate": [msg]})
+    data["exchange_rate"] = result.rate
+
+
+class ExchangeRateSerializer(serializers.Serializer):
+    rate = serializers.DecimalField(max_digits=24, decimal_places=8, allow_null=True)
+    base_currency = serializers.CharField(allow_null=True)
+    effective_date = serializers.DateField(allow_null=True)
+    source = serializers.CharField(help_text="'netsuite', 'netsuite (inverse)', 'same currency' or '' if none")
+
+
 class ExpenseLineSerializer(serializers.ModelSerializer):
     # Writable so that nested `lines` on a report update can address existing lines.
     id = serializers.IntegerField(required=False, help_text="Omit for a new line.")
@@ -97,13 +121,16 @@ class ExpenseLineSerializer(serializers.ModelSerializer):
     currency_symbol = serializers.CharField(source="currency.symbol", read_only=True)
     base_amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True,
                                            help_text="amount × exchange_rate, in the subsidiary currency")
+    exchange_rate = serializers.DecimalField(
+        max_digits=18, decimal_places=8, required=False, allow_null=True, min_value=Decimal("0.00000001"),
+        help_text="Omit to use NetSuite's rate for the currency and expense date (1 for the subsidiary currency).")
     receipt = serializers.SerializerMethodField()
 
     class Meta:
         model = ExpenseLine
         fields = ["id", "expense_date", "category", "category_name", "memo", "currency", "currency_symbol",
                   "amount", "exchange_rate", "base_amount", "receipt"]
-        extra_kwargs = {"exchange_rate": {"required": False}, "memo": {"required": False}}
+        extra_kwargs = {"memo": {"required": False}}
 
     @extend_schema_field(ReceiptSerializer(allow_null=True))
     def get_receipt(self, line):
@@ -227,8 +254,9 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         report = ExpenseReport(**validated_data)
         report.apply_employee_segments()
         report.save()
-        for line in lines:
+        for index, line in enumerate(lines):
             line.pop("id", None)
+            fill_exchange_rate(report, line, index=index)
             ExpenseLine.objects.create(report=report, **line)
         return report
 
@@ -241,14 +269,17 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         report.save()
         if lines is not None:
             keep = []
-            for data in lines:
+            for index, data in enumerate(lines):
                 line_id = data.pop("id", None)
                 if line_id:
                     line = report.lines.get(pk=line_id)
+                    if data.get("exchange_rate") is None:
+                        data.pop("exchange_rate", None)   # keep the line's current rate
                     for field, value in data.items():
                         setattr(line, field, value)
                     line.save()
                 else:
+                    fill_exchange_rate(report, data, index=index)
                     line = ExpenseLine.objects.create(report=report, **data)
                 keep.append(line.pk)
             for line in report.lines.exclude(pk__in=keep):

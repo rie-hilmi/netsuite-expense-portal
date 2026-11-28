@@ -20,4 +20,5 @@ urlpatterns = [
     path("team/", views.team_list, name="team_list"),
     path("integration/", views.integration, name="integration"),
     path("receipts/<int:line_id>/", views.receipt_download, name="receipt_download"),
+    path("exchange-rate/", views.exchange_rate, name="exchange_rate"),
 ]

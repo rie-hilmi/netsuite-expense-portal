@@ -6,6 +6,7 @@ push_expense_report()   portal -> NetSuite  (approved expense reports)
 """
 import base64
 import logging
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -14,7 +15,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from expenses.models import (
-    Currency, Department, Employee, ExpenseCategory, ExpenseReport, Location, NsClass, Subsidiary, SyncLog,
+    Currency, CurrencyRate, Department, Employee, ExpenseCategory, ExpenseReport, Location, NsClass, Subsidiary,
+    SyncLog,
 )
 
 from .client import get_client
@@ -35,6 +37,13 @@ SIMPLE_QUERIES = [
     (ExpenseCategory, "SELECT id, name, description, isinactive FROM expensecategory", {"description": "description"}),
 ]
 SUBSIDIARY_QUERY = "SELECT id, name, currency, isinactive FROM subsidiary"
+# Rates are only needed for recent expense dates. Dates are formatted explicitly so the
+# result does not depend on the integration user's date-format preference.
+RATE_QUERY = (
+    "SELECT id, basecurrency, transactioncurrency, exchangerate, "
+    "TO_CHAR(effectivedate, 'YYYY-MM-DD') AS effectivedate FROM currencyrate "
+    "WHERE effectivedate >= TO_DATE('{since}', 'YYYY-MM-DD')"
+)
 EMPLOYEE_QUERY = (
     "SELECT id, entityid, firstname, lastname, email, subsidiary, department, class, location, "
     "supervisor, isinactive FROM employee"
@@ -87,6 +96,12 @@ def pull_reference_data(client=None, stdout=None) -> dict:
             log(f"Skipping subsidiaries ({exc}) – probably not a OneWorld account.")
             subsidiaries = None
         employees = _fetch(client, "employees", EMPLOYEE_QUERY)
+        since = timezone.localdate() - timedelta(days=settings.EXCHANGE_RATE_HISTORY_DAYS)
+        try:  # only exists when Multiple Currencies is enabled
+            rates = _fetch(client, "currency rates", RATE_QUERY.format(since=since.isoformat()))
+        except NetSuiteError as exc:
+            log(f"Skipping currency rates ({exc}).")
+            rates = None
     except NetSuiteError as exc:
         SyncLog.objects.create(kind=SyncLog.Kind.PULL_REFERENCE, success=False, message=str(exc))
         raise
@@ -116,6 +131,8 @@ def pull_reference_data(client=None, stdout=None) -> dict:
         for row in employees:
             Employee.objects.filter(ns_id=str(row["id"])).update(supervisor=_fk(Employee, row.get("supervisor")))
         counts["employees"] = len(employees)
+        if rates is not None:
+            counts["currency rates"] = _store_rates(rates)
         counts["users linked"] = link_users_to_employees()
 
     SyncLog.objects.create(
@@ -124,6 +141,20 @@ def pull_reference_data(client=None, stdout=None) -> dict:
     for k, v in counts.items():
         log(f"  {k}: {v}")
     return counts
+
+
+def _store_rates(rows) -> int:
+    currencies = {c.ns_id: c for c in Currency.objects.all()}
+    stored = 0
+    for row in rows:
+        base, currency = currencies.get(str(row.get("basecurrency"))), currencies.get(str(row.get("transactioncurrency")))
+        if not (base and currency and row.get("exchangerate") and row.get("effectivedate")):
+            continue
+        CurrencyRate.objects.update_or_create(ns_id=str(row["id"]), defaults={
+            "base_currency": base, "currency": currency, "rate": Decimal(str(row["exchangerate"])),
+            "effective_date": date.fromisoformat(str(row["effectivedate"])[:10])})
+        stored += 1
+    return stored
 
 
 def link_users_to_employees() -> int:

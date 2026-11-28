@@ -6,7 +6,7 @@
   <td>{{ line.memo }}</td>
   <td>{{ line.currency }}{% if line.currency.errors %}<div class="cell-err">{{ line.currency.errors|striptags }}</div>{% endif %}</td>
   <td>{{ line.amount }}{% if line.amount.errors %}<div class="cell-err">{{ line.amount.errors|striptags }}</div>{% endif %}</td>
-  <td>{{ line.exchange_rate }}{% if line.exchange_rate.errors %}<div class="cell-err">{{ line.exchange_rate.errors|striptags }}</div>{% endif %}</td>
+  <td>{{ line.exchange_rate }}<div class="rate-hint" data-rate-hint></div>{% if line.exchange_rate.errors %}<div class="cell-err">{{ line.exchange_rate.errors|striptags }}</div>{% endif %}</td>
   <td class="num" data-base>0.00</td>
   <td class="receipt-cell">
     <input type="file" name="{{ line.receipt.html_name }}" id="{{ line.receipt.id_for_label }}" accept=".pdf,.png,.jpg,.jpeg" class="sr-only" data-file>

@@ -312,6 +312,32 @@ def integration(request):
 
 
 @login_required
+def exchange_rate(request):
+    """JSON: NetSuite rate for ?currency=<id>&date=YYYY-MM-DD into the current subsidiary's currency."""
+    from datetime import date as _date
+
+    from django.http import JsonResponse
+
+    from .models import Currency
+    from .rates import lookup
+
+    emp = request.employee
+    try:
+        currency = Currency.objects.get(pk=request.GET.get("currency"))
+        on = _date.fromisoformat(request.GET.get("date", ""))
+    except (Currency.DoesNotExist, ValueError, TypeError):
+        return JsonResponse({"error": "currency and date (YYYY-MM-DD) are required"}, status=400)
+    base = emp.currency if emp else None
+    result = lookup(currency, base, on)
+    return JsonResponse({
+        "rate": format(result.rate.normalize(), "f") if result.rate is not None else None,  # never 1.7E+4
+        "effective_date": result.effective_date.isoformat() if result.effective_date else None,
+        "source": result.source,
+        "base_currency": base.symbol if base else None,
+    })
+
+
+@login_required
 def receipt_download(request, line_id):
     line = get_object_or_404(ExpenseLine.objects.select_related("report"), pk=line_id)
     if not services.visible_reports(request.user).filter(pk=line.report_id).exists() or not line.receipt:

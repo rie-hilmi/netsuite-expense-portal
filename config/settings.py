@@ -310,6 +310,9 @@ APPROVAL_REMINDER_DAYS = int(os.environ.get("APPROVAL_REMINDER_DAYS", "3"))
 # Used to build links in emails, e.g. https://expenses.example.com
 PORTAL_BASE_URL = os.environ.get("PORTAL_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 
+# Exchange rates pulled from NetSuite (days of history kept for back-dated expenses)
+EXCHANGE_RATE_HISTORY_DAYS = int(os.environ.get("EXCHANGE_RATE_HISTORY_DAYS", "400"))
+
 # Integration log (expenses.IntegrationLog): purge with `manage.py purge_integration_logs`
 INTEGRATION_LOG_RETENTION_DAYS = int(os.environ.get("INTEGRATION_LOG_RETENTION_DAYS", "180"))
 
@@ -319,8 +322,9 @@ LOGGING = {
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": os.environ.get("LOG_LEVEL", "WARNING")},
     "loggers": {
-        "netsuite": {"handlers": ["console"], "level": os.environ.get("NETSUITE_LOG_LEVEL", "INFO")},
-        "expenses": {"handlers": ["console"], "level": "INFO"},
+        "netsuite": {"handlers": ["console"], "level": os.environ.get("NETSUITE_LOG_LEVEL", "INFO"),
+                     "propagate": False},
+        "expenses": {"handlers": ["console"], "level": "INFO", "propagate": False},
     },
 }
 

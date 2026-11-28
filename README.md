@@ -23,6 +23,7 @@ SuiteTalk REST Web Services.
   employee records. All of those records link to one portal login. After logging in,
   the person picks which subsidiary to work in, and can switch from the top bar at any
   time. (See [Multi-subsidiary employees](#multi-subsidiary-employees).)
+* **Exchange rates from NetSuite** are filled in for each line's currency and date.
 * Expense reports entered in a **NetSuite-style Expenses sublist**: an inline-editable
   grid with line numbers, a running total, and Add / Copy previous / Remove buttons.
   Pressing Enter on the last line adds another. Each line has a date, category, memo,
@@ -122,6 +123,26 @@ python manage.py sync_netsuite_reference   # pull employees, categories, etc.
 * Add Finance staff to the *Finance* group. `load_demo_data` creates this group;
   in production, create it in the admin with the `approve_any_expensereport` and
   `sync_expensereport` permissions.
+
+### Exchange rates
+The portal uses **NetSuite's currency exchange rates**, so expense amounts match what
+NetSuite will book.
+
+* **Where they come from:** the nightly reference-data refresh pulls the `currencyrate`
+  table for the last `EXCHANGE_RATE_HISTORY_DAYS` (default 400) days.
+* **Choosing a rate:** for each line, the portal uses the latest rate effective on or
+  before the expense date, into the subsidiary's currency. If only the reverse direction
+  exists, it uses the inverse.
+* **Expense grid:** changing a line's currency or date fills in the rate, with a hint
+  such as "NetSuite, 2026-11-01". Typing a rate by hand overrides it. When NetSuite has
+  no rate for that date, the box is cleared and the user is asked to enter one.
+* **API:** leave out `exchange_rate` and the portal fills in NetSuite's rate. If there is
+  none, the request is refused with a 400 instead of silently using 1. Look-ups:
+  `GET /api/v1/exchange-rates/?currency=&date=&employee=`.
+* **No Multiple Currencies feature:** if your account doesn't have it enabled, the rate
+  pull is skipped and rates are entered by hand.
+* **Verify in your account:** the SuiteQL query uses the standard `currencyrate`
+  fields (`basecurrency`, `transactioncurrency`, `exchangerate`, `effectivedate`).
 
 ### Who approves
 1. **The direct supervisor** in NetSuite.

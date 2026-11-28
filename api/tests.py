@@ -472,3 +472,64 @@ class DelegationAPITests(APIBase):
         self.assertEqual(detail["my_approval_role"], "")
         self.assertEqual(alex.get(f"{API}/reports/{data['id']}/").data["my_approval_role"], "Direct supervisor")
         self.assertEqual(alex.delete(f"{API}/delegations/{resp.data['id']}/").status_code, 204)
+
+
+class ExchangeRateTests(APIBase):
+    """Mock NetSuite rates into USD: EUR 1.08 from 2026-01-01, 1.095 from 2026-11-01. Into IDR: USD 15820."""
+
+    def eur(self):
+        return Currency.objects.get(symbol="EUR")
+
+    def test_lookup_rules(self):
+        from datetime import date
+        from expenses.rates import lookup
+        usd, eur, idr = self.usd, self.eur(), Currency.objects.get(symbol="IDR")
+        self.assertEqual(str(lookup(eur, usd, date(2026, 6, 1)).rate), "1.08000000")
+        self.assertEqual(str(lookup(eur, usd, date(2026, 11, 20)).rate), "1.09500000")   # latest on/before
+        self.assertEqual(lookup(usd, usd, date(2026, 11, 20)).source, "same currency")
+        self.assertIsNone(lookup(eur, usd, date(2025, 6, 1)).rate)                       # before history
+        # only the inverse direction exists (IDR base -> no USD base row for... use EUR->IDR direct)
+        self.assertEqual(str(lookup(eur, idr, date(2026, 11, 20)).rate), "17310.00000000")
+
+    def test_api_fills_rate_from_netsuite(self):
+        payload = self.report_payload()
+        payload["lines"][1].pop("exchange_rate")                       # EUR line, no rate sent
+        payload["lines"][1]["expense_date"] = "2026-11-20"
+        data = self.client_for(self.sam).post(f"{API}/reports/", payload, format="json").data
+        self.assertEqual(data["lines"][1]["exchange_rate"], "1.09500000")
+        self.assertEqual(data["lines"][0]["exchange_rate"], "1.00000000")   # USD in a USD subsidiary
+        # editing other fields keeps the stored rate
+        line = data["lines"][1]
+        resp = self.client_for(self.sam).patch(f"{API}/reports/{data['id']}/lines/{line['id']}/",
+                                               {"memo": "Taxi"}, format="json")
+        self.assertEqual(resp.data["exchange_rate"], "1.09500000")
+
+    def test_api_refuses_to_guess(self):
+        payload = self.report_payload()
+        payload["lines"][1].pop("exchange_rate")
+        payload["lines"][1]["expense_date"] = "2025-03-01"              # no NetSuite rate that early
+        resp = self.client_for(self.sam).post(f"{API}/reports/", payload, format="json")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("No NetSuite exchange rate", str(resp.data))
+        self.assertFalse(ExpenseReport.objects.filter(purpose="Client visit").exists())  # nothing half-saved
+
+    def test_exchange_rate_endpoints(self):
+        c = self.client_for(self.sam)
+        resp = c.get(f"{API}/exchange-rates/", {"currency": self.eur().pk, "date": "2026-11-20",
+                                                "employee": self.sam_parent.pk})
+        self.assertEqual((resp.data["rate"], resp.data["base_currency"], resp.data["source"]),
+                         ("1.09500000", "USD", "netsuite"))
+        resp = c.get(f"{API}/exchange-rates/", {"currency": self.usd.pk, "date": "2026-11-20",
+                                                "employee": self.sam_id.pk})
+        self.assertEqual((resp.data["rate"], resp.data["base_currency"]), ("15820.00000000", "IDR"))
+        self.assertEqual(c.get(f"{API}/exchange-rates/", {"currency": self.usd.pk, "date": "2026-11-20"}).status_code,
+                         400)  # two subsidiaries: must say which
+        self.assertEqual(c.get(f"{API}/exchange-rates/", {"currency": self.usd.pk, "date": "2026-11-20",
+                                                          "employee": self.rina_emp.pk}).status_code, 400)  # not theirs
+        # web endpoint used by the expense grid
+        from django.test import Client
+        web = Client()
+        web.force_login(self.sam)
+        web.post("/subsidiary/", {"employee": self.sam_id.pk})
+        data = web.get("/exchange-rate/", {"currency": self.eur().pk, "date": "2026-11-20"}).json()
+        self.assertEqual((data["rate"], data["base_currency"]), ("17310", "IDR"))

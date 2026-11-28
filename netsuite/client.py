@@ -129,6 +129,19 @@ class MockNetSuiteClient:
             {"id": "2", "name": "Euro", "symbol": "EUR", "isinactive": "F"},
             {"id": "3", "name": "Indonesian Rupiah", "symbol": "IDR", "isinactive": "F"},
         ],
+        # 1 transactioncurrency = exchangerate basecurrency
+        "currencyrate": [
+            {"id": "501", "basecurrency": "1", "transactioncurrency": "2", "exchangerate": "1.08",
+             "effectivedate": "2026-01-01"},
+            {"id": "502", "basecurrency": "1", "transactioncurrency": "2", "exchangerate": "1.0950",
+             "effectivedate": "2026-11-01"},
+            {"id": "503", "basecurrency": "1", "transactioncurrency": "3", "exchangerate": "0.0000632",
+             "effectivedate": "2026-01-01"},
+            {"id": "504", "basecurrency": "3", "transactioncurrency": "1", "exchangerate": "15820",
+             "effectivedate": "2026-01-01"},
+            {"id": "505", "basecurrency": "3", "transactioncurrency": "2", "exchangerate": "17310",
+             "effectivedate": "2026-01-01"},
+        ],
         "subsidiary": [
             {"id": "1", "name": "Parent Company", "currency": "1", "isinactive": "F"},
             {"id": "2", "name": "Indonesia Operations", "currency": "3", "isinactive": "F"},

@@ -333,3 +333,21 @@ class ApprovalDelegation(models.Model):
     @property
     def is_active(self):
         return self.start_date <= timezone.localdate() <= self.end_date
+
+
+class CurrencyRate(models.Model):
+    """NetSuite currency exchange rate: 1 `currency` = `rate` `base_currency`, from `effective_date`."""
+
+    ns_id = models.CharField("NetSuite internal ID", max_length=32, unique=True)
+    base_currency = models.ForeignKey(Currency, on_delete=models.CASCADE, related_name="+")
+    currency = models.ForeignKey(Currency, on_delete=models.CASCADE, related_name="+")
+    rate = models.DecimalField(max_digits=24, decimal_places=12)
+    effective_date = models.DateField(db_index=True)
+    last_synced = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-effective_date"]
+        indexes = [models.Index(fields=["base_currency", "currency", "-effective_date"])]
+
+    def __str__(self):
+        return f"1 {self.currency} = {self.rate} {self.base_currency} ({self.effective_date})"

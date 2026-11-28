@@ -101,6 +101,7 @@
       });
     }
     select(row); recalc();
+    if (!copyFrom) fillRate(row, true);
     row.querySelector(copyFrom ? 'input[name$="-amount"]' : 'input[name$="-expense_date"]').focus();
   }
   function removeLine(row) {
@@ -122,7 +123,41 @@
     if (btn) removeLine(btn.closest('tr[data-line]'));
   });
   tbody.addEventListener('focusin', (e) => select(e.target.closest('tr[data-line]')));
-  tbody.addEventListener('input', recalc);
+  tbody.addEventListener('input', (e) => {
+    if (e.target.matches('input[name$="-exchange_rate"]')) e.target.dataset.manual = '1';  // user typed a rate
+    recalc();
+  });
+
+  // Exchange rate from NetSuite for the line's currency and date (unless typed by hand).
+  const RATE_URL = "{% url 'expenses:exchange_rate' %}";
+  async function fillRate(row, force) {
+    const cur = row.querySelector('select[name$="-currency"]').value;
+    const day = row.querySelector('input[name$="-expense_date"]').value;
+    const rateInput = row.querySelector('input[name$="-exchange_rate"]');
+    const hint = row.querySelector('[data-rate-hint]');
+    if (!cur || !day || (rateInput.dataset.manual && !force)) return;
+    try {
+      const resp = await fetch(`${RATE_URL}?currency=${encodeURIComponent(cur)}&date=${encodeURIComponent(day)}`,
+                               { headers: { Accept: 'application/json' } });
+      const data = await resp.json();
+      if (data.rate) {
+        rateInput.value = data.rate;
+        delete rateInput.dataset.manual;
+        hint.textContent = data.source === 'same currency' ? '' : `NetSuite, ${data.effective_date}`;
+        hint.classList.remove('missing');
+      } else {
+        rateInput.value = '';  // don't leave another date's rate behind
+        hint.textContent = 'No NetSuite rate – enter it';
+        hint.classList.add('missing');
+      }
+      recalc();
+    } catch (err) { /* offline: keep what is there */ }
+  }
+  tbody.addEventListener('change', (e) => {
+    if (e.target.matches('select[name$="-currency"], input[name$="-expense_date"]')) {
+      fillRate(e.target.closest('tr[data-line]'), true);
+    }
+  });
   tbody.addEventListener('change', (e) => {
     if (!e.target.matches('[data-file]')) return;
     const name = e.target.files[0]?.name;

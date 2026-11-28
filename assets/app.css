@@ -117,6 +117,8 @@
   .sublist-table :is(.input, .select):focus { @apply border-brand-500 bg-white ring-1 ring-brand-500; }
   .sublist-table input[type=number] { @apply text-right; }
   .sublist-table .cell-err { @apply px-1.5 pb-0.5 text-[11px] text-red-600; }
+  .sublist-table .rate-hint { @apply px-1.5 text-right text-[10px] leading-tight text-slate-400; }
+  .sublist-table .rate-hint.missing { @apply text-amber-700; }
   .sublist-table tr.row-err td { @apply bg-red-50 px-2 py-1 text-xs text-red-600; }
   .sublist-table .receipt-cell { @apply pt-1 whitespace-nowrap; }
   .sublist-table .file-name { @apply inline-block max-w-28 truncate align-middle text-xs; }
