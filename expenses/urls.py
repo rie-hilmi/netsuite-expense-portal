@@ -16,6 +16,7 @@ urlpatterns = [
     path("reports/<int:pk>/reject/", views.report_reject, name="report_reject"),
     path("reports/<int:pk>/sync/", views.report_sync, name="report_sync"),
     path("approvals/", views.approval_list, name="approval_list"),
+    path("team/", views.team_list, name="team_list"),
     path("integration/", views.integration, name="integration"),
     path("receipts/<int:line_id>/", views.receipt_download, name="receipt_download"),
 ]

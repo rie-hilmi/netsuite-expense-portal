@@ -163,6 +163,29 @@ def report_delete(request, pk):
 
 
 @login_required
+def team_list(request):
+    reports = services.team_reports(request.user).select_related(
+        "employee", "employee__supervisor", "subsidiary", "employee__subsidiary"
+    ).prefetch_related("lines")
+    status = request.GET.get("status")
+    if status:
+        reports = reports.filter(status=status)
+    employee = request.GET.get("employee")
+    if employee:
+        reports = reports.filter(employee__user_id=employee)
+    people = {r.employee.user_id or f"e{r.employee_id}": r.employee for r in services.team_reports(request.user)
+              .select_related("employee")}
+    return render(request, "expenses/team_list.html", {
+        "reports": reports,
+        "statuses": [c for c in ExpenseReport.Status.choices if c[0] != ExpenseReport.Status.DRAFT],
+        "current_status": status,
+        "people": sorted({e.user_id: e for e in people.values() if e.user_id}.values(), key=lambda e: e.name),
+        "current_employee": employee,
+        "is_finance": services.is_finance(request.user),
+    })
+
+
+@login_required
 def approval_list(request):
     reports = services.reports_awaiting(request.user).select_related("employee").prefetch_related("lines")
     return render(request, "expenses/approval_list.html", {"reports": reports})
@@ -171,7 +194,7 @@ def approval_list(request):
 @login_required
 @require_POST
 def report_approve(request, pk):
-    report = get_object_or_404(ExpenseReport, pk=pk)
+    report = get_object_or_404(services.visible_reports(request.user), pk=pk)
     try:
         services.approve(report, request.user)
     except ValidationError as exc:
@@ -190,7 +213,7 @@ def report_approve(request, pk):
 @login_required
 @require_POST
 def report_reject(request, pk):
-    report = get_object_or_404(ExpenseReport, pk=pk)
+    report = get_object_or_404(services.visible_reports(request.user), pk=pk)
     form = RejectForm(request.POST)
     try:
         services.reject(report, request.user, form.data.get("reason", ""))

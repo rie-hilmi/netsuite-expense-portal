@@ -140,6 +140,9 @@ class MockNetSuiteClient:
             {"id": "11", "entityid": "Sam Employee", "firstname": "Sam", "lastname": "Employee",
              "email": "employee@example.com", "subsidiary": "1", "department": "1", "class": "1",
              "location": "1", "supervisor": "10", "isinactive": "F"},
+            {"id": "14", "entityid": "Rina Staff", "firstname": "Rina", "lastname": "Staff",
+             "email": "staff@example.com", "subsidiary": "1", "department": "1", "class": "1",
+             "location": "1", "supervisor": "11", "isinactive": "F"},
             # Same person, second employee record for the Indonesian subsidiary
             {"id": "13", "entityid": "Sam Employee (ID)", "firstname": "Sam", "lastname": "Employee",
              "email": "employee@example.com", "subsidiary": "2", "department": "1", "class": "2",

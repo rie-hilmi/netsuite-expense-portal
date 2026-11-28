@@ -190,7 +190,10 @@ class ViewTests(BaseCase):
         self.login(self.other_user)
         self.assertEqual(self.client.get(reverse("expenses:report_detail", args=[report.pk])).status_code, 404)
         self.login(self.mgr_user)
-        self.assertEqual(self.client.get(reverse("expenses:report_detail", args=[report.pk])).status_code, 200)
+        url = reverse("expenses:report_detail", args=[report.pk])
+        self.assertEqual(self.client.get(url).status_code, 404)  # drafts are private
+        services.submit(report, self.emp_user)
+        self.assertEqual(self.client.get(url).status_code, 200)
 
     def test_unlinked_user_gets_403_on_create(self):
         self.login(self.other_user)
@@ -282,3 +285,82 @@ class SubsidiaryContextTests(BaseCase):
         payload = build_expense_report_payload(report)
         self.assertEqual(payload["entity"], {"id": "13"})
         self.assertEqual(payload["subsidiary"], {"id": "2"})
+
+
+class HierarchyVisibilityTests(BaseCase):
+    """
+    Demo hierarchy:  manager (Alex) <- employee (Sam, 2 subsidiaries) <- staff (Rina)
+    plus 'eve', who is outside the hierarchy.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.staff_user = User.objects.create_user("rina", "staff@example.com", "pw")
+        pull_reference_data(client=MockNetSuiteClient())  # links the new login
+        self.staff_emp = Employee.objects.get(user=self.staff_user)
+
+    def submitted_report(self, employee, user):
+        report = ExpenseReport.objects.create(employee=employee, purpose=f"Trip {employee.name}")
+        report.lines.create(category=self.meals, amount=Decimal("10"), currency=self.usd)
+        services.submit(report, user)
+        return report
+
+    def test_subordinates_include_whole_chain(self):
+        self.assertEqual(services.subordinate_employee_ids(self.mgr_user),
+                         {self.employee.pk, self.employee_id_sub.pk, self.staff_emp.pk})
+        self.assertEqual(services.subordinate_employee_ids(self.emp_user), {self.staff_emp.pk})
+        self.assertEqual(services.subordinate_employee_ids(self.staff_user), frozenset())
+        self.assertEqual(services.subordinate_employee_ids(self.other_user), frozenset())
+
+    def test_grand_manager_sees_but_cannot_approve(self):
+        report = self.submitted_report(self.staff_emp, self.staff_user)
+        self.assertIn(report, services.visible_reports(self.mgr_user))
+        self.assertIn(report, services.team_reports(self.mgr_user))
+        self.assertFalse(services.can_approve(self.mgr_user, report))   # not the direct supervisor
+        self.assertTrue(services.can_approve(self.emp_user, report))    # direct supervisor
+        self.assertNotIn(report, services.reports_awaiting(self.mgr_user))
+
+    def test_nobody_sees_upwards_or_sideways(self):
+        mgr_emp = self.mgr_user.employees.get()
+        mgr_report = self.submitted_report(mgr_emp, self.mgr_user)
+        sam_report = self.submitted_report(self.employee, self.emp_user)
+        self.assertNotIn(mgr_report, services.visible_reports(self.emp_user))
+        self.assertNotIn(mgr_report, services.visible_reports(self.staff_user))
+        self.assertNotIn(sam_report, services.visible_reports(self.staff_user))
+        self.assertFalse(services.visible_reports(self.other_user).exists())
+
+    def test_finance_sees_everything_submitted(self):
+        self.other_user.user_permissions.add(Permission.objects.get(codename="sync_expensereport"))
+        finance = User.objects.get(pk=self.other_user.pk)
+        report = self.submitted_report(self.staff_emp, self.staff_user)
+        self.assertIn(report, services.team_reports(finance))
+
+    def test_supervisor_cycle_does_not_loop(self):
+        mgr_emp = self.mgr_user.employees.get()
+        mgr_emp.supervisor = self.staff_emp  # bad data: Alex -> Rina -> Sam -> Alex
+        mgr_emp.save()
+        self.assertEqual(services.subordinate_employee_ids(self.mgr_user),
+                         {self.employee.pk, self.employee_id_sub.pk, self.staff_emp.pk})
+
+    def test_team_page_and_direct_urls_enforce_hierarchy(self):
+        report = self.submitted_report(self.staff_emp, self.staff_user)
+        line = report.lines.get()
+        line.receipt = SimpleUploadedFile("r.pdf", b"%PDF-1.4")
+        line.save()
+        detail = reverse("expenses:report_detail", args=[report.pk])
+        receipt = reverse("expenses:receipt_download", args=[line.pk])
+        approve = reverse("expenses:report_approve", args=[report.pk])
+
+        self.client.post(reverse("login"), {"username": "alex", "password": "pw"})
+        resp = self.client.get(reverse("expenses:team_list"))
+        self.assertIn(report, resp.context["reports"])
+        self.assertEqual(self.client.get(detail).status_code, 200)
+        self.assertEqual(self.client.get(receipt).status_code, 200)
+
+        self.client.post(reverse("login"), {"username": "eve", "password": "pw"})
+        self.assertEqual(self.client.get(detail).status_code, 404)
+        self.assertEqual(self.client.get(receipt).status_code, 404)
+        self.assertEqual(self.client.post(approve).status_code, 404)
+        self.assertFalse(self.client.get(reverse("expenses:team_list")).context["reports"].exists())
+        self.assertEqual(self.client.get(line.receipt.url).status_code, 404)  # media is never served directly
+        line.receipt.delete()

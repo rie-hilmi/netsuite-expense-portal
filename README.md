@@ -55,8 +55,9 @@ python manage.py createsuperuser     # optional, for /admin
 python manage.py runserver
 ```
 
-Log in as `employee` / `demo1234`. This demo employee has records in two
-subsidiaries, so you are asked to pick one. Create and submit a report, then log
+Demo hierarchy: `staff` → `employee` → `manager`, plus `finance`. The password for
+all of them is `demo1234`. Log in as `employee`; this demo employee has records in
+two subsidiaries, so you are asked to pick one. Create and submit a report, then log
 in as `manager` / `demo1234` to approve it. The *finance* user sees the integration
 page.
 
@@ -126,6 +127,29 @@ python manage.py sync_netsuite_reference   # pull employees, categories, etc.
   each report's subsidiary.
   * Nobody can approve their own report, even one filed under another subsidiary's
     employee record.
+
+### Who can see what
+The NetSuite **supervisor** hierarchy, pulled with the employee records, decides access.
+
+| Who | Can see | Can approve |
+|---|---|---|
+| Everyone | Their own reports, in every subsidiary they belong to | – |
+| A manager | Their own reports, plus the submitted reports of **everyone below them in the hierarchy**: direct reports, their reports, and so on. See *Team reports*. | Only reports of their **direct** reports |
+| Finance (`approve_any_expensereport` / `sync_expensereport`) | All submitted reports | Any report |
+
+* Nobody sees reports of their peers or of anyone above them.
+* Drafts stay private to their author until they are submitted.
+* The hierarchy is followed **record by record**, as NetSuite defines it. For a
+  person with records in several subsidiaries, each record's own supervisor decides
+  who sees the reports filed under that record. Loops in the supervisor data are
+  handled safely.
+* One rule (`expenses.services.visible_reports`) is used for the report page, receipt
+  downloads, approve and reject. A report the user may not see returns *404 Not Found*.
+* Receipts are never served as plain files. They can only be downloaded through the
+  portal, which checks access first. In production, do **not** expose `MEDIA_ROOT`
+  through the web server.
+* Django admin (`/admin`) is not restricted by the hierarchy. Give admin access only
+  to Finance and IT.
 
 ### 3. Scheduling
 If `NETSUITE_SYNC_ON_APPROVE=true`, a report is posted as soon as it is approved.

@@ -25,6 +25,7 @@
         <li class="nav-item"><a class="nav-link" href="{% url 'expenses:report_list' %}">My reports</a></li>
         <li class="nav-item"><a class="nav-link" href="{% url 'expenses:approval_list' %}">Approvals
           {% if approval_count %}<span class="badge bg-warning text-dark">{{ approval_count }}</span>{% endif %}</a></li>
+        {% if has_team %}<li class="nav-item"><a class="nav-link" href="{% url 'expenses:team_list' %}">Team reports</a></li>{% endif %}
         {% if perms.expenses.sync_expensereport %}
         <li class="nav-item"><a class="nav-link" href="{% url 'expenses:integration' %}">NetSuite integration</a></li>
         {% endif %}

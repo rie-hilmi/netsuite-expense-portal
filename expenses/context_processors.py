@@ -8,7 +8,8 @@ def portal(request):
         "employee_choice_count": len(getattr(request, "employee_choices", [])),
     }
     if getattr(request, "user", None) and request.user.is_authenticated:
-        from .services import reports_awaiting
+        from .services import is_finance, reports_awaiting, subordinate_employee_ids
 
         ctx["approval_count"] = reports_awaiting(request.user).count()
+        ctx["has_team"] = is_finance(request.user) or bool(subordinate_employee_ids(request.user))
     return ctx

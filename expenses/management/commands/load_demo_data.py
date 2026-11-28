@@ -16,6 +16,7 @@ class Command(BaseCommand):
             *Permission.objects.filter(codename__in=["approve_any_expensereport", "sync_expensereport"])
         )
         demo = [
+            ("staff", "staff@example.com", False, []),
             ("employee", "employee@example.com", False, []),
             ("manager", "manager@example.com", False, []),
             ("finance", "finance@example.com", True, [finance]),
@@ -28,5 +29,5 @@ class Command(BaseCommand):
             user.groups.add(*groups)
         pull_reference_data(client=MockNetSuiteClient(), stdout=self.stdout)
         self.stdout.write(self.style.SUCCESS(
-            "Demo users: employee / manager / finance (password: demo1234)"
+            "Demo users (password demo1234): staff -> employee -> manager hierarchy, plus finance"
         ))

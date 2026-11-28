@@ -6,13 +6,17 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import ExpenseReport
+from .models import Employee, ExpenseReport
 
 logger = logging.getLogger("expenses")
 S = ExpenseReport.Status
 
 
 def can_approve(user, report: ExpenseReport) -> bool:
+    """
+    Only the employee's direct NetSuite supervisor (or Finance) approves.
+    Managers higher up the chain can see the report but not approve it.
+    """
     if not user.is_authenticated or report.employee.user_id == user.id:
         return False  # nobody approves their own expenses
     if user.has_perm("expenses.approve_any_expensereport"):
@@ -28,18 +32,60 @@ def reports_awaiting(user):
     return qs.filter(employee__supervisor__user=user)
 
 
+def is_finance(user) -> bool:
+    return user.has_perm("expenses.approve_any_expensereport") or user.has_perm("expenses.sync_expensereport")
+
+
+def subordinate_employee_ids(user) -> frozenset:
+    """
+    IDs of every employee record below the user in the NetSuite supervisor
+    hierarchy: direct reports, their direct reports, and so on.
+
+    The walk starts from all of the user's employee records (one per
+    subsidiary) and follows the `supervisor` field record by record, exactly
+    as NetSuite defines it. Cycles in the data are tolerated. The result is
+    cached on the user object for the rest of the request.
+    """
+    cached = getattr(user, "_subordinate_ids", None)
+    if cached is not None:
+        return cached
+    own = set(Employee.objects.filter(user=user).values_list("id", flat=True)) if user.is_authenticated else set()
+    seen, frontier = set(own), set(own)
+    while frontier:
+        children = set(
+            Employee.objects.filter(supervisor_id__in=frontier).exclude(id__in=seen).values_list("id", flat=True)
+        )
+        seen |= children
+        frontier = children
+    result = frozenset(seen - own)
+    user._subordinate_ids = result
+    return result
+
+
+def team_reports(user):
+    """
+    Reports of everyone below the user in the hierarchy (all of them for
+    Finance), excluding the user's own. Drafts stay private to their author
+    until they are submitted.
+    """
+    qs = ExpenseReport.objects.exclude(employee__user=user)
+    if not is_finance(user):
+        qs = qs.filter(employee_id__in=subordinate_employee_ids(user))
+    return qs.exclude(status=S.DRAFT)
+
+
 def visible_reports(user):
     """
-    Reports a user may open: their own (in every subsidiary they belong to),
-    their direct reports', or all of them for Finance.
-
-    Approvals are person-based rather than subsidiary-based: a supervisor sees
-    every report whose employee record points at any of their own records,
-    whichever subsidiary they are currently working in.
+    The single access rule for reading a report (detail page, receipts):
+    the user's own reports in any subsidiary, plus `team_reports`.
     """
-    if user.has_perm("expenses.approve_any_expensereport") or user.has_perm("expenses.sync_expensereport"):
+    if not user.is_authenticated:
+        return ExpenseReport.objects.none()
+    if is_finance(user):
         return ExpenseReport.objects.all()
-    return ExpenseReport.objects.filter(Q(employee__user=user) | Q(employee__supervisor__user=user))
+    own = Q(employee__user=user)
+    team = Q(employee_id__in=subordinate_employee_ids(user)) & ~Q(status=S.DRAFT)
+    return ExpenseReport.objects.filter(own | team)
 
 
 def submit(report: ExpenseReport, user):
