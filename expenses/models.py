@@ -1,0 +1,217 @@
+import uuid
+from decimal import Decimal
+
+from django.conf import settings
+from django.core.validators import FileExtensionValidator, MinValueValidator
+from django.db import models
+from django.db.models import F, Sum
+from django.utils import timezone
+
+
+# ---------------------------------------------------------------------------
+# Reference data mirrored from NetSuite (read-only in the portal)
+# ---------------------------------------------------------------------------
+class NetSuiteRecord(models.Model):
+    ns_id = models.CharField("NetSuite internal ID", max_length=32, unique=True)
+    name = models.CharField(max_length=255)
+    is_active = models.BooleanField(default=True)
+    last_synced = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        abstract = True
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class Subsidiary(NetSuiteRecord):
+    currency = models.ForeignKey("Currency", null=True, blank=True, on_delete=models.SET_NULL)
+
+    class Meta(NetSuiteRecord.Meta):
+        verbose_name_plural = "subsidiaries"
+
+
+class Department(NetSuiteRecord):
+    pass
+
+
+class NsClass(NetSuiteRecord):
+    class Meta(NetSuiteRecord.Meta):
+        verbose_name = "class"
+        verbose_name_plural = "classes"
+
+
+class Location(NetSuiteRecord):
+    pass
+
+
+class Currency(NetSuiteRecord):
+    symbol = models.CharField(max_length=8)
+
+    class Meta(NetSuiteRecord.Meta):
+        verbose_name_plural = "currencies"
+
+    def __str__(self):
+        return self.symbol
+
+
+class ExpenseCategory(NetSuiteRecord):
+    description = models.CharField(max_length=255, blank=True)
+    requires_receipt = models.BooleanField(
+        default=True, help_text="Portal-side rule: lines in this category must have a receipt attached."
+    )
+
+    class Meta(NetSuiteRecord.Meta):
+        verbose_name_plural = "expense categories"
+
+
+class Employee(NetSuiteRecord):
+    """A NetSuite employee record. Linked to a portal login by email."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="employee"
+    )
+    entity_id = models.CharField(max_length=100, blank=True)
+    email = models.EmailField(blank=True, db_index=True)
+    subsidiary = models.ForeignKey(Subsidiary, null=True, blank=True, on_delete=models.SET_NULL)
+    department = models.ForeignKey(Department, null=True, blank=True, on_delete=models.SET_NULL)
+    ns_class = models.ForeignKey(NsClass, null=True, blank=True, on_delete=models.SET_NULL, verbose_name="class")
+    location = models.ForeignKey(Location, null=True, blank=True, on_delete=models.SET_NULL)
+    supervisor = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="direct_reports"
+    )
+
+    @property
+    def currency(self):
+        return self.subsidiary.currency if self.subsidiary else None
+
+
+# ---------------------------------------------------------------------------
+# Transactions entered in the portal
+# ---------------------------------------------------------------------------
+class ExpenseReport(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        SUBMITTED = "submitted", "Pending approval"
+        REJECTED = "rejected", "Rejected"
+        APPROVED = "approved", "Approved – queued for NetSuite"
+        SYNCED = "synced", "Posted to NetSuite"
+        SYNC_FAILED = "sync_failed", "NetSuite sync failed"
+
+    EDITABLE_STATUSES = {Status.DRAFT, Status.REJECTED}
+
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name="expense_reports")
+    tran_date = models.DateField("date", default=timezone.localdate)
+    purpose = models.CharField("purpose / memo", max_length=999)
+    subsidiary = models.ForeignKey(Subsidiary, null=True, blank=True, on_delete=models.PROTECT)
+    department = models.ForeignKey(Department, null=True, blank=True, on_delete=models.PROTECT)
+    ns_class = models.ForeignKey(NsClass, null=True, blank=True, on_delete=models.PROTECT, verbose_name="class")
+    location = models.ForeignKey(Location, null=True, blank=True, on_delete=models.PROTECT)
+
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT, db_index=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(blank=True)
+
+    # Integration fields
+    external_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    ns_internal_id = models.CharField("NetSuite internal ID", max_length=32, blank=True)
+    ns_tran_id = models.CharField("NetSuite document #", max_length=64, blank=True)
+    sync_attempts = models.PositiveIntegerField(default=0)
+    last_sync_error = models.TextField(blank=True)
+    synced_at = models.DateTimeField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-tran_date", "-id"]
+        permissions = [
+            ("approve_any_expensereport", "Can approve any expense report"),
+            ("sync_expensereport", "Can push expense reports to NetSuite"),
+        ]
+
+    def __str__(self):
+        return f"ER-{self.pk} {self.employee} {self.tran_date}"
+
+    @property
+    def reference(self):
+        return self.ns_tran_id or f"ER-{self.pk:05d}"
+
+    @property
+    def netsuite_external_id(self):
+        return f"{settings.NETSUITE['EXTERNAL_ID_PREFIX']}{self.external_id}"
+
+    @property
+    def is_editable(self):
+        return self.status in self.EDITABLE_STATUSES
+
+    @property
+    def total(self) -> Decimal:
+        result = self.lines.aggregate(t=Sum(F("amount") * F("exchange_rate")))["t"]
+        return (result or Decimal("0")).quantize(Decimal("0.01"))
+
+    @property
+    def currency(self):
+        sub = self.subsidiary or self.employee.subsidiary
+        return sub.currency if sub else None
+
+
+def receipt_upload_to(instance, filename):
+    return f"receipts/{instance.report.external_id}/{uuid.uuid4().hex[:8]}_{filename}"
+
+
+class ExpenseLine(models.Model):
+    report = models.ForeignKey(ExpenseReport, on_delete=models.CASCADE, related_name="lines")
+    expense_date = models.DateField(default=timezone.localdate)
+    category = models.ForeignKey(ExpenseCategory, on_delete=models.PROTECT)
+    amount = models.DecimalField(
+        "amount (foreign)", max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))]
+    )
+    currency = models.ForeignKey(Currency, on_delete=models.PROTECT)
+    exchange_rate = models.DecimalField(
+        max_digits=18, decimal_places=8, default=Decimal("1"), validators=[MinValueValidator(Decimal("0.00000001"))]
+    )
+    memo = models.CharField(max_length=999, blank=True)
+    department = models.ForeignKey(Department, null=True, blank=True, on_delete=models.PROTECT)
+    ns_class = models.ForeignKey(NsClass, null=True, blank=True, on_delete=models.PROTECT, verbose_name="class")
+    location = models.ForeignKey(Location, null=True, blank=True, on_delete=models.PROTECT)
+    receipt = models.FileField(
+        upload_to=receipt_upload_to,
+        blank=True,
+        validators=[FileExtensionValidator(settings.ALLOWED_RECEIPT_EXTENSIONS)],
+    )
+    ns_receipt_file_id = models.CharField(max_length=32, blank=True)
+
+    class Meta:
+        ordering = ["expense_date", "id"]
+
+    def __str__(self):
+        return f"{self.category} {self.amount} {self.currency}"
+
+    @property
+    def base_amount(self) -> Decimal:
+        return (self.amount * self.exchange_rate).quantize(Decimal("0.01"))
+
+
+class SyncLog(models.Model):
+    class Kind(models.TextChoices):
+        PUSH_REPORT = "push_report", "Push expense report"
+        PULL_REFERENCE = "pull_reference", "Pull reference data"
+
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    report = models.ForeignKey(ExpenseReport, null=True, blank=True, on_delete=models.CASCADE, related_name="sync_logs")
+    success = models.BooleanField(default=False)
+    message = models.TextField(blank=True)
+    request_payload = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} {'OK' if self.success else 'FAILED'} {self.created_at:%Y-%m-%d %H:%M}"

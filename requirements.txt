@@ -1,0 +1,8 @@
+Django>=5.2,<5.3
+requests>=2.32
+requests-oauthlib>=2.0
+PyJWT[crypto]>=2.9
+cryptography>=43
+whitenoise>=6.7
+gunicorn>=23 ; sys_platform != "win32"
+# psycopg[binary]>=3.2   # uncomment when DB_ENGINE=postgresql

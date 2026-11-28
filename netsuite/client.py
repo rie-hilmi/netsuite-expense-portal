@@ -1,0 +1,198 @@
+"""
+Thin client over NetSuite REST Web Services (record + SuiteQL) and RESTlets.
+
+Use `get_client()` to obtain the client configured in settings.NETSUITE.
+With AUTH_MODE="mock" a self-contained in-memory fake is returned so the
+portal can be developed and demoed without a NetSuite account.
+"""
+import itertools
+import logging
+import re
+from urllib.parse import quote
+
+import requests
+from django.conf import settings
+
+from .auth import OAuth2ClientCredentials, account_host, token_based_auth
+from .exceptions import NetSuiteError
+
+logger = logging.getLogger("netsuite")
+
+
+class NetSuiteClient:
+    PAGE_SIZE = 1000
+
+    def __init__(self, account_id, auth, timeout=60):
+        host = account_host(account_id)
+        self.rest_base = f"https://{host}.suitetalk.api.netsuite.com/services/rest"
+        self.restlet_base = f"https://{host}.restlets.api.netsuite.com/app/site/hosting/restlet.nl"
+        self.session = requests.Session()
+        self.session.auth = auth
+        self.session.headers.update({"Accept": "application/json", "Content-Type": "application/json"})
+        self.timeout = timeout
+
+    # -- low level ----------------------------------------------------------
+    def _request(self, method, url, **kwargs):
+        kwargs.setdefault("timeout", self.timeout)
+        try:
+            resp = self.session.request(method, url, **kwargs)
+        except requests.RequestException as exc:
+            raise NetSuiteError(f"Could not reach NetSuite: {exc}") from exc
+        if resp.status_code >= 400:
+            raise self._error_from_response(resp)
+        return resp
+
+    @staticmethod
+    def _error_from_response(resp):
+        details = []
+        message = f"NetSuite returned HTTP {resp.status_code}"
+        try:
+            body = resp.json()
+            details = body.get("o:errorDetails", [])
+            if details:
+                message += ": " + "; ".join(d.get("detail", "") for d in details)
+            elif "title" in body:
+                message += f": {body['title']}"
+        except ValueError:
+            message += f": {resp.text[:500]}"
+        return NetSuiteError(message, status_code=resp.status_code, details=details)
+
+    # -- SuiteQL --------------------------------------------------------------
+    def suiteql(self, query: str):
+        """Yield every row of a SuiteQL query, following pagination."""
+        url = f"{self.rest_base}/query/v1/suiteql"
+        for offset in itertools.count(0, self.PAGE_SIZE):
+            resp = self._request(
+                "POST",
+                url,
+                params={"limit": self.PAGE_SIZE, "offset": offset},
+                json={"q": query},
+                headers={"Prefer": "transient"},
+            )
+            data = resp.json()
+            yield from data.get("items", [])
+            if not data.get("hasMore"):
+                break
+
+    # -- Records --------------------------------------------------------------
+    def upsert_record(self, record_type: str, external_id: str, body: dict, replace_sublists=()):
+        """Create or update a record identified by external ID. Returns its internal ID."""
+        url = f"{self.rest_base}/record/v1/{record_type}/eid:{quote(external_id, safe='')}"
+        params = {"replace": ",".join(replace_sublists)} if replace_sublists else None
+        resp = self._request("PUT", url, json=body, params=params)
+        location = resp.headers.get("Location", "")
+        match = re.search(r"/(\d+)$", location)
+        if match:
+            return match.group(1)
+        record = self.get_record(record_type, f"eid:{external_id}", fields=["id"])
+        return str(record["id"])
+
+    def get_record(self, record_type: str, record_id: str, fields=None):
+        url = f"{self.rest_base}/record/v1/{record_type}/{quote(str(record_id), safe=':')}"
+        params = {"fields": ",".join(fields)} if fields else None
+        return self._request("GET", url, params=params).json()
+
+    # -- RESTlet ------------------------------------------------------------
+    def call_restlet(self, script_id: str, deploy_id: str, payload: dict):
+        resp = self._request(
+            "POST", self.restlet_base, params={"script": script_id, "deploy": deploy_id}, json=payload
+        )
+        return resp.json()
+
+
+class MockNetSuiteClient:
+    """In-memory stand-in for NetSuite used in development, demos and tests."""
+
+    REFERENCE = {
+        "currency": [
+            {"id": "1", "name": "US Dollar", "symbol": "USD", "isinactive": "F"},
+            {"id": "2", "name": "Euro", "symbol": "EUR", "isinactive": "F"},
+            {"id": "3", "name": "Indonesian Rupiah", "symbol": "IDR", "isinactive": "F"},
+        ],
+        "subsidiary": [
+            {"id": "1", "name": "Parent Company", "currency": "1", "isinactive": "F"},
+            {"id": "2", "name": "Indonesia Operations", "currency": "3", "isinactive": "F"},
+        ],
+        "department": [
+            {"id": "1", "name": "Sales", "isinactive": "F"},
+            {"id": "2", "name": "Engineering", "isinactive": "F"},
+            {"id": "3", "name": "Finance", "isinactive": "F"},
+        ],
+        "classification": [
+            {"id": "1", "name": "Product A", "isinactive": "F"},
+            {"id": "2", "name": "Services", "isinactive": "F"},
+        ],
+        "location": [
+            {"id": "1", "name": "Headquarters", "isinactive": "F"},
+            {"id": "2", "name": "Jakarta Office", "isinactive": "F"},
+        ],
+        "expensecategory": [
+            {"id": "1", "name": "Airfare", "description": "Flights", "isinactive": "F"},
+            {"id": "2", "name": "Lodging", "description": "Hotels", "isinactive": "F"},
+            {"id": "3", "name": "Meals", "description": "Meals & entertainment", "isinactive": "F"},
+            {"id": "4", "name": "Ground Transport", "description": "Taxi, train, rental car", "isinactive": "F"},
+            {"id": "5", "name": "Mileage", "description": "Personal vehicle mileage", "isinactive": "F"},
+        ],
+        "employee": [
+            {"id": "10", "entityid": "Alex Manager", "firstname": "Alex", "lastname": "Manager",
+             "email": "manager@example.com", "subsidiary": "1", "department": "3", "class": None,
+             "location": "1", "supervisor": None, "isinactive": "F"},
+            {"id": "11", "entityid": "Sam Employee", "firstname": "Sam", "lastname": "Employee",
+             "email": "employee@example.com", "subsidiary": "1", "department": "1", "class": "1",
+             "location": "1", "supervisor": "10", "isinactive": "F"},
+        ],
+    }
+
+    def __init__(self):
+        self.records = {}
+        self.files = []
+        self._ids = itertools.count(1000)
+
+    def suiteql(self, query: str):
+        match = re.search(r"\bFROM\s+(\w+)", query, re.IGNORECASE)
+        table = match.group(1).lower() if match else ""
+        yield from (dict(row) for row in self.REFERENCE.get(table, []))
+
+    def upsert_record(self, record_type, external_id, body, replace_sublists=()):
+        key = (record_type, external_id)
+        existing = self.records.get(key)
+        internal_id = existing["id"] if existing else str(next(self._ids))
+        self.records[key] = {"id": internal_id, "tranId": f"EXP{internal_id}", **body}
+        logger.info("[mock] upserted %s %s -> %s", record_type, external_id, internal_id)
+        return internal_id
+
+    def get_record(self, record_type, record_id, fields=None):
+        for (rtype, ext), rec in self.records.items():
+            if rtype == record_type and (rec["id"] == str(record_id) or f"eid:{ext}" == record_id):
+                return rec
+        raise NetSuiteError("Record not found", status_code=404)
+
+    def call_restlet(self, script_id, deploy_id, payload):
+        file_id = str(next(self._ids))
+        self.files.append({"id": file_id, **{k: v for k, v in payload.items() if k != "contents"}})
+        return {"fileId": file_id}
+
+
+_mock_singleton = None
+
+
+def get_client():
+    cfg = settings.NETSUITE
+    mode = cfg["AUTH_MODE"].lower()
+    if mode == "mock":
+        global _mock_singleton
+        if _mock_singleton is None:
+            _mock_singleton = MockNetSuiteClient()
+        return _mock_singleton
+    if mode == "oauth2":
+        auth = OAuth2ClientCredentials(
+            cfg["ACCOUNT_ID"], cfg["CLIENT_ID"], cfg["CERTIFICATE_ID"], cfg["PRIVATE_KEY_PATH"],
+            algorithm=cfg["JWT_ALGORITHM"], timeout=cfg["TIMEOUT"],
+        )
+    elif mode == "tba":
+        auth = token_based_auth(
+            cfg["ACCOUNT_ID"], cfg["CONSUMER_KEY"], cfg["CONSUMER_SECRET"], cfg["TOKEN_ID"], cfg["TOKEN_SECRET"]
+        )
+    else:
+        raise NetSuiteError(f"Unknown NETSUITE_AUTH_MODE '{mode}' (expected mock, oauth2 or tba)")
+    return NetSuiteClient(cfg["ACCOUNT_ID"], auth, timeout=cfg["TIMEOUT"])

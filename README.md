@@ -1,0 +1,147 @@
+# NetSuite Expense Portal
+
+A Django web app that lets employees enter **Expense Reports** without a
+NetSuite licence. Supervisors approve the reports in the portal, and approved
+reports are posted to NetSuite as native `expenseReport` transactions through
+SuiteTalk REST Web Services.
+
+```
+ Employee ──enter + receipts──▶ Portal ──approve──▶ Supervisor
+                                  │
+     NetSuite ◀── PUT expenseReport (upsert by externalId) ── on approval / cron
+     NetSuite ──▶ SuiteQL: employees, categories, currencies, subsidiaries,
+                  departments, classes, locations ──▶ Portal
+     NetSuite ◀── RESTlet: receipt files → File Cabinet, attached to the report
+```
+
+## Features
+
+* Employees log in with a normal portal account, which is linked to their NetSuite
+  employee record by email address.
+* Expense reports with multiple lines: category, date, foreign currency and exchange
+  rate, department/class/location, and a receipt upload (PDF/PNG/JPG).
+* Workflow: **Draft → Pending approval → Approved → Posted to NetSuite**. The approver
+  can also reject a report with a reason, and the employee can then fix it and
+  resubmit.
+  * The NetSuite **supervisor** of the employee approves. Users with
+    `approve_any_expensereport` (the *Finance* group) can approve any report.
+  * Nobody can approve their own report.
+  * Expense categories can require a receipt (`requires_receipt`, managed in the admin).
+* Integration:
+  * The push is **idempotent**. It uses `PUT /record/v1/expenseReport/eid:<externalId>`
+    with `replace=expense`, so a retry never creates a duplicate.
+  * The NetSuite document number and internal ID are stored back on the portal report.
+  * Failures are stored on the report and in the `SyncLog`. The *NetSuite integration*
+    page lists failed and queued reports, and Finance can re-send a report with one click.
+  * Reference data is pulled with SuiteQL, with pagination.
+  * Supports **OAuth 2.0 client credentials (M2M)**, which is recommended, or
+    **Token-Based Auth**.
+  * **Mock mode** lets you develop and demo without a NetSuite account.
+
+## Quick start (mock mode)
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+python manage.py migrate
+python manage.py load_demo_data      # demo users + fake NetSuite reference data
+python manage.py createsuperuser     # optional, for /admin
+python manage.py runserver
+```
+
+Log in as `employee` / `demo1234`, create and submit a report, then log in as
+`manager` / `demo1234` to approve it. The *finance* user sees the integration
+page.
+
+Run the tests with `python manage.py test`.
+
+## Connecting to NetSuite
+
+### 1. NetSuite setup
+1. Go to **Setup → Company → Enable Features → SuiteCloud** and enable *REST Web
+   Services*, *SuiteScript* (for receipts), and *OAuth 2.0* or *Token-Based Authentication*.
+2. Create an **integration record** with *Client Credentials (M2M)* checked
+   (or *TBA* for token-based auth). Note the client ID.
+3. Create a role for the integration. Least privilege:
+   * Transactions: *Expense Report* – Full
+   * Lists: *Employees*, *Expense Categories*, *Currency*, *Subsidiaries*, *Departments*,
+     *Classes*, *Locations* – View
+   * Lists: *Documents and Files* – Create (only for receipts)
+   * Setup: *REST Web Services*, *Log in using OAuth 2.0 Access Tokens*
+     (or *User Access Tokens* for TBA)
+   * Reports: *SuiteAnalytics Workbook* (needed for SuiteQL)
+4. **OAuth 2.0 M2M:** generate a key pair, then upload the certificate under
+   *Setup → Integration → OAuth 2.0 Client Credentials (M2M) Setup* for the
+   integration and role.
+   ```bash
+   openssl req -new -x509 -newkey rsa:3072 -keyout netsuite_private_key.pem \
+     -sigopt rsa_padding_mode:pss -sha256 -sigopt rsa_pss_saltlen:64 -out public.pem -nodes -days 730
+   ```
+   Put the certificate ID, client ID and key path in `.env`, and set
+   `NETSUITE_AUTH_MODE=oauth2`.
+   **TBA:** create an access token for the integration, user and role, put the four
+   keys in `.env`, and set `NETSUITE_AUTH_MODE=tba`.
+5. **Receipts (optional):** upload `netsuite_scripts/customscript_exp_portal_receipt_rl.js`
+   as a RESTlet script.
+   * Add an Integer parameter `custscript_exp_portal_folder` that holds the File Cabinet
+     folder ID for receipts.
+   * Deploy it for the integration role.
+   * Set `NETSUITE_RECEIPT_RESTLET_SCRIPT_ID` and `NETSUITE_RECEIPT_RESTLET_DEPLOY_ID`.
+
+### 2. Portal setup
+```bash
+python manage.py sync_netsuite_reference   # pull employees, categories, etc.
+```
+* Create portal users (in `/admin`, or through your SSO) whose **email matches the
+  NetSuite employee email**. Running `sync_netsuite_reference` again links them.
+* Add Finance staff to the *Finance* group. `load_demo_data` creates this group;
+  in production, create it in the admin with the `approve_any_expensereport` and
+  `sync_expensereport` permissions.
+
+### 3. Scheduling
+If `NETSUITE_SYNC_ON_APPROVE=true`, a report is posted as soon as it is approved.
+Either way, schedule the retry job and the reference data refresh:
+
+```cron
+*/15 * * * *  cd /srv/expense-portal && .venv/bin/python manage.py push_expense_reports
+0 2 * * *     cd /srv/expense-portal && .venv/bin/python manage.py sync_netsuite_reference
+```
+
+## Field mapping (portal → NetSuite `expenseReport`)
+
+| Portal | NetSuite |
+|---|---|
+| Employee | `entity` |
+| Date | `tranDate` |
+| Purpose | `memo` |
+| Subsidiary / Department / Class / Location | `subsidiary` / `department` / `class` / `location` |
+| Report UUID | external ID (`EXPPORTAL-<uuid>`) |
+| Approval in portal | `supervisorApproval = true` (configurable) |
+| Line date / category | `expense.items[].expenseDate` / `category` |
+| Line currency / amount / rate | `currency` / `foreignAmount` / `exchangeRate`, and `amount` = foreign × rate |
+| Line memo and segments | `memo`, `department`, `class`, `location` (fall back to header values) |
+| Receipt | File Cabinet file attached to the transaction (RESTlet) |
+
+Accounting approval stays in NetSuite. Finance reviews the posted reports there
+before they become payable.
+
+## Project layout
+
+```
+config/              Django settings & URLs
+expenses/            models, approval workflow (services.py), views, forms, templates, tests
+netsuite/            auth.py (OAuth2/TBA), client.py (REST + SuiteQL + mock), sync.py (mapping, push, pull)
+netsuite_scripts/    SuiteScript 2.1 RESTlet for receipt upload
+static/vendor/       Bootstrap 5 + icons (bundled, no CDN required)
+```
+
+## Production notes
+
+* Set `DJANGO_DEBUG=false`, a strong `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS` and
+  `DJANGO_CSRF_TRUSTED_ORIGINS`.
+* Run `collectstatic`. Static files are served by WhiteNoise.
+* Use PostgreSQL (`DB_ENGINE=postgresql`).
+* Serve with `gunicorn config.wsgi` behind HTTPS.
+* Store receipts (`MEDIA_ROOT`) on persistent or object storage, and keep the
+  private key / tokens out of the repository.

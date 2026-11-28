@@ -1,0 +1,20 @@
+from django.urls import path
+
+from . import views
+
+app_name = "expenses"
+
+urlpatterns = [
+    path("", views.report_list, name="report_list"),
+    path("reports/new/", views.report_edit, name="report_create"),
+    path("reports/<int:pk>/", views.report_detail, name="report_detail"),
+    path("reports/<int:pk>/edit/", views.report_edit, name="report_edit"),
+    path("reports/<int:pk>/submit/", views.report_submit, name="report_submit"),
+    path("reports/<int:pk>/delete/", views.report_delete, name="report_delete"),
+    path("reports/<int:pk>/approve/", views.report_approve, name="report_approve"),
+    path("reports/<int:pk>/reject/", views.report_reject, name="report_reject"),
+    path("reports/<int:pk>/sync/", views.report_sync, name="report_sync"),
+    path("approvals/", views.approval_list, name="approval_list"),
+    path("integration/", views.integration, name="integration"),
+    path("receipts/<int:line_id>/", views.receipt_download, name="receipt_download"),
+]

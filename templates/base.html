@@ -1,0 +1,53 @@
+{% load static %}<!doctype html>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Expense Portal{% endblock %}</title>
+  <link href="{% static 'vendor/bootstrap/bootstrap.min.css' %}" rel="stylesheet">
+  <link href="{% static 'vendor/bootstrap-icons/bootstrap-icons.min.css' %}" rel="stylesheet">
+  <style>
+    body { background: #f4f6f9; }
+    .navbar-brand i { color: #f2a900; }
+    .table td, .table th { vertical-align: middle; }
+    .line-card .form-label { font-size: .8rem; margin-bottom: .15rem; color: #555; }
+    .status-badge { font-size: .75rem; }
+  </style>
+</head>
+<body>
+<nav class="navbar navbar-expand-md navbar-dark bg-dark mb-4">
+  <div class="container">
+    <a class="navbar-brand" href="{% url 'expenses:report_list' %}"><i class="bi bi-receipt"></i> Expense Portal</a>
+    {% if user.is_authenticated %}
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#nav"><span class="navbar-toggler-icon"></span></button>
+    <div class="collapse navbar-collapse" id="nav">
+      <ul class="navbar-nav me-auto">
+        <li class="nav-item"><a class="nav-link" href="{% url 'expenses:report_list' %}">My reports</a></li>
+        <li class="nav-item"><a class="nav-link" href="{% url 'expenses:approval_list' %}">Approvals
+          {% if approval_count %}<span class="badge bg-warning text-dark">{{ approval_count }}</span>{% endif %}</a></li>
+        {% if perms.expenses.sync_expensereport %}
+        <li class="nav-item"><a class="nav-link" href="{% url 'expenses:integration' %}">NetSuite integration</a></li>
+        {% endif %}
+        {% if user.is_staff %}<li class="nav-item"><a class="nav-link" href="{% url 'admin:index' %}">Admin</a></li>{% endif %}
+      </ul>
+      <span class="navbar-text me-3 small">
+        {% if netsuite_mode == "mock" %}<span class="badge bg-secondary">NetSuite: mock mode</span>{% endif %}
+        {{ user.employee.name|default:user.username }}
+      </span>
+      <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="btn btn-outline-light btn-sm">Log out</button></form>
+    </div>
+    {% endif %}
+  </div>
+</nav>
+<main class="container pb-5">
+  {% for message in messages %}
+  <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show">
+    {{ message }}<button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+  </div>
+  {% endfor %}
+  {% block content %}{% endblock %}
+</main>
+<script src="{% static 'vendor/bootstrap/bootstrap.bundle.min.js' %}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

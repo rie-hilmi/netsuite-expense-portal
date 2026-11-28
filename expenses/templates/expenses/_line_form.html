@@ -1,0 +1,22 @@
+<div class="card line-card mb-2 {% if line.errors %}border-danger{% endif %}" data-line>
+  <div class="card-body py-2">
+    {{ line.id }}
+    {% if line.non_field_errors %}<div class="text-danger small">{{ line.non_field_errors }}</div>{% endif %}
+    <div class="row g-2">
+      <div class="col-6 col-md-2"><label class="form-label">Date</label>{{ line.expense_date }}</div>
+      <div class="col-6 col-md-3"><label class="form-label">Category</label>{{ line.category }}{{ line.category.errors }}</div>
+      <div class="col-12 col-md-3"><label class="form-label">Description</label>{{ line.memo }}</div>
+      <div class="col-4 col-md-1"><label class="form-label">Currency</label>{{ line.currency }}</div>
+      <div class="col-4 col-md-2"><label class="form-label">Amount</label>{{ line.amount }}<div class="text-danger small">{{ line.amount.errors|striptags }}</div></div>
+      <div class="col-4 col-md-1"><label class="form-label">Rate</label>{{ line.exchange_rate }}</div>
+      <div class="col-6 col-md-2"><label class="form-label">Department</label>{{ line.department }}</div>
+      <div class="col-6 col-md-2"><label class="form-label">Class</label>{{ line.ns_class }}</div>
+      <div class="col-6 col-md-2"><label class="form-label">Location</label>{{ line.location }}</div>
+      <div class="col-12 col-md-5"><label class="form-label">Receipt</label>{{ line.receipt }}<div class="text-danger small">{{ line.receipt.errors|striptags }}</div></div>
+      <div class="col-6 col-md-1 d-flex align-items-end">
+        {% if line.instance.pk %}<div class="form-check"><label class="form-check-label small">{{ line.DELETE }} Remove</label></div>
+        {% else %}<button type="button" class="btn btn-sm btn-outline-danger" data-remove><i class="bi bi-trash"></i></button>{% endif %}
+      </div>
+    </div>
+  </div>
+</div>

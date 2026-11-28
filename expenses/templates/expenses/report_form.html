@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="h3 mb-3">{% if report.pk %}Edit {{ report.reference }}{% else %}New expense report{% endif %}</h1>
+{% if report.rejection_reason %}<div class="alert alert-danger"><strong>Returned by approver:</strong> {{ report.rejection_reason }}</div>{% endif %}
+<form method="post" enctype="multipart/form-data" novalidate>{% csrf_token %}
+  <div class="card shadow-sm mb-3"><div class="card-body">
+    {{ form.non_field_errors }}
+    <div class="row g-3">
+      <div class="col-md-2"><label class="form-label">Date</label>{{ form.tran_date }}{{ form.tran_date.errors }}</div>
+      <div class="col-md-10"><label class="form-label">Purpose</label>{{ form.purpose }}<div class="text-danger small">{{ form.purpose.errors|striptags }}</div></div>
+      <div class="col-md-4"><label class="form-label">Department</label>{{ form.department }}</div>
+      <div class="col-md-4"><label class="form-label">Class</label>{{ form.ns_class }}</div>
+      <div class="col-md-4"><label class="form-label">Location</label>{{ form.location }}</div>
+    </div>
+    <div class="small text-muted mt-2">Employee: {{ report.employee.name }} · Subsidiary: {{ report.subsidiary|default:"–" }}</div>
+  </div></div>
+
+  <h2 class="h5">Expenses</h2>
+  {{ formset.management_form }}
+  {% if formset.non_form_errors %}<div class="alert alert-danger">{{ formset.non_form_errors }}</div>{% endif %}
+  <div id="lines">{% for line in formset %}{% include "expenses/_line_form.html" %}{% endfor %}</div>
+  <template id="empty-line">{% with line=formset.empty_form %}{% include "expenses/_line_form.html" %}{% endwith %}</template>
+  <button type="button" class="btn btn-outline-primary btn-sm mb-4" id="add-line"><i class="bi bi-plus"></i> Add expense line</button>
+
+  <div class="d-flex gap-2">
+    <button name="save" class="btn btn-secondary">Save draft</button>
+    <button name="submit" class="btn btn-primary">Save &amp; submit for approval</button>
+    <a href="{% if report.pk %}{% url 'expenses:report_detail' report.pk %}{% else %}{% url 'expenses:report_list' %}{% endif %}" class="btn btn-link">Cancel</a>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const total = document.getElementById('id_lines-TOTAL_FORMS');
+  const lines = document.getElementById('lines');
+  document.getElementById('add-line').addEventListener('click', () => {
+    const html = document.getElementById('empty-line').innerHTML.replace(/__prefix__/g, total.value);
+    lines.insertAdjacentHTML('beforeend', html);
+    total.value = Number(total.value) + 1;
+  });
+  lines.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-remove]');
+    if (!btn) return;
+    // Blank the unsaved row so the formset ignores it (unchanged extra forms are skipped).
+    const card = btn.closest('[data-line]');
+    card.querySelectorAll('input:not([type=hidden]), select').forEach(el => { el.value = ''; });
+    card.style.display = 'none';
+  });
+})();
+</script>
+{% endblock %}
