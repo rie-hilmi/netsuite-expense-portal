@@ -26,6 +26,8 @@ SuiteTalk REST Web Services.
 * **Exchange rates from NetSuite** are filled in for each line's currency and date.
 * **Expense policy checks:** receipts, dates, closed NetSuite periods, category limits,
   rate deviations and possible duplicates.
+* **Phone-friendly receipts:** HEIC photos are converted, photos are shrunk and stripped
+  of GPS and other metadata, and an optional ClamAV malware scan runs on every upload.
 * Expense reports entered in a **NetSuite-style Expenses sublist**: an inline-editable
   grid with line numbers, a running total, and Add / Copy previous / Remove buttons.
   Pressing Enter on the last line adds another. Each line has a date, category, memo,
@@ -125,6 +127,26 @@ python manage.py sync_netsuite_reference   # pull employees, categories, etc.
 * Add Finance staff to the *Finance* group. `load_demo_data` creates this group;
   in production, create it in the admin with the `approve_any_expensereport` and
   `sync_expensereport` permissions.
+
+### Receipts from phones
+Every upload, from the web form or the API, goes through `expenses/receipts.py`:
+
+* **Content check:** the file must really be a PDF or an image, whatever its name says.
+  Executables renamed to `.jpg`, broken files, and images over 50 megapixels
+  (decompression bombs) are refused.
+* **Format conversion:** iPhone **HEIC/HEIF** and **WebP** photos are converted to
+  JPEG, so NetSuite only ever receives PDF, JPG or PNG.
+* **Resizing:** photos are shrunk to at most 2000 px on the longest side (JPEG quality
+  85). A 12-megapixel phone photo typically becomes 0.1–0.5 MB.
+* **Metadata removal:** photos are turned upright first, then **all metadata is
+  removed, including GPS location** and camera details.
+* **File names:** names are cleaned, and the original name is kept for display
+  (`IMG_0042.jpg`).
+* **Malware scan (optional):** set `CLAMAV_HOST` (and `CLAMAV_PORT`, default 3310) to
+  scan every receipt with a ClamAV daemon, for example the `clamav/clamav` container
+  next to the worker. While the scanner is unreachable, uploads are refused; set
+  `CLAMAV_FAIL_CLOSED=false` to accept them instead.
+* **Phones:** on the web, the file picker offers the camera.
 
 ### Expense policy
 The checks live in `expenses/policy.py` and are shared by the web pages, the API and

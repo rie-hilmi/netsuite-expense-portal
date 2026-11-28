@@ -317,16 +317,17 @@ class RejectSerializer(serializers.Serializer):
 
 
 class ReceiptUploadSerializer(serializers.Serializer):
-    file = serializers.FileField(help_text="PDF, PNG or JPG")
+    file = serializers.FileField(help_text="PDF, JPG, PNG, HEIC/HEIF or WebP. Photos are converted to JPEG, "
+                                           "resized to 2000 px and stripped of metadata (incl. GPS).")
 
     def validate_file(self, f):
-        ext = f.name.rsplit(".", 1)[-1].lower() if "." in f.name else ""
-        if ext not in settings.ALLOWED_RECEIPT_EXTENSIONS:
-            raise serializers.ValidationError(
-                f"Unsupported file type. Allowed: {', '.join(settings.ALLOWED_RECEIPT_EXTENSIONS)}.")
-        if f.size > settings.MAX_RECEIPT_SIZE_MB * 1024 * 1024:
-            raise serializers.ValidationError(f"Receipt must be smaller than {settings.MAX_RECEIPT_SIZE_MB} MB.")
-        return f
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        from expenses.receipts import process_receipt
+        try:
+            return process_receipt(f)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages)
 
 
 class SyncLogSerializer(serializers.ModelSerializer):

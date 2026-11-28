@@ -9,7 +9,7 @@
   <td>{{ line.exchange_rate }}<div class="rate-hint" data-rate-hint></div>{% if line.exchange_rate.errors %}<div class="cell-err">{{ line.exchange_rate.errors|striptags }}</div>{% endif %}</td>
   <td class="num" data-base>0.00</td>
   <td class="receipt-cell">
-    <input type="file" name="{{ line.receipt.html_name }}" id="{{ line.receipt.id_for_label }}" accept=".pdf,.png,.jpg,.jpeg" class="sr-only" data-file>
+    <input type="file" name="{{ line.receipt.html_name }}" id="{{ line.receipt.id_for_label }}" accept="image/*,.pdf,.heic,.heif" class="sr-only" data-file>
     <label for="{{ line.receipt.id_for_label }}" class="sublist-btn attach" title="Attach receipt"><i class="bi bi-paperclip"></i></label>
     <span class="file-name" data-file-name>{% if line.instance.receipt %}<a href="{% url 'expenses:receipt_download' line.instance.pk %}" target="_blank" title="{{ line.instance.receipt_filename }}">{{ line.instance.receipt_filename }}</a>{% else %}<span class="text-slate-400">None</span>{% endif %}</span>
     {% if line.receipt.errors %}<div class="cell-err">{{ line.receipt.errors|striptags }}</div>{% endif %}

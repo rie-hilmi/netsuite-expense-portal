@@ -45,7 +45,7 @@ class ExpenseLineForm(StyledFieldsMixin, forms.ModelForm):
             "expense_date": forms.DateInput(attrs={"type": "date"}),
             "amount": forms.NumberInput(attrs={"step": "0.01", "min": "0.01"}),
             "exchange_rate": forms.NumberInput(attrs={"step": "any", "min": "0"}),
-            "receipt": forms.ClearableFileInput(attrs={"accept": ".pdf,.png,.jpg,.jpeg"}),
+            "receipt": forms.ClearableFileInput(attrs={"accept": "image/*,.pdf,.heic,.heif"}),
         }
 
     def __init__(self, *args, default_currency=None, **kwargs):
@@ -59,10 +59,13 @@ class ExpenseLineForm(StyledFieldsMixin, forms.ModelForm):
         self._style()
 
     def clean_receipt(self):
+        from django.core.files.uploadedfile import UploadedFile
+
+        from .receipts import process_receipt
+
         receipt = self.cleaned_data.get("receipt")
-        limit = settings.MAX_RECEIPT_SIZE_MB * 1024 * 1024
-        if receipt and hasattr(receipt, "size") and receipt.size > limit:
-            raise forms.ValidationError(f"Receipt must be smaller than {settings.MAX_RECEIPT_SIZE_MB} MB.")
+        if isinstance(receipt, UploadedFile):  # a new upload (not the file already stored)
+            return process_receipt(receipt)
         return receipt
 
 

@@ -167,7 +167,13 @@ LOGOUT_REDIRECT_URL = "login"
 
 # Receipt upload limits
 MAX_RECEIPT_SIZE_MB = int(os.environ.get("MAX_RECEIPT_SIZE_MB", "10"))
-ALLOWED_RECEIPT_EXTENSIONS = ["pdf", "png", "jpg", "jpeg"]
+# Accepted uploads. HEIC/HEIF/WebP photos are converted to JPEG, so NetSuite only ever
+# receives PDF, PNG or JPG (see expenses/receipts.py).
+ALLOWED_RECEIPT_EXTENSIONS = ["pdf", "png", "jpg", "jpeg", "heic", "heif", "webp"]
+# Optional ClamAV (clamd) malware scan of every receipt
+CLAMAV_HOST = os.environ.get("CLAMAV_HOST", "")
+CLAMAV_PORT = int(os.environ.get("CLAMAV_PORT", "3310"))
+CLAMAV_FAIL_CLOSED = env_bool("CLAMAV_FAIL_CLOSED", True)  # reject uploads while the scanner is down
 DATA_UPLOAD_MAX_MEMORY_SIZE = MAX_RECEIPT_SIZE_MB * 1024 * 1024
 
 # ---------------------------------------------------------------------------

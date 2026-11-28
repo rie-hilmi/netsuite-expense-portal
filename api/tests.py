@@ -548,3 +548,25 @@ class PolicyAPITests(APIBase):
         self.assertIn("in the future", str(resp.data))
         listing = self.client_for(self.sam).get(f"{API}/reports/").data["results"][0]
         self.assertNotIn("policy", listing)                     # detail only
+
+
+class ReceiptUploadAPITests(APIBase):
+    def test_heic_from_phone(self):
+        import io
+
+        import pillow_heif  # noqa: F401
+        from PIL import Image
+        data = self.create_report()
+        buf = io.BytesIO()
+        Image.new("RGB", (2400, 1800), (10, 120, 200)).save(buf, "HEIF")
+        url = f"{API}/reports/{data['id']}/lines/{data['lines'][0]['id']}/receipt/"
+        resp = self.client_for(self.sam).post(url, {"file": SimpleUploadedFile("IMG_7781.HEIC", buf.getvalue())},
+                                              format="multipart")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["receipt"]["filename"], "IMG_7781.jpg")
+        stored = ExpenseLine.objects.get(pk=data["lines"][0]["id"]).receipt
+        self.assertEqual(Image.open(stored.open("rb")).size, (2000, 1500))
+        stored.delete()
+        resp = self.client_for(self.sam).post(url, {"file": SimpleUploadedFile("x.jpg", b"not an image")},
+                                              format="multipart")
+        self.assertEqual(resp.status_code, 400)
