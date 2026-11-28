@@ -500,6 +500,31 @@ npm run build:css      # or: npm run watch:css while developing
 Commit the updated `static/css/app.css`. Tailwind only generates classes it finds in
 `templates/`, `expenses/templates/` and `expenses/forms.py`.
 
+## Dependencies and CI
+* **Python:** `requirements.in` lists the direct dependencies. `requirements.txt` is
+  the generated **lock file**, with exact versions and SHA-256 hashes for all 44
+  packages. It is what Docker, CI and deployments install (`pip install
+  --require-hashes -r requirements.txt`). To add or upgrade a package:
+  ```bash
+  pip install pip-tools
+  # edit requirements.in, then:
+  pip-compile --generate-hashes --allow-unsafe --strip-extras --output-file=requirements.txt requirements.in
+  ```
+* **Node (CSS build only):** `package-lock.json` pins Tailwind. Use `npm ci`.
+* **CI** (`.github/workflows/ci.yml`, on every push to `main` and every pull request):
+
+  | Job | Checks |
+  |---|---|
+  | Tests (PostgreSQL) | full test suite on PostgreSQL 16; no missing migrations; `check --deploy` with production settings; valid OpenAPI schema |
+  | Lock file | `requirements.txt` matches `requirements.in` |
+  | CSS | `static/css/app.css` was rebuilt after template changes |
+  | Docker | the production image builds |
+* **Dependabot** (`.github/dependabot.yml`) opens update pull requests:
+  * weekly for Python packages and the Docker base image;
+  * monthly for npm and GitHub Actions.
+
+  CI runs on each pull request, so a green one is safe to merge.
+
 ## Deployment
 The app ships as one Docker image with four roles: `web` (gunicorn), `worker`
 (background jobs), `release` (migrations and schedules, run once per deploy) and

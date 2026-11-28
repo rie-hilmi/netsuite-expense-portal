@@ -9,12 +9,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+RUN pip install --require-hashes -r requirements.txt
 
 COPY . .
 
 # Static files are collected at build time and served by WhiteNoise.
-RUN DJANGO_DEBUG=false DJANGO_SECRET_KEY=build-only-not-used-at-runtime-0123456789abcdef \
+RUN DJANGO_DEBUG=false DJANGO_SECRET_KEY=build-only-not-used-at-runtime-0123456789abcdefghijklmnopqrstuv \
     python manage.py collectstatic --noinput \
  && useradd --create-home --uid 10001 app \
  && mkdir -p /app/media && chown -R app:app /app/media

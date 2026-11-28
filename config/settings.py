@@ -31,7 +31,7 @@ def env_bool(name: str, default: bool = False) -> bool:
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-insecure-change-me")
 DEBUG = env_bool("DJANGO_DEBUG", True)
-if not DEBUG and (SECRET_KEY == "dev-insecure-change-me" or len(SECRET_KEY) < 40):
+if not DEBUG and (SECRET_KEY == "dev-insecure-change-me" or len(SECRET_KEY) < 50):
     from django.core.exceptions import ImproperlyConfigured
 
     raise ImproperlyConfigured("Set DJANGO_SECRET_KEY to a long random value when DJANGO_DEBUG is false.")
@@ -360,6 +360,11 @@ if not DEBUG:
     SECURE_HSTS_PRELOAD = env_bool("DJANGO_HSTS_PRELOAD", False)
     SECURE_REFERRER_POLICY = "same-origin"
     X_FRAME_OPTIONS = "DENY"
+
+# Deliberate defaults: HSTS for subdomains and browser preloading are per-domain decisions
+# (see DJANGO_HSTS_INCLUDE_SUBDOMAINS / DJANGO_HSTS_PRELOAD), so `check --deploy` doesn't flag them.
+SILENCED_SYSTEM_CHECKS = [c for c in os.environ.get(
+    "DJANGO_SILENCED_CHECKS", "security.W005,security.W021").split(",") if c]
 
 # Error monitoring (optional): set SENTRY_DSN. Personal data is not sent.
 if os.environ.get("SENTRY_DSN"):

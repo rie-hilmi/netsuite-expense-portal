@@ -1,0 +1,22 @@
+# Direct dependencies (ranges). Edit this file, then regenerate the pinned lock file:
+#   pip-compile --generate-hashes --allow-unsafe --output-file=requirements.txt requirements.in
+# requirements.txt (exact versions + hashes) is what Docker, CI and deployments install.
+Django>=5.2,<5.3
+requests>=2.32
+requests-oauthlib>=2.0
+PyJWT[crypto]>=2.9
+cryptography>=43
+whitenoise>=6.7
+gunicorn>=23 ; sys_platform != "win32"
+djangorestframework>=3.15
+djangorestframework-simplejwt>=5.3
+drf-spectacular>=0.28
+drf-spectacular-sidecar>=2024.11
+dj-database-url>=2.2
+psycopg[binary]>=3.2
+django-storages[s3]>=1.14
+sentry-sdk>=2.0
+django-q2>=1.7
+django-simple-history>=3.7
+Pillow>=11.0
+pillow-heif>=0.20
