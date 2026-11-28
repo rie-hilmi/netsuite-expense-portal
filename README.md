@@ -462,6 +462,18 @@ call the same `expenses/services.py`.
 | `GET/POST/DELETE /reports/{id}/lines/{line_id}/receipt/` | Download, upload (multipart field `file`) or remove a receipt photo or PDF |
 | `GET /integration/sync-logs/`, `POST /integration/refresh-reference-data/` | Finance only |
 
+* **Safe retries (`Idempotency-Key`):** for every POST, PUT, PATCH or DELETE on
+  reports, lines, receipts and delegations, the app can send an `Idempotency-Key`
+  header. Use a new UUID for each user action and **the same value when retrying that
+  action**, for example after a timeout on a bad connection.
+  * **Retry after the first request finished:** returns the original response with
+    `Idempotent-Replayed: true`. Nothing is created or submitted twice.
+  * **Retry while the first request is still running:** `409`. Wait and retry.
+  * **Same key with a different request:** `422`.
+  * **Server error (5xx) or 429:** nothing is stored, so the retry runs for real.
+    Validation errors (4xx) are replayed as they were.
+  * Keys belong to one user and expire after `IDEMPOTENCY_KEY_TTL_HOURS` (default 24).
+    The header is optional.
 * **Permissions on reports:** every report includes a `permissions` object
   (`can_edit`, `can_submit`, `can_delete`, `can_approve`, `can_sync`), so the app can
   show or hide buttons without copying the rules.

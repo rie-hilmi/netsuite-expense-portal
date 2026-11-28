@@ -627,3 +627,98 @@ class AuditTrailTests(APIBase):
         resp = web.get(f"/reports/{data['id']}/")
         self.assertContains(resp, "History (")
         self.assertContains(resp, "Purpose / memo:")
+
+
+class IdempotencyTests(APIBase):
+    def post(self, client, url, data=None, key="k-1", **kw):
+        return client.post(url, data, HTTP_IDEMPOTENCY_KEY=key, **kw)
+
+    def test_retried_create_runs_once(self):
+        sam = self.client_for(self.sam)
+        first = self.post(sam, f"{API}/reports/", self.report_payload(), format="json")
+        second = self.post(sam, f"{API}/reports/", self.report_payload(), format="json")
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual((second.status_code, second.data["id"]), (201, first.data["id"]))
+        self.assertEqual(second["Idempotent-Replayed"], "true")
+        self.assertNotIn("Idempotent-Replayed", first)
+        self.assertEqual(ExpenseReport.objects.count(), 1)
+        # key order in JSON doesn't matter
+        payload = dict(reversed(list(self.report_payload().items())))
+        self.assertEqual(self.post(sam, f"{API}/reports/", payload, format="json").data["id"], first.data["id"])
+
+    def test_retried_action_returns_original_answer(self):
+        sam = self.client_for(self.sam)
+        rid = self.create_report()["id"]
+        first = self.post(sam, f"{API}/reports/{rid}/submit/", key="submit-1")
+        again = self.post(sam, f"{API}/reports/{rid}/submit/", key="submit-1")
+        self.assertEqual((first.status_code, again.status_code), (200, 200))   # not "only Draft reports…"
+        self.assertEqual(again.data["status"], "pending_approval")
+        fresh = self.post(sam, f"{API}/reports/{rid}/submit/", key="submit-2")  # a genuinely new attempt
+        self.assertEqual(fresh.status_code, 400)
+
+    def test_key_reused_for_different_request(self):
+        sam = self.client_for(self.sam)
+        self.post(sam, f"{API}/reports/", self.report_payload(), format="json")
+        resp = self.post(sam, f"{API}/reports/", self.report_payload(purpose="Other"), format="json")
+        self.assertEqual(resp.status_code, 422)
+        self.assertEqual(ExpenseReport.objects.count(), 1)
+
+    def test_in_flight_and_other_users(self):
+        import hashlib
+        import json
+
+        from expenses.models import IdempotencyKey
+        body = json.dumps(self.report_payload(), sort_keys=True, separators=(",", ":"))
+        fingerprint = hashlib.sha256(f"POST {API}/reports/".encode() + body.encode()).hexdigest()
+        IdempotencyKey.objects.create(user=self.sam, key="busy", method="POST", path=f"{API}/reports/",
+                                      fingerprint=fingerprint)          # first attempt still running
+        sam = self.client_for(self.sam)
+        self.assertEqual(self.post(sam, f"{API}/reports/", self.report_payload(), format="json",
+                                   key="busy").status_code, 409)
+        self.assertEqual(ExpenseReport.objects.count(), 0)
+        # the same key from another user is a different key
+        rina_payload = self.report_payload(employee=self.rina_emp.pk)
+        self.assertEqual(self.post(self.client_for(self.rina), f"{API}/reports/", rina_payload, format="json",
+                                   key="busy").status_code, 201)
+
+    def test_errors_4xx_replayed_5xx_retryable(self):
+        from unittest import mock
+        from netsuite.exceptions import NetSuiteError
+        from expenses.models import IdempotencyKey
+        sam = self.client_for(self.sam)
+        bad = self.report_payload(purpose="")
+        self.assertEqual(self.post(sam, f"{API}/reports/", bad, format="json", key="v").status_code, 400)
+        replay = self.post(sam, f"{API}/reports/", bad, format="json", key="v")
+        self.assertEqual((replay.status_code, replay["Idempotent-Replayed"]), (400, "true"))
+
+        fin = User.objects.create_user("fin", "fin@example.com", "pw")
+        fin.user_permissions.add(Permission.objects.get(codename="sync_expensereport"))
+        fin_client = self.client_for(User.objects.get(pk=fin.pk))
+        rid = self.create_report()["id"]
+        ExpenseReport.objects.filter(pk=rid).update(status="approved")
+        with mock.patch("api.views.push_expense_report", side_effect=NetSuiteError("down")):
+            self.assertEqual(self.post(fin_client, f"{API}/reports/{rid}/sync/", key="s").status_code, 502)
+        self.assertFalse(IdempotencyKey.objects.filter(key="s").exists())   # not stored
+        self.assertEqual(self.post(fin_client, f"{API}/reports/{rid}/sync/", key="s").data["sync_status"], "sent")
+
+    def test_upload_retry_and_expiry_and_validation(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from expenses.models import IdempotencyKey
+        sam = self.client_for(self.sam)
+        data = self.create_report()
+        url = f"{API}/reports/{data['id']}/lines/{data['lines'][0]['id']}/receipt/"
+        first = self.post(sam, url, {"file": SimpleUploadedFile("a.pdf", b"%PDF-1.4 a")}, format="multipart", key="u")
+        again = self.post(sam, url, {"file": SimpleUploadedFile("a.pdf", b"%PDF-1.4 a")}, format="multipart", key="u")
+        self.assertEqual((first.status_code, again.status_code, again["Idempotent-Replayed"]), (201, 201, "true"))
+        self.assertEqual(again.data["receipt"]["filename"], first.data["receipt"]["filename"])
+        ExpenseLine.objects.get(pk=data["lines"][0]["id"]).receipt.delete()
+
+        IdempotencyKey.objects.filter(key="u").update(created_at=timezone.now() - timedelta(hours=25))
+        third = self.post(sam, url, {"file": SimpleUploadedFile("b.pdf", b"%PDF-1.4 b")}, format="multipart", key="u")
+        self.assertNotIn("Idempotent-Replayed", third)                      # expired: runs again
+        ExpenseLine.objects.get(pk=data["lines"][0]["id"]).receipt.delete()
+
+        self.assertEqual(self.post(sam, f"{API}/reports/", self.report_payload(), format="json",
+                                   key="x" * 300).status_code, 400)
+        self.assertEqual(sam.post(f"{API}/reports/", self.report_payload(), format="json").status_code, 201)  # header optional

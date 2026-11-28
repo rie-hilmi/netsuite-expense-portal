@@ -55,8 +55,13 @@ def purge_integration_logs():
 
     from expenses.models import IntegrationLog
 
+    from expenses.models import IdempotencyKey
+
     cutoff = timezone.now() - timedelta(days=settings.INTEGRATION_LOG_RETENTION_DAYS)
-    return IntegrationLog.objects.filter(created_at__lt=cutoff).delete()[0]
+    deleted = IntegrationLog.objects.filter(created_at__lt=cutoff).delete()[0]
+    expired = timezone.now() - timedelta(hours=settings.IDEMPOTENCY_KEY_TTL_HOURS)
+    IdempotencyKey.objects.filter(created_at__lt=expired).delete()
+    return deleted
 
 
 def send_approval_reminders():

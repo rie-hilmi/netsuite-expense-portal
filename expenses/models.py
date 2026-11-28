@@ -404,3 +404,27 @@ class AccountingPeriod(NetSuiteRecord):
     @property
     def accepts_expense_reports(self) -> bool:
         return not (self.closed or self.ap_locked or self.all_locked)
+
+
+class IdempotencyKey(models.Model):
+    """
+    Remembers the response to an API request sent with an `Idempotency-Key` header,
+    so a retried request (e.g. a phone on a flaky connection) is answered from here
+    instead of being executed twice.
+    """
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    key = models.CharField(max_length=255)
+    method = models.CharField(max_length=8)
+    path = models.CharField(max_length=500)
+    fingerprint = models.CharField(max_length=64, help_text="Hash of method, path and JSON body")
+    completed = models.BooleanField(default=False)
+    response_status = models.PositiveSmallIntegerField(null=True, blank=True)
+    response_body = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "key"], name="unique_idempotency_key_per_user")]
+
+    def __str__(self):
+        return f"{self.user_id}:{self.key} {self.method} {self.path}"

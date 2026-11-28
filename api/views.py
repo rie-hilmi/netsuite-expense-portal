@@ -26,6 +26,7 @@ from netsuite.exceptions import NetSuiteError
 from netsuite.sync import pull_reference_data, push_expense_report
 
 from . import serializers as s
+from .idempotency import IdempotencyMixin
 
 
 def run_service(fn, *args):
@@ -157,7 +158,7 @@ SCOPE_PARAM = OpenApiParameter(
     destroy=extend_schema(summary="Delete a draft"),
 )
 @extend_schema(tags=["expense reports"])
-class ExpenseReportViewSet(viewsets.ModelViewSet):
+class ExpenseReportViewSet(IdempotencyMixin, viewsets.ModelViewSet):
     serializer_class = s.ExpenseReportSerializer
 
     def get_queryset(self):
@@ -255,7 +256,7 @@ class ExpenseReportViewSet(viewsets.ModelViewSet):
     destroy=extend_schema(summary="Remove a line"),
 )
 @extend_schema(tags=["expense lines"], parameters=[OpenApiParameter("report_pk", int, OpenApiParameter.PATH)])
-class ExpenseLineViewSet(viewsets.ModelViewSet):
+class ExpenseLineViewSet(IdempotencyMixin, viewsets.ModelViewSet):
     serializer_class = s.ExpenseLineSerializer
     pagination_class = None
 
@@ -322,7 +323,7 @@ class ExpenseLineViewSet(viewsets.ModelViewSet):
 
 
 @extend_schema(tags=["delegations"], summary="Out of office: who may approve for you while you are away")
-class DelegationViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.DestroyModelMixin,
+class DelegationViewSet(IdempotencyMixin, mixins.ListModelMixin, mixins.CreateModelMixin, mixins.DestroyModelMixin,
                         viewsets.GenericViewSet):
     serializer_class = s.DelegationSerializer
     pagination_class = None

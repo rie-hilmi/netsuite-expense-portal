@@ -270,6 +270,10 @@ SPECTACULAR_SETTINGS = {
     "SWAGGER_UI_FAVICON_HREF": "SIDECAR",
     "REDOC_DIST": "SIDECAR",
     "COMPONENT_SPLIT_REQUEST": True,
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "api.idempotency.add_idempotency_header",
+    ],
     "ENUM_NAME_OVERRIDES": {
         "ExpenseReportStatusEnum": "expenses.models.ExpenseReport.Status",
         "SyncStatusEnum": "expenses.models.ExpenseReport.SyncStatus",
@@ -324,6 +328,9 @@ EXPENSE_RATE_TOLERANCE = float(os.environ.get("EXPENSE_RATE_TOLERANCE", "0.05"))
 
 # Exchange rates pulled from NetSuite (days of history kept for back-dated expenses)
 EXCHANGE_RATE_HISTORY_DAYS = int(os.environ.get("EXCHANGE_RATE_HISTORY_DAYS", "400"))
+
+# API Idempotency-Key records are kept this long (retries after that run again)
+IDEMPOTENCY_KEY_TTL_HOURS = int(os.environ.get("IDEMPOTENCY_KEY_TTL_HOURS", "24"))
 
 # Integration log (expenses.IntegrationLog): purge with `manage.py purge_integration_logs`
 INTEGRATION_LOG_RETENTION_DAYS = int(os.environ.get("INTEGRATION_LOG_RETENTION_DAYS", "180"))
