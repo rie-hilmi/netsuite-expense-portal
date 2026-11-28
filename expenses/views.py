@@ -1,9 +1,11 @@
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
@@ -133,6 +135,9 @@ def report_detail(request, pk):
         "lines": report.lines.select_related("category", "currency"),
         "can_approve": report.status == ExpenseReport.Status.PENDING_APPROVAL
                        and services.can_approve(request.user, report),
+        "my_role": services.approval_role(request.user, report)
+                   if report.status == ExpenseReport.Status.PENDING_APPROVAL else "",
+        "pending_with": services.pending_with(report),
         "can_sync_report": services.can_sync(request.user, report),
         "can_delete": services.can_delete(request.user, report),
         "can_sync": request.user.has_perm("expenses.sync_expensereport"),
@@ -190,8 +195,44 @@ def team_list(request):
 
 @login_required
 def approval_list(request):
-    reports = services.reports_awaiting(request.user).select_related("employee").prefetch_related("lines")
-    return render(request, "expenses/approval_list.html", {"reports": reports})
+    reports = list(services.reports_awaiting(request.user)
+                   .select_related("employee__supervisor__user", "subsidiary__currency", "employee__subsidiary")
+                   .prefetch_related("lines").order_by("submitted_at"))
+    overdue_before = timezone.now() - timezone.timedelta(days=settings.APPROVAL_REMINDER_DAYS)
+    for report in reports:
+        report.my_role = services.approval_role(request.user, report)
+        report.overdue = bool(report.submitted_at and report.submitted_at <= overdue_before)
+    return render(request, "expenses/approval_list.html", {
+        "reports": reports,
+        "reminder_days": settings.APPROVAL_REMINDER_DAYS,
+        "covering_for": services.active_delegations(delegate=request.user),
+    })
+
+
+@login_required
+def delegations(request):
+    """Out of office: let someone else approve while you are away."""
+    from .forms import DelegationForm
+    from .models import ApprovalDelegation
+
+    form = DelegationForm(request.POST or None, delegator=request.user)
+    if request.method == "POST":
+        if "delete" in request.POST:
+            ApprovalDelegation.objects.filter(pk=request.POST["delete"], delegator=request.user).delete()
+            messages.success(request, "Delegation removed.")
+            return redirect("expenses:delegations")
+        if form.is_valid():
+            d = form.save()
+            messages.success(request, f"{services.display_name(d.delegate)} can approve for you from "
+                                      f"{d.start_date:%d %b %Y} to {d.end_date:%d %b %Y}.")
+            return redirect("expenses:delegations")
+    today = timezone.localdate()
+    return render(request, "expenses/delegations.html", {
+        "form": form,
+        "given": ApprovalDelegation.objects.filter(delegator=request.user, end_date__gte=today).select_related("delegate"),
+        "received": ApprovalDelegation.objects.filter(delegate=request.user, end_date__gte=today).select_related("delegator"),
+        "today": today,
+    })
 
 
 @login_required

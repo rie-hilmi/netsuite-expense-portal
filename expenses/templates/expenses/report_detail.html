@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load portal_extras %}
 {% load humanize %}
 {% block content %}
 {% include "expenses/_record_header.html" %}
@@ -36,7 +37,7 @@
 <div class="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
   <div class="card card-body"><div class="stat-label">Total</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</div></div>
   <div class="card card-body"><div class="stat-label">Approval</div>
-    <div class="mt-1 text-sm">{% if report.approved_at %}Approved {{ report.approved_at|date:"DATE_FORMAT" }} by {{ report.approved_by }}{% elif report.submitted_at and report.status == 'pending_approval' %}Submitted {{ report.submitted_at|date:"DATE_FORMAT" }}{% else %}–{% endif %}</div></div>
+    <div class="mt-1 text-sm">{% if report.approved_at %}Approved {{ report.approved_at|date:"DATE_FORMAT" }} by {{ report.approved_by|person }}{% if report.approved_on_behalf_of %} <span class="text-slate-500">on behalf of {{ report.approved_on_behalf_of|person }}</span>{% endif %}{% elif report.submitted_at and report.status == 'pending_approval' %}Submitted {{ report.submitted_at|date:"DATE_FORMAT" }}{% if pending_with %}<div class="text-slate-500">Waiting for {{ pending_with|join:", " }}</div>{% endif %}{% else %}–{% endif %}</div></div>
   <div class="card card-body"><div class="stat-label">NetSuite</div>
     <div class="mt-1 text-sm">{% if report.ns_internal_id %}{{ report.ns_tran_id|default:report.ns_internal_id }}{% if report.ns_status %} · {{ report.ns_status }}{% endif %}{% elif report.status == 'approved' %}{{ report.get_sync_status_display }}{% if report.sync_status == 'not_sent' %} – queued{% endif %}{% else %}–{% endif %}</div></div>
   <div class="card card-body"><div class="stat-label">Payment</div>
@@ -63,7 +64,7 @@
 
 {% if can_approve %}
 <div class="card card-body mb-4 border-amber-300">
-  <h2 class="mb-3 text-lg font-semibold">Your approval</h2>
+  <h2 class="mb-3 text-lg font-semibold">Your approval {% if my_role %}<span class="badge ml-1 bg-amber-100 align-middle text-amber-800">{{ my_role }}</span>{% endif %}</h2>
   <div class="flex flex-wrap items-start gap-3">
     <form method="post" action="{% url 'expenses:report_approve' report.pk %}">{% csrf_token %}<button class="btn btn-success"><i class="bi bi-check-lg"></i> Approve</button></form>
     <form method="post" action="{% url 'expenses:report_reject' report.pk %}" class="flex min-w-64 flex-1 gap-2">{% csrf_token %}

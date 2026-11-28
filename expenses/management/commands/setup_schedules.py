@@ -9,6 +9,7 @@ SCHEDULES = {
     "Retry failed NetSuite pushes": ("expenses.tasks.retry_failed_pushes", Schedule.MINUTES, 15, None),
     "Refresh reference data from NetSuite": ("expenses.tasks.refresh_reference_data", Schedule.DAILY, None, time(2, 0)),
     "Purge old integration logs": ("expenses.tasks.purge_integration_logs", Schedule.DAILY, None, time(3, 30)),
+    "Send approval reminders": ("expenses.tasks.send_approval_reminders", Schedule.DAILY, None, time(7, 0)),
 }
 
 

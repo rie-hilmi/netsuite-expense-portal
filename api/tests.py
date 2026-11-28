@@ -448,3 +448,27 @@ class IntegrationLogTests(APIBase):
         call_command("purge_integration_logs", "--days", "180", stdout=open("/dev/null", "w"))
         self.assertFalse(IntegrationLog.objects.filter(activity="Push expense report").exists())
         self.assertTrue(IntegrationLog.objects.exists())
+
+
+class DelegationAPITests(APIBase):
+    def test_delegations_and_pending_with(self):
+        from datetime import date, timedelta
+        alex = self.client_for(self.alex)
+        today = date.today()
+        resp = alex.post(f"{API}/delegations/", {"delegate": self.sam.pk, "start_date": str(today),
+                                                 "end_date": str(today + timedelta(days=3))}, format="json")
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data["delegator"], "alex")
+        self.assertTrue(resp.data["is_active"])
+        self.assertEqual(alex.post(f"{API}/delegations/", {"delegate": self.alex.pk, "start_date": str(today),
+                                                           "end_date": str(today)}, format="json").status_code, 400)
+        self.assertEqual(len(self.client_for(self.sam).get(f"{API}/delegations/").data), 1)  # sam sees it too
+        self.assertEqual(self.client_for(self.sam).delete(f"{API}/delegations/{resp.data['id']}/").status_code, 404)
+        # Rina's report waits for Sam; Sam's own report waits for Alex (and Sam can't approve his own)
+        data = self.create_report()
+        self.client_for(self.sam).post(f"{API}/reports/{data['id']}/submit/")
+        detail = self.client_for(self.sam).get(f"{API}/reports/{data['id']}/").data
+        self.assertEqual(detail["pending_with"], ["Alex Manager"])
+        self.assertEqual(detail["my_approval_role"], "")
+        self.assertEqual(alex.get(f"{API}/reports/{data['id']}/").data["my_approval_role"], "Direct supervisor")
+        self.assertEqual(alex.delete(f"{API}/delegations/{resp.data['id']}/").status_code, 204)

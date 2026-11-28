@@ -11,6 +11,7 @@ router.register("reports", views.ExpenseReportViewSet, basename="report")
 router.register(r"reports/(?P<report_pk>\d+)/lines", views.ExpenseLineViewSet, basename="line")
 router.register("integration/sync-logs", views.SyncLogViewSet, basename="synclog")
 router.register("integration/logs", views.IntegrationLogViewSet, basename="integrationlog")
+router.register("delegations", views.DelegationViewSet, basename="delegation")
 
 urlpatterns = [
     path("auth/token/", views.LoginView.as_view(), name="token"),

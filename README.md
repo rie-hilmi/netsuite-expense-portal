@@ -123,13 +123,32 @@ python manage.py sync_netsuite_reference   # pull employees, categories, etc.
   in production, create it in the admin with the `approve_any_expensereport` and
   `sync_expensereport` permissions.
 
+### Who approves
+1. **The direct supervisor** in NetSuite.
+2. **Escalation:** if the supervisor is inactive in NetSuite, has no portal login, or
+   their login is disabled, the next available supervisor up the chain approves.
+3. **Finance:** if nobody up the chain is available, the report goes to Finance (users
+   with `approve_any_expensereport`). Finance can always approve any report.
+
+* **Out of office:** an approver can name a delegate for a date range (*Approvals → Out
+  of office*, or `POST /api/v1/delegations/`). While it is active, the delegate sees and
+  can approve the reports waiting for the approver. The approval is recorded as "Rina
+  Staff on behalf of Alex Manager", and the approver can still approve too.
+* **Your own reports:** nobody can approve their own report, including as a delegate.
+* **What people see:** the approval queue shows each approver *why* they can approve
+  (direct supervisor, escalated, delegated, Finance) and how long each report has been
+  waiting. Employees see who their report is waiting for.
+* **Reminders:** approvers get an email when a report has been pending for
+  `APPROVAL_REMINDER_DAYS` (default 3) days, repeated every 3 days.
+
 ### Email notifications
 Emails are sent by the background worker, so a slow mail server never delays a page.
 Each email has a plain-text and an HTML version with a link to the report.
 
 | Event | Sent to |
 |---|---|
-| Report submitted | the approver(s); Finance when the employee has no available supervisor |
+| Report submitted | the approver and any active delegates (see [Who approves](#who-approves)) |
+| Still pending after `APPROVAL_REMINDER_DAYS` | the same people, repeated every N days |
 | Approved / returned (with the reason) | the employee |
 | Paid / payment reversed (reported by NetSuite) | the employee |
 
@@ -282,6 +301,7 @@ Redis is needed.
   | Retry failed NetSuite pushes (up to `NETSUITE_MAX_PUSH_ATTEMPTS`, default 5) | every 15 minutes |
   | Refresh reference data from NetSuite | daily 02:00 |
   | Purge old integration logs | daily 03:30 |
+  | Approval reminders | daily 07:00 |
 
   You can see them, and every job run, in `/admin` under *Django Q*.
 * **Development:** while `DJANGO_DEBUG` is true, jobs run immediately inside the web

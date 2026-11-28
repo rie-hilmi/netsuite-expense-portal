@@ -282,6 +282,30 @@ class ExpenseLineViewSet(viewsets.ModelViewSet):
         return Response(self.get_serializer(line).data, status=status.HTTP_201_CREATED)
 
 
+@extend_schema(tags=["delegations"], summary="Out of office: who may approve for you while you are away")
+class DelegationViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.DestroyModelMixin,
+                        viewsets.GenericViewSet):
+    serializer_class = s.DelegationSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        from django.db.models import Q
+        from django.utils import timezone
+
+        from expenses.models import ApprovalDelegation
+        if getattr(self, "swagger_fake_view", False):  # OpenAPI schema generation
+            return ApprovalDelegation.objects.none()
+        user = self.request.user
+        qs = ApprovalDelegation.objects.filter(end_date__gte=timezone.localdate()).select_related(
+            "delegator", "delegate")
+        if self.action == "destroy":
+            return qs.filter(delegator=user)  # only your own
+        return qs.filter(Q(delegator=user) | Q(delegate=user))
+
+    def perform_create(self, serializer):
+        serializer.save(delegator=self.request.user)
+
+
 # ---------------------------------------------------------------------------
 # Integration (Finance)
 # ---------------------------------------------------------------------------

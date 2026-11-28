@@ -16,3 +16,11 @@ def pretty_json(value):
         except ValueError:
             return value
     return json.dumps(value, indent=2, ensure_ascii=False, default=str)
+
+
+@register.filter
+def person(user):
+    """{{ some_user|person }} – NetSuite employee name, else full name, else username."""
+    from expenses.services import display_name
+
+    return display_name(user)

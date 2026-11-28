@@ -1,2 +1,2 @@
-{% autoescape off %}Your expense report {{ report.reference }} was approved{% if report.approved_by %} by {{ report.approved_by.get_full_name|default:report.approved_by.get_username }}{% endif %}. It will be reimbursed through NetSuite.
+{% load portal_extras %}{% autoescape off %}Your expense report {{ report.reference }} was approved{% if report.approved_by %} by {{ report.approved_by|person }}{% endif %}. It will be reimbursed through NetSuite.
 {% include "emails/_details.txt" %}{% endautoescape %}

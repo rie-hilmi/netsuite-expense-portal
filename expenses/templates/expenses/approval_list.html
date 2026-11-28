@@ -1,20 +1,28 @@
 {% extends "base.html" %}
+{% load portal_extras %}
 {% load humanize %}
 {% block content %}
-<h1 class="mb-4 text-2xl font-semibold">Awaiting your approval</h1>
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <h1 class="text-2xl font-semibold">Awaiting your approval</h1>
+  <a href="{% url 'expenses:delegations' %}" class="btn btn-secondary"><i class="bi bi-calendar2-x"></i> Out of office</a>
+</div>
+{% for d in covering_for %}
+<div class="alert alert-info"><div>You are approving on behalf of <strong>{{ d.delegator|person }}</strong> until {{ d.end_date|date:"DATE_FORMAT" }}{% if d.reason %} ({{ d.reason }}){% endif %}.</div></div>
+{% endfor %}
 <div class="card overflow-x-auto">
 <table class="table">
-  <thead><tr><th>Reference</th><th>Employee</th><th>Subsidiary</th><th>Date</th><th>Purpose</th><th class="text-right">Total</th><th>Submitted</th><th></th></tr></thead>
+  <thead><tr><th>Reference</th><th>Employee</th><th>Subsidiary</th><th>Date</th><th>Purpose</th><th class="text-right">Total</th><th>Waiting</th><th>Your role</th><th></th></tr></thead>
   <tbody>
   {% for report in reports %}
   <tr>
     <td class="font-semibold">{{ report.reference }}</td><td>{{ report.employee.name }}</td><td>{{ report.subsidiary|default:report.employee.subsidiary }}</td>
     <td class="whitespace-nowrap">{{ report.tran_date }}</td>
     <td>{{ report.purpose|truncatechars:50 }}</td><td class="text-right whitespace-nowrap tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</td>
-    <td class="whitespace-nowrap text-slate-500">{{ report.submitted_at|naturaltime }}</td>
+    <td class="whitespace-nowrap {% if report.overdue %}font-semibold text-amber-700{% else %}text-slate-500{% endif %}">{{ report.submitted_at|timesince }}{% if report.overdue %} <i class="bi bi-exclamation-circle" title="Waiting longer than {{ reminder_days }} days"></i>{% endif %}</td>
+    <td class="text-xs text-slate-600">{{ report.my_role }}</td>
     <td class="text-right"><a href="{% url 'expenses:report_detail' report.pk %}" class="btn btn-sm btn-primary">Review</a></td>
   </tr>
-  {% empty %}<tr><td colspan="8" class="py-8 text-center text-slate-500">Nothing to approve.</td></tr>
+  {% empty %}<tr><td colspan="9" class="py-8 text-center text-slate-500">Nothing to approve.</td></tr>
   {% endfor %}
   </tbody>
 </table>

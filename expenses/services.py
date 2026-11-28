@@ -17,25 +17,54 @@ S = ExpenseReport.Status
 PRIVATE_DRAFT = Q(status=S.DRAFT, rejection_reason="")
 
 
-def can_approve(user, report: ExpenseReport) -> bool:
-    """
-    Only the employee's direct NetSuite supervisor (or Finance) approves.
-    Managers higher up the chain can see the report but not approve it.
-    """
-    if not user.is_authenticated or report.employee.user_id == user.id:
-        return False  # nobody approves their own expenses
-    if user.has_perm("expenses.approve_any_expensereport"):
-        return True
-    supervisor = report.employee.supervisor
-    return bool(supervisor and supervisor.user_id == user.id)
+# ---------------------------------------------------------------------------
+# Who approves
+#
+# 1. The employee's direct NetSuite supervisor.
+# 2. If that person is inactive in NetSuite, has no portal login, or their login
+#    is disabled: the next supervisor up the chain who is available.
+# 3. If nobody up the chain is available: Finance (approve_any_expensereport).
+# A responsible approver who is away can delegate (ApprovalDelegation); the
+# delegate then approves "on behalf of" them. Nobody approves their own report.
+# ---------------------------------------------------------------------------
+def display_name(user) -> str:
+    """How a person is shown: NetSuite employee name, else full name, else username."""
+    if user is None:
+        return ""
+    employee = user.employees.filter(is_active=True).order_by("pk").first() or user.employees.order_by("pk").first()
+    return (employee.name if employee else "") or user.get_full_name() or user.get_username()
 
 
-def approval_recipients(report: ExpenseReport):
-    """Users who are asked (by email) to approve `report`."""
+def _available(employee, author_user_id) -> bool:
+    user = employee.user
+    return bool(employee.is_active and user and user.is_active and user.pk != author_user_id)
+
+
+def responsible_approver(report: ExpenseReport):
+    """(user, escalated) for the first available supervisor up the chain, or (None, False)."""
+    seen = set()
     supervisor = report.employee.supervisor
-    if supervisor and supervisor.user and supervisor.user.is_active and supervisor.user_id != report.employee.user_id:
-        return [supervisor.user]
-    return list(finance_users())
+    escalated = False
+    while supervisor is not None and supervisor.pk not in seen:
+        seen.add(supervisor.pk)
+        if _available(supervisor, report.employee.user_id):
+            return supervisor.user, escalated
+        escalated = True
+        supervisor = supervisor.supervisor
+    return None, False
+
+
+def active_delegations(delegator=None, delegate=None):
+    from .models import ApprovalDelegation
+
+    today = timezone.localdate()
+    qs = ApprovalDelegation.objects.filter(start_date__lte=today, end_date__gte=today).select_related(
+        "delegator", "delegate")
+    if delegator is not None:
+        qs = qs.filter(delegator=delegator)
+    if delegate is not None:
+        qs = qs.filter(delegate=delegate)
+    return qs
 
 
 def finance_users():
@@ -48,11 +77,58 @@ def finance_users():
         Q(user_permissions=perm) | Q(groups__permissions=perm) | Q(is_superuser=True)).distinct()
 
 
+def approval_recipients(report: ExpenseReport):
+    """Users who may approve `report` right now (and get the emails)."""
+    author = report.employee.user_id
+    approver, _ = responsible_approver(report)
+    if approver is None:
+        return [u for u in finance_users() if u.pk != author]
+    delegates = [d.delegate for d in active_delegations(delegator=approver)
+                 if d.delegate.is_active and d.delegate.pk != author]
+    return [approver, *delegates]
+
+
+def approval_role(user, report: ExpenseReport) -> str:
+    """Why `user` may approve `report`, for display; '' if they may not."""
+    if not user.is_authenticated or report.employee.user_id == user.id:
+        return ""
+    approver, escalated = responsible_approver(report)
+    if approver is not None and approver.pk == user.pk:
+        return "Escalated: supervisor unavailable" if escalated else "Direct supervisor"
+    if approver is not None and any(d.delegate_id == user.pk for d in active_delegations(delegator=approver)):
+        return f"Delegated by {display_name(approver)}"
+    if user.has_perm("expenses.approve_any_expensereport"):
+        return "Finance" if approver is not None else "Finance: no supervisor available"
+    return ""
+
+
+def can_approve(user, report: ExpenseReport) -> bool:
+    return bool(approval_role(user, report))
+
+
+def pending_with(report: ExpenseReport) -> list[str]:
+    """Names of the people the report is waiting for (for the employee)."""
+    if report.status != S.PENDING_APPROVAL:
+        return []
+    approver, _ = responsible_approver(report)
+    if approver is None:
+        return ["Finance"]
+    return [display_name(u) for u in approval_recipients(report)]
+
+
 def reports_awaiting(user):
+    """Pending reports `user` may approve, as a queryset."""
     qs = ExpenseReport.objects.filter(status=S.PENDING_APPROVAL).exclude(employee__user=user)
+    if not user.is_authenticated:
+        return qs.none()
     if user.has_perm("expenses.approve_any_expensereport"):
         return qs
-    return qs.filter(employee__supervisor__user=user)
+    # Only reports below the user, or below someone who delegated to them, can qualify.
+    scope = set(subordinate_employee_ids(user))
+    for delegation in active_delegations(delegate=user):
+        scope |= subordinate_employee_ids(delegation.delegator)
+    candidates = qs.filter(employee_id__in=scope).select_related("employee__supervisor__user")
+    return qs.filter(pk__in=[r.pk for r in candidates if can_approve(user, r)])
 
 
 def is_finance(user) -> bool:
@@ -108,7 +184,9 @@ def visible_reports(user):
         return ExpenseReport.objects.all()
     own = Q(employee__user=user)
     team = Q(employee_id__in=subordinate_employee_ids(user)) & ~PRIVATE_DRAFT
-    return ExpenseReport.objects.filter(own | team)
+    awaiting = Q(pk__in=reports_awaiting(user).values("pk"))  # e.g. as a delegate
+    approved = Q(approved_by=user)                             # keeps access to what they approved
+    return ExpenseReport.objects.filter(own | team | awaiting | approved)
 
 
 def can_edit(user, report: ExpenseReport) -> bool:
@@ -142,6 +220,7 @@ def submit(report: ExpenseReport, user):
     report.status = S.PENDING_APPROVAL
     report.submitted_at = timezone.now()
     report.rejection_reason = ""
+    report.last_reminded_at = None
     report.save()
     notify("submitted", report)
 
@@ -153,7 +232,9 @@ def approve(report: ExpenseReport, user):
         raise ValidationError("Only reports pending approval can be approved.")
     report.status = S.APPROVED
     report.sync_status = ExpenseReport.SyncStatus.NOT_SENT
+    approver, _ = responsible_approver(report)
     report.approved_by = user
+    report.approved_on_behalf_of = approver if approval_role(user, report).startswith("Delegated") else None
     report.approved_at = timezone.now()
     report.save()
     notify("approved", report)
@@ -215,3 +296,20 @@ def apply_netsuite_status(report: ExpenseReport, status: str, *, paid_date=None,
         elif status == S.APPROVED and was_paid:
             notify("payment_reversed", report)
     return changed
+
+
+def send_approval_reminders(now=None) -> int:
+    """Remind approvers about reports pending longer than APPROVAL_REMINDER_DAYS (at most once per interval)."""
+    from datetime import timedelta
+
+    now = now or timezone.now()
+    cutoff = now - timedelta(days=settings.APPROVAL_REMINDER_DAYS)
+    due = ExpenseReport.objects.filter(status=S.PENDING_APPROVAL, submitted_at__lte=cutoff).filter(
+        Q(last_reminded_at__isnull=True) | Q(last_reminded_at__lte=cutoff))
+    count = 0
+    for report in due:
+        notify("reminder", report)
+        report.last_reminded_at = now
+        report.save(update_fields=["last_reminded_at"])
+        count += 1
+    return count

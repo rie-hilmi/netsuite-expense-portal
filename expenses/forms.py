@@ -2,7 +2,7 @@ from django import forms
 from django.conf import settings
 from django.forms import inlineformset_factory
 
-from .models import Currency, ExpenseCategory, ExpenseLine, ExpenseReport
+from .models import ApprovalDelegation, Currency, ExpenseCategory, ExpenseLine, ExpenseReport
 
 
 class StyledFieldsMixin:
@@ -73,3 +73,43 @@ ExpenseLineFormSet = inlineformset_factory(
 
 class RejectForm(forms.Form):
     reason = forms.CharField(widget=forms.Textarea(attrs={"rows": 2, "class": "input", "placeholder": "Reason for rejection"}))
+
+
+class DelegationForm(StyledFieldsMixin, forms.ModelForm):
+    class Meta:
+        model = ApprovalDelegation
+        fields = ["delegate", "start_date", "end_date", "reason"]
+        widgets = {
+            "start_date": forms.DateInput(attrs={"type": "date"}),
+            "end_date": forms.DateInput(attrs={"type": "date"}),
+            "reason": forms.TextInput(attrs={"placeholder": "e.g. Annual leave"}),
+        }
+        labels = {"delegate": "Who approves for you"}
+
+    def __init__(self, *args, delegator, **kwargs):
+        super().__init__(*args, **kwargs)
+        from django.contrib.auth import get_user_model
+
+        self.delegator = delegator
+        users = get_user_model().objects.filter(is_active=True, employees__is_active=True).exclude(pk=delegator.pk)
+        self.fields["delegate"].queryset = users.distinct().order_by("first_name", "last_name", "username")
+        from .services import display_name
+
+        self.fields["delegate"].label_from_instance = lambda u: (
+            f"{display_name(u)} ({u.email})" if u.email else display_name(u))
+        self._style()
+
+    def clean(self):
+        from django.utils import timezone
+
+        data = super().clean()
+        start, end = data.get("start_date"), data.get("end_date")
+        if start and end and end < start:
+            self.add_error("end_date", "The end date must be on or after the start date.")
+        if end and end < timezone.localdate():
+            self.add_error("end_date", "The end date is in the past.")
+        return data
+
+    def save(self, commit=True):
+        self.instance.delegator = self.delegator
+        return super().save(commit)

@@ -134,6 +134,10 @@ class ExpenseReport(models.Model):
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
     approved_at = models.DateTimeField(null=True, blank=True)
+    approved_on_behalf_of = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+        help_text="Set when a delegate approved for the responsible approver.")
+    last_reminded_at = models.DateTimeField(null=True, blank=True)
     rejection_reason = models.TextField(blank=True, help_text="Set when the approver returns the report to Draft.")
 
     # Payment (reported by NetSuite)
@@ -302,3 +306,30 @@ class IntegrationLog(models.Model):
 
     def __str__(self):
         return f"{self.created_at:%Y-%m-%d %H:%M:%S} {self.get_direction_display()} {self.activity}"
+
+
+class ApprovalDelegation(models.Model):
+    """While `delegator` is away, `delegate` may approve the reports waiting for them."""
+
+    delegator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="delegations_given")
+    delegate = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="delegations_received")
+    start_date = models.DateField()
+    end_date = models.DateField()
+    reason = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-start_date"]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(end_date__gte=models.F("start_date")),
+                                   name="delegation_end_after_start"),
+            models.CheckConstraint(condition=~models.Q(delegator=models.F("delegate")),
+                                   name="delegation_not_to_self"),
+        ]
+
+    def __str__(self):
+        return f"{self.delegator} → {self.delegate} ({self.start_date} – {self.end_date})"
+
+    @property
+    def is_active(self):
+        return self.start_date <= timezone.localdate() <= self.end_date

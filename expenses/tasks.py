@@ -57,3 +57,9 @@ def purge_integration_logs():
 
     cutoff = timezone.now() - timedelta(days=settings.INTEGRATION_LOG_RETENTION_DAYS)
     return IntegrationLog.objects.filter(created_at__lt=cutoff).delete()[0]
+
+
+def send_approval_reminders():
+    from expenses.services import send_approval_reminders as run
+
+    return f"{run()} reminder(s) sent"

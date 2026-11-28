@@ -1,7 +1,7 @@
 from django.contrib import admin
 
 from .models import (
-    Currency, Department, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, Location, NsClass,
+    ApprovalDelegation, Currency, Department, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, Location, NsClass,
     Subsidiary, SyncLog,
 )
 
@@ -96,3 +96,11 @@ class IntegrationLogAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+
+@admin.register(ApprovalDelegation)
+class ApprovalDelegationAdmin(admin.ModelAdmin):
+    list_display = ("delegator", "delegate", "start_date", "end_date", "reason")
+    list_filter = ("start_date", "end_date")
+    search_fields = ("delegator__username", "delegator__email", "delegate__username", "delegate__email")
+    autocomplete_fields = ("delegator", "delegate")

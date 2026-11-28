@@ -305,6 +305,8 @@ EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
 EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "20"))
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "Expense Portal <no-reply@localhost>")
 EMAIL_NOTIFICATIONS = env_bool("EMAIL_NOTIFICATIONS", True)
+# Remind approvers when a report has been pending this many days (repeats every N days)
+APPROVAL_REMINDER_DAYS = int(os.environ.get("APPROVAL_REMINDER_DAYS", "3"))
 # Used to build links in emails, e.g. https://expenses.example.com
 PORTAL_BASE_URL = os.environ.get("PORTAL_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 

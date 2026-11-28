@@ -7,7 +7,7 @@ from rest_framework import serializers
 
 from expenses import services
 from expenses.models import (
-    Currency, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, SyncLog,
+    ApprovalDelegation, Currency, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, SyncLog,
 )
 
 
@@ -144,6 +144,12 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
     reference = serializers.CharField(read_only=True)
     total = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
     approved_by = serializers.CharField(source="approved_by.get_username", read_only=True, default=None)
+    approved_on_behalf_of = serializers.CharField(source="approved_on_behalf_of.get_username", read_only=True,
+                                                  default=None)
+    pending_with = serializers.SerializerMethodField(help_text="Who the report is waiting for (pending only)")
+    my_approval_role = serializers.SerializerMethodField(
+        help_text="Why the current user may approve: 'Direct supervisor', 'Escalated: …', 'Delegated by …', "
+                  "'Finance'; empty if they may not")
     lines = ExpenseLineSerializer(many=True, required=False,
                                   help_text="On update, the list replaces the report's lines: lines with an "
                                             "`id` are updated, lines without are created, others are deleted. "
@@ -155,7 +161,8 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         fields = [
             "id", "reference", "employee", "employee_name", "tran_date", "purpose",
             "subsidiary", "department", "ns_class", "location", "currency",
-            "status", "status_display", "is_returned", "total", "submitted_at", "approved_by", "approved_at",
+            "status", "status_display", "is_returned", "total", "submitted_at", "pending_with", "my_approval_role",
+            "approved_by", "approved_on_behalf_of", "approved_at",
             "rejection_reason", "paid_date", "payment_reference",
             "sync_status", "sync_status_display", "ns_internal_id", "ns_tran_id", "ns_status",
             "last_sync_error", "synced_at",
@@ -170,6 +177,14 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if request is not None and request.user.is_authenticated:
             self.fields["employee"].queryset = request.user.employees.filter(is_active=True)
+
+    def get_pending_with(self, report) -> list[str]:
+        return services.pending_with(report)
+
+    def get_my_approval_role(self, report) -> str:
+        if report.status != ExpenseReport.Status.PENDING_APPROVAL:
+            return ""
+        return services.approval_role(self.context["request"].user, report)
 
     @extend_schema_field(PermissionsSerializer)
     def get_permissions(self, report):
@@ -321,3 +336,31 @@ class NetSuiteStatusResultSerializer(serializers.Serializer):
     reference = serializers.CharField()
     status = serializers.CharField()
     changed = serializers.BooleanField()
+
+
+class DelegationSerializer(serializers.ModelSerializer):
+    delegator = serializers.CharField(source="delegator.get_username", read_only=True)
+    delegate_name = serializers.SerializerMethodField()
+    is_active = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = ApprovalDelegation
+        fields = ["id", "delegator", "delegate", "delegate_name", "start_date", "end_date", "reason", "is_active"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        request = self.context.get("request")
+        if request is not None and request.user.is_authenticated:
+            self.fields["delegate"].queryset = get_user_model().objects.filter(
+                is_active=True, employees__is_active=True).exclude(pk=request.user.pk).distinct()
+
+    def get_delegate_name(self, obj) -> str:
+        return services.display_name(obj.delegate)
+
+    def validate(self, attrs):
+        from django.utils import timezone
+        if attrs["end_date"] < attrs["start_date"]:
+            raise serializers.ValidationError({"end_date": "Must be on or after start_date."})
+        if attrs["end_date"] < timezone.localdate():
+            raise serializers.ValidationError({"end_date": "Is in the past."})
+        return attrs

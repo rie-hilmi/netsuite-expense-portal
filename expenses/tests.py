@@ -571,3 +571,150 @@ class EmailNotificationTests(BaseCase):
         with override_settings(EMAIL_NOTIFICATIONS=False):
             services.submit(self.make_report(), self.emp_user)
         self.assertEqual(len(self.mail.outbox), 0)
+
+
+class ApproverRoutingTests(BaseCase):
+    """alex (manager) <- sam (employee) <- rina (staff); eve has no employee record."""
+
+    def setUp(self):
+        super().setUp()
+        from django.core import mail
+        self.mail = mail
+        self.staff_user = User.objects.create_user("rina", "staff@example.com", "pw")
+        pull_reference_data(client=MockNetSuiteClient())
+        self.rina = Employee.objects.get(user=self.staff_user)
+
+    def pending(self, employee=None, user=None):
+        employee, user = employee or self.rina, user or self.staff_user
+        report = ExpenseReport.objects.create(employee=employee, purpose="Trip")
+        report.lines.create(category=self.meals, amount=Decimal("10"), currency=self.usd)
+        services.submit(report, user)
+        return report
+
+    def test_direct_supervisor(self):
+        report = self.pending()
+        self.assertEqual(services.approval_role(self.emp_user, report), "Direct supervisor")
+        self.assertFalse(services.can_approve(self.mgr_user, report))   # skip-level: view only
+        self.assertEqual(services.pending_with(report), ["Sam Employee"])   # NetSuite employee name
+
+    def test_escalates_when_supervisor_inactive_or_without_login(self):
+        report = self.pending()
+        self.employee.is_active = False                     # Sam inactive in NetSuite
+        self.employee.save()
+        report.refresh_from_db()
+        self.assertEqual(services.approval_role(self.mgr_user, report), "Escalated: supervisor unavailable")
+        self.assertFalse(services.can_approve(self.emp_user, report))
+        self.assertIn(report, services.reports_awaiting(self.mgr_user))
+        self.assertIn(report, services.visible_reports(self.mgr_user))
+
+        self.employee.is_active, self.employee.user = True, None   # active, but no portal login
+        self.employee.save()
+        report.refresh_from_db()
+        self.assertTrue(services.can_approve(self.mgr_user, report))
+
+        self.emp_user.is_active = False                     # login disabled
+        self.emp_user.save()
+        self.employee.user = self.emp_user
+        self.employee.save()
+        report.refresh_from_db()
+        self.assertTrue(services.can_approve(self.mgr_user, report))
+
+    def test_finance_when_nobody_in_chain(self):
+        finance = User.objects.create_user("fin", "fin@example.com", "pw")
+        finance.user_permissions.add(Permission.objects.get(codename="approve_any_expensereport"))
+        finance = User.objects.get(pk=finance.pk)
+        self.employee.supervisor = None
+        self.employee.save()
+        report = self.pending(self.employee, self.emp_user)
+        self.assertEqual(services.approval_role(finance, report), "Finance: no supervisor available")
+        self.assertEqual(services.pending_with(report), ["Finance"])
+        self.assertEqual(self.mail.outbox[-1].to, ["fin@example.com"])
+
+    def test_supervisor_cycle_terminates(self):
+        mgr = self.mgr_user.employees.get()
+        mgr.supervisor = self.rina                         # alex -> rina -> sam -> alex
+        mgr.save()
+        for emp in (mgr, self.employee, self.rina):
+            Employee.objects.filter(pk=emp.pk).update(is_active=False)
+        report = ExpenseReport.objects.create(employee=self.rina, purpose="x")
+        self.assertEqual(services.responsible_approver(report), (None, False))
+
+    def test_delegation(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from .models import ApprovalDelegation
+        report = self.pending(self.employee, self.emp_user)         # waiting for alex
+        self.assertFalse(services.can_approve(self.other_user, report))
+        today = timezone.localdate()
+        d = ApprovalDelegation.objects.create(delegator=self.mgr_user, delegate=self.other_user,
+                                              start_date=today, end_date=today + timedelta(days=5))
+        self.assertTrue(services.approval_role(self.other_user, report).startswith("Delegated by"))
+        self.assertIn(report, services.reports_awaiting(self.other_user))
+        self.assertIn(report, services.visible_reports(self.other_user))
+        self.assertIn("eve@example.com", [u.email for u in services.approval_recipients(report)])
+        services.approve(report, self.other_user)
+        report.refresh_from_db()
+        self.assertEqual((report.approved_by, report.approved_on_behalf_of), (self.other_user, self.mgr_user))
+        self.assertIn(report, services.visible_reports(self.other_user))   # still visible after approving
+        # expired delegations no longer count
+        d.start_date = d.end_date = today - timedelta(days=1)
+        d.save()
+        other = self.pending(self.employee, self.emp_user)
+        self.assertFalse(services.can_approve(self.other_user, other))
+
+    def test_delegate_cannot_approve_own_report(self):
+        from django.utils import timezone
+
+        from .models import ApprovalDelegation
+        today = timezone.localdate()
+        ApprovalDelegation.objects.create(delegator=self.mgr_user, delegate=self.emp_user,
+                                          start_date=today, end_date=today)
+        report = self.pending(self.employee, self.emp_user)
+        self.assertFalse(services.can_approve(self.emp_user, report))
+        self.assertNotIn(self.emp_user, services.approval_recipients(report))
+
+    def test_reminders(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+        report = self.pending()
+        ExpenseReport.objects.filter(pk=report.pk).update(submitted_at=timezone.now() - timedelta(days=4))
+        before = len(self.mail.outbox)
+        self.assertEqual(services.send_approval_reminders(), 1)
+        self.assertEqual(self.mail.outbox[-1].to, ["employee@example.com"])
+        self.assertIn("Reminder", self.mail.outbox[-1].subject)
+        self.assertEqual(services.send_approval_reminders(), 0)            # not again today
+        later = timezone.now() + timedelta(days=3, minutes=1)
+        self.assertEqual(services.send_approval_reminders(now=later), 1)   # every N days
+        self.assertEqual(len(self.mail.outbox), before + 2)
+
+    def test_out_of_office_page(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from .models import ApprovalDelegation
+        self.client.force_login(self.mgr_user)
+        url = reverse("expenses:delegations")
+        today = timezone.localdate()
+        resp = self.client.post(url, {"delegate": self.emp_user.pk, "start_date": today,
+                                      "end_date": today - timedelta(days=1)})
+        self.assertContains(resp, "must be on or after the start date")
+        self.assertEqual(self.client.post(url, {"delegate": self.mgr_user.pk, "start_date": today,
+                                                "end_date": today}).status_code, 200)  # not to self
+        self.assertFalse(ApprovalDelegation.objects.exists())
+        self.client.post(url, {"delegate": self.emp_user.pk, "start_date": today,
+                               "end_date": today + timedelta(days=7), "reason": "Annual leave"})
+        d = ApprovalDelegation.objects.get()
+        self.assertEqual((d.delegator, d.delegate, d.reason), (self.mgr_user, self.emp_user, "Annual leave"))
+        self.client.force_login(self.emp_user)
+        self.client.post(reverse("expenses:select_employee"), {"employee": self.employee.pk})
+        self.client.post(url, {"delete": d.pk})                             # not theirs to delete
+        self.assertTrue(ApprovalDelegation.objects.exists())
+        resp = self.client.get(reverse("expenses:approval_list"))
+        self.assertContains(resp, "You are approving on behalf of")
+        self.client.force_login(self.mgr_user)
+        self.client.post(url, {"delete": d.pk})
+        self.assertFalse(ApprovalDelegation.objects.exists())
