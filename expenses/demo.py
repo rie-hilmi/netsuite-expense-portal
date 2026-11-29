@@ -1,0 +1,148 @@
+"""
+Demo approval routing (load_demo_data): approvers, approval groups and a set of
+rules covering every transaction type, department and subsidiary.
+
+Re-running resets the demo rules (matched by name) to these definitions.
+Rules added by hand are left alone.
+"""
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+
+from .models import (
+    ApprovalGroup, ApprovalRule, ApprovalRuleStep, ApproverType, Department, Employee, ExpenseTransactionType,
+    Location, NsClass, Subsidiary,
+)
+
+PASSWORD = "demo1234"
+
+# username, first name, last name, email
+APPROVERS = [
+    ("cfo", "Carla", "Wijaya (CFO)", "cfo@example.com"),
+    ("sales_director", "Dewi", "Santoso (Sales Director)", "sales.director@example.com"),
+    ("eng_lead", "Eka", "Pratama (Engineering Lead)", "eng.lead@example.com"),
+    ("treasury", "Tara", "Halim (Treasury)", "treasury@example.com"),
+    ("country_manager", "Budi", "Hartono (Country Manager ID)", "country.manager@example.com"),
+]
+
+GROUPS = {
+    "Finance Controllers": ("Second approval for large claims", ["finance"]),
+    "Treasury": ("Checks cash advances and returned money", ["treasury", "finance"]),
+    "Sales Leadership": ("Sales director and deputies", ["sales_director"]),
+    "Engineering Leads": ("Engineering team leads", ["eng_lead"]),
+}
+
+
+def _s(kind, **kw):
+    return {"approver_type": kind, **kw}
+
+
+SUP, PERSON, GROUP, FIN = ApproverType.SUPERVISOR, ApproverType.PERSON, ApproverType.GROUP, ApproverType.FINANCE
+
+
+def rule_definitions():
+    """(priority, name, conditions, steps, description). Specific rules first; the default catches the rest."""
+    parent, indo = "Parent Company", "Indonesia Operations"
+    return [
+        # --- Cash Advance --------------------------------------------------------
+        (10, "Cash Advance settlements", {"type": "cash_advance", "settlement": "only"},
+         [_s(SUP), _s(GROUP, group="Treasury")],
+         "Every settlement: the supervisor confirms the actual spending, Treasury checks the money returned or due."),
+        (20, "Cash Advance – Indonesia", {"type": "cash_advance", "subsidiary": indo, "settlement": "exclude"},
+         [_s(SUP), _s(PERSON, user="country_manager", min_amount=Decimal("30000000")), _s(GROUP, group="Treasury")],
+         "Indonesia: supervisor; the country manager above IDR 30,000,000; then Treasury."),
+        (30, "Cash Advance – large (USD 2,000+)", {"type": "cash_advance", "subsidiary": parent,
+                                                   "settlement": "exclude", "min": Decimal("2000")},
+         [_s(SUP), _s(PERSON, user="cfo"), _s(GROUP, group="Treasury")],
+         "Large advances need the CFO before Treasury pays out."),
+        (40, "Cash Advance – Sales", {"type": "cash_advance", "department": "Sales", "settlement": "exclude"},
+         [_s(SUP), _s(GROUP, group="Sales Leadership"), _s(GROUP, group="Treasury")], ""),
+        (41, "Cash Advance – Engineering", {"type": "cash_advance", "department": "Engineering",
+                                           "settlement": "exclude"},
+         [_s(SUP), _s(GROUP, group="Engineering Leads"), _s(GROUP, group="Treasury")], ""),
+        (42, "Cash Advance – Finance", {"type": "cash_advance", "department": "Finance", "settlement": "exclude"},
+         [_s(PERSON, user="cfo"), _s(GROUP, group="Treasury")],
+         "Finance staff: the CFO approves (if the CFO asks, their supervisor approves instead)."),
+        # --- Reimbursement -----------------------------------------------------------
+        (100, "Reimbursement – Indonesia, large", {"type": "reimbursement", "subsidiary": indo,
+                                                    "min": Decimal("15000000")},
+         [_s(SUP), _s(PERSON, user="country_manager"), _s(GROUP, group="Finance Controllers")], ""),
+        (110, "Reimbursement – Indonesia", {"type": "reimbursement", "subsidiary": indo},
+         [_s(SUP)], "Indonesia, up to IDR 15,000,000: the supervisor only."),
+        (120, "Sales reimbursements over 500", {"type": "reimbursement", "department": "Sales",
+                                                "min": Decimal("500.01")},
+         [_s(SUP), _s(GROUP, group="Finance Controllers")], "Supervisor, then one of the Finance Controllers."),
+        (130, "Reimbursement – Sales", {"type": "reimbursement", "department": "Sales"},
+         [_s(SUP), _s(PERSON, user="sales_director", min_amount=Decimal("200"))],
+         "Supervisor; the Sales Director as well above 200."),
+        (140, "Reimbursement – Engineering", {"type": "reimbursement", "department": "Engineering"},
+         [_s(SUP), _s(GROUP, group="Engineering Leads", min_amount=Decimal("1000"))],
+         "Supervisor; an Engineering Lead as well above 1,000."),
+        (150, "Reimbursement – Finance", {"type": "reimbursement", "department": "Finance"},
+         [_s(PERSON, user="cfo"), _s(FIN, min_amount=Decimal("1000"))],
+         "The CFO; above 1,000 also a second Finance approval."),
+        # --- Petty Cash --------------------------------------------------------------
+        (200, "Petty Cash – Indonesia", {"type": "petty_cash", "subsidiary": indo},
+         [_s(GROUP, group="Finance Controllers")], ""),
+        (210, "Petty Cash – small (up to 100)", {"type": "petty_cash", "max": Decimal("100")},
+         [_s(SUP)], "Small petty cash: the supervisor only, any department."),
+        (220, "Petty Cash – Sales", {"type": "petty_cash", "department": "Sales"},
+         [_s(SUP), _s(GROUP, group="Finance Controllers")], ""),
+        (230, "Petty Cash – Engineering", {"type": "petty_cash", "department": "Engineering"},
+         [_s(GROUP, group="Engineering Leads"), _s(GROUP, group="Finance Controllers")], ""),
+        (240, "Petty Cash – Finance", {"type": "petty_cash", "department": "Finance"},
+         [_s(PERSON, user="cfo")], ""),
+        # --- an inactive example -------------------------------------------------------
+        (900, "Old travel policy (inactive)", {"type": "reimbursement", "is_active": False},
+         [_s(PERSON, user="cfo")], "Kept for reference; inactive rules are ignored."),
+    ]
+
+
+def load(stdout=None):
+    User = get_user_model()
+    say = stdout.write if stdout else (lambda *_: None)
+
+    for username, first, last, email in APPROVERS:
+        user, created = User.objects.get_or_create(username=username, defaults={
+            "first_name": first, "last_name": last, "email": email})
+        if created:
+            user.set_password(PASSWORD)
+            user.save()
+
+    # An Engineering employee (portal-only demo record; the mock NetSuite has none).
+    engineer, created = User.objects.get_or_create(username="engineer", defaults={"email": "engineer@example.com"})
+    if created:
+        engineer.set_password(PASSWORD)
+        engineer.save()
+    parent = Subsidiary.objects.get(name="Parent Company")
+    Employee.objects.update_or_create(ns_id="9021", defaults={
+        "name": "Eko Engineer", "entity_id": "Eko Engineer", "email": "engineer@example.com", "user": engineer,
+        "subsidiary": parent, "department": Department.objects.get(name="Engineering"),
+        "ns_class": NsClass.objects.get(name="Services"), "location": Location.objects.get(name="Headquarters"),
+        "supervisor": Employee.objects.get(ns_id="10")})          # Alex Manager
+
+    groups = {}
+    for name, (description, members) in GROUPS.items():
+        group, _ = ApprovalGroup.objects.update_or_create(name=name, defaults={"description": description})
+        group.members.set(User.objects.filter(username__in=members))
+        groups[name] = group
+
+    types = {t.kind: t for t in ExpenseTransactionType.objects.all()}
+    for priority, name, cond, steps, description in rule_definitions():
+        rule, _ = ApprovalRule.objects.update_or_create(name=name, defaults={
+            "priority": priority, "description": description, "is_active": cond.get("is_active", True),
+            "transaction_type": types[cond["type"]] if cond.get("type") else None,
+            "subsidiary": Subsidiary.objects.get(name=cond["subsidiary"]) if cond.get("subsidiary") else None,
+            "department": Department.objects.get(name=cond["department"]) if cond.get("department") else None,
+            "settlement": cond.get("settlement", ApprovalRule.Settlement.ANY),
+            "min_amount": cond.get("min"), "max_amount": cond.get("max"),
+        })
+        rule.steps.all().delete()
+        for n, step in enumerate(steps, start=1):
+            ApprovalRuleStep.objects.create(
+                rule=rule, sequence=n, approver_type=step["approver_type"],
+                user=User.objects.get(username=step["user"]) if step.get("user") else None,
+                group=groups[step["group"]] if step.get("group") else None,
+                min_amount=step.get("min_amount"))
+    say(f"  approval rules: {len(rule_definitions())} (+ default), groups: {len(GROUPS)}, "
+        f"approvers: {', '.join(u for u, *_ in APPROVERS)}, engineer")

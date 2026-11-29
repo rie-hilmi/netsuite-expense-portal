@@ -31,27 +31,14 @@ class Command(BaseCommand):
                 user.save()
             user.groups.add(*groups)
         pull_reference_data(client=MockNetSuiteClient(), stdout=self.stdout)
-        from decimal import Decimal
-
-        from expenses.models import (
-            ApprovalGroup, ApprovalRule, ApprovalRuleStep, ApproverType, Department, ExpenseTransactionType,
-        )
-        controllers, _ = ApprovalGroup.objects.get_or_create(
-            name="Finance Controllers", defaults={"description": "Second approval for large claims"})
-        controllers.members.add(User.objects.get(username="finance"))
-        rule, created = ApprovalRule.objects.get_or_create(name="Sales reimbursements over 500", defaults={
-            "priority": 10, "department": Department.objects.get(name="Sales"),
-            "transaction_type": ExpenseTransactionType.objects.get(kind="reimbursement"),
-            "min_amount": Decimal("500.01"),
-            "description": "Demo rule: supervisor, then one of the Finance Controllers."})
-        if created:
-            ApprovalRuleStep.objects.create(rule=rule, sequence=1, approver_type=ApproverType.SUPERVISOR)
-            ApprovalRuleStep.objects.create(rule=rule, sequence=2, approver_type=ApproverType.GROUP, group=controllers)
+        from expenses import demo
+        demo.load(stdout=self.stdout)
         from expenses.models import CategoryLimit, Currency, ExpenseCategory
         meals = ExpenseCategory.objects.get(name="Meals")
         for symbol, amount in (("USD", 100), ("IDR", 1_500_000)):
             CategoryLimit.objects.get_or_create(category=meals, currency=Currency.objects.get(symbol=symbol),
                                                 defaults={"max_amount": amount})
         self.stdout.write(self.style.SUCCESS(
-            "Demo users (password demo1234): staff -> employee -> manager hierarchy, plus finance"
+            "Demo users (password demo1234): staff -> employee -> manager hierarchy, finance, engineer; "
+            "approvers cfo, sales_director, eng_lead, treasury, country_manager"
         ))

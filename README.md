@@ -81,7 +81,19 @@ python manage.py runserver
 ```
 
 Demo hierarchy: `staff` → `employee` → `manager`, plus `finance`. The password for
-all of them is `demo1234`. Log in as `employee`; this demo employee has records in
+all of them is `demo1234`.
+
+The demo also loads **sample approval rules** (`expenses/demo.py`), covering every
+transaction type, department (Sales, Engineering, Finance) and subsidiary (USD and
+IDR). They use all step types, amount thresholds and one inactive rule.
+* **Approvers:** `cfo`, `sales_director`, `eng_lead`, `treasury`, `country_manager`.
+* **Engineering employee:** `engineer`.
+* **Approval groups:** Finance Controllers, Treasury, Sales Leadership, Engineering
+  Leads.
+* **Trying it:** log in as `finance` and open *Approval rules*, where the tester shows
+  the chain for any employee, type and amount.
+* **Reloading:** re-running `load_demo_data` resets these sample rules. Rules added by
+  hand are kept. Log in as `employee`; this demo employee has records in
 two subsidiaries, so you are asked to pick one. Create and submit a report, then log
 in as `manager` / `demo1234` to approve it. The *finance* user sees the integration
 page.
