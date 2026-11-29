@@ -37,8 +37,9 @@ class EnterOnBehalfTests(DelegateBase):
 
     def test_delegate_enters_report_for_employee(self):
         page = self.client.get("/").content.decode()
-        self.assertIn(f"?for={self.employee.pk}", page)                       # "New report for Sam …"
-        resp = self.client.post(reverse("expenses:report_create") + f"?for={self.employee.pk}", self.form_data())
+        self.assertEqual(page.count("New report"), 1)                          # one button, however many
+        self.assertIn(f'<option value="{self.employee.pk}"', page)              # employee filter
+        resp = self.client.post(reverse("expenses:report_create"), self.form_data())
         self.assertEqual(resp.status_code, 302, resp.content[:2000])
         report = ExpenseReport.objects.get()
         self.assertEqual((report.employee, report.entered_by, report.entered_on_behalf),
@@ -119,3 +120,30 @@ class SetupTests(DelegateBase):
         resp = self.client.post(url, {"user": self.emp_user.pk, "expense_delegates": [self.delegate.pk]})
         self.assertEqual(resp.status_code, 302, resp.content[:1500])
         self.assertEqual(list(self.employee.expense_delegates.all()), [self.delegate])
+
+
+class ManyEmployeesTests(DelegateBase):
+    """A delegate with their own record who enters for several people: one button, a choice on the form."""
+
+    def setUp(self):
+        super().setUp()
+        from .models import Employee
+        self.alex = Employee.objects.get(user=self.mgr_user)
+        self.alex.expense_delegates.add(self.emp_user)          # Sam enters for Alex too
+        self.client.force_login(self.emp_user)
+        self.client.post(reverse("expenses:select_employee"), {"employee": self.employee.pk})
+
+    def test_form_offers_self_and_delegators(self):
+        page = self.client.get("/").content.decode()
+        self.assertEqual(page.count("New report"), 1)
+        form = self.client.get(reverse("expenses:report_create")).context["form"]
+        self.assertEqual(set(form.fields["employee"].queryset), {self.employee, self.alex})
+        self.assertEqual(form["employee"].value(), self.employee.pk)            # yourself by default
+
+    def test_filter_by_employee(self):
+        own = self.make_report()
+        for_alex = ExpenseReport.objects.create(employee=self.alex, purpose="For Alex", entered_by=self.emp_user)
+        everyone = {r.pk for r in self.client.get("/").context["reports"]}
+        self.assertEqual(everyone, {own.pk, for_alex.pk})
+        only_alex = {r.pk for r in self.client.get("/", {"for": self.alex.pk}).context["reports"]}
+        self.assertEqual(only_alex, {for_alex.pk})

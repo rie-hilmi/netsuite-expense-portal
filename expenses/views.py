@@ -88,6 +88,9 @@ def report_list(request):
     mine = Q(employee=emp) if emp else Q(pk__in=[])
     reports = ExpenseReport.objects.filter(mine | Q(employee__expense_delegates=request.user)).distinct().for_lists()
     delegators = services.enterable_employees(request.user).exclude(user=request.user)
+    current_for = request.GET.get("for", "")
+    if current_for.isdigit():   # one employee: yourself or someone you enter for
+        reports = reports.filter(employee_id=int(current_for))
     status = request.GET.get("status")
     if status:
         reports = reports.filter(status=status)
@@ -97,11 +100,12 @@ def report_list(request):
     from urllib.parse import urlencode
     return render(request, "expenses/report_list.html", {
         "search": search,
-        "search_query": urlencode({k: v for k in ("number", "date_from", "date_to") if (v := request.GET.get(k))}),
+        "search_query": urlencode({k: v for k in ("number", "date_from", "date_to", "for") if (v := request.GET.get(k))}),
         "reports": page,
         "page_obj": page,
         "employee": emp,
         "delegators": list(delegators),
+        "current_for": current_for,
         "statuses": ExpenseReport.Status.choices,
         "current_status": status,
     })

@@ -4,14 +4,24 @@
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
   <h1 class="page-title">My expense reports{% if employee.subsidiary %} <span class="ml-1 text-sm font-normal text-slate-500"><i class="bi bi-building"></i> {{ employee.subsidiary }}</span>{% endif %}</h1>
   <div class="flex flex-wrap gap-2">
-    {% if employee %}<a href="{% url 'expenses:report_create' %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> New report</a>{% endif %}
-    {% for d in delegators %}<a href="{% url 'expenses:report_create' %}?for={{ d.pk }}" class="btn btn-secondary" title="You are {{ d.name }}'s expense delegate"><i class="bi bi-person-plus"></i> New report for {{ d.name }}{% if d.subsidiary %} <span class="text-xs text-slate-500">({{ d.subsidiary }})</span>{% endif %}</a>{% endfor %}
+    {% if employee or delegators %}<a href="{% url 'expenses:report_create' %}{% if current_for %}?for={{ current_for }}{% endif %}" class="btn btn-primary"{% if delegators %} title="Choose the employee on the form: you, or someone you are an expense delegate for"{% endif %}><i class="bi bi-plus-lg"></i> New report</a>{% endif %}
   </div>
 </div>
 {% if not employee and not delegators %}
   <div class="alert alert-warning">Your login is not linked to a NetSuite employee record. Ask Finance to make sure your email address matches your employee record in NetSuite, then refresh reference data.</div>
 {% else %}
 {% include "expenses/_report_search.html" %}
+{% if delegators %}
+<form method="get" class="mb-3 flex flex-wrap items-center gap-2 text-sm">
+  {% for k, v in request.GET.items %}{% if k != "for" and k != "page" %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endif %}{% endfor %}
+  <label for="report-for" class="text-slate-600"><i class="bi bi-person"></i> Employee</label>
+  <select id="report-for" name="for" class="select w-auto" onchange="this.form.submit()">
+    <option value="">Everyone I enter for</option>
+    {% if employee %}<option value="{{ employee.pk }}"{% if current_for == employee.pk|stringformat:"s" %} selected{% endif %}>Me ({{ employee.name }})</option>{% endif %}
+    {% for d in delegators %}<option value="{{ d.pk }}"{% if current_for == d.pk|stringformat:"s" %} selected{% endif %}>{{ d.name }}{% if d.subsidiary %} – {{ d.subsidiary }}{% endif %}</option>{% endfor %}
+  </select>
+</form>
+{% endif %}
 <div class="mb-3 flex flex-wrap gap-1.5">
   <a href="?{{ search_query }}" class="filter-pill {% if not current_status %}active{% endif %}">All</a>
   {% for value, label in statuses %}<a href="?status={{ value }}{% if search_query %}&amp;{{ search_query }}{% endif %}" class="filter-pill {% if current_status == value %}active{% endif %}">{{ label }}</a>{% endfor %}

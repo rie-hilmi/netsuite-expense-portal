@@ -833,9 +833,10 @@ An employee's **expense delegates** can enter, edit and submit expense reports f
 for example an assistant entering for a manager. Set them in **Setup → Employees →
 Expense delegates** (one or more people with access to the account).
 
-Example: on *Fakhri Hilmi*'s employee record, *Damar Galih* is an expense delegate. Damar
-then has **New report** (for himself) and **New report for Fakhri Hilmi** on *My reports*;
-the form shows an *Employee* choice.
+Example: on *Fakhri Hilmi*'s employee record, *Damar Galih* is an expense delegate. Damar's
+**New report** form then has an **Employee** choice: himself or Fakhri (or anyone else who
+made him their delegate). *My reports* shows all of their reports, with an **Employee**
+filter when he enters for others.
 
 * **The report is Fakhri's:** his subsidiary, department, class and location, his approval
   chain and his reimbursement. It records **Entered by Damar Galih** (report page, list,
