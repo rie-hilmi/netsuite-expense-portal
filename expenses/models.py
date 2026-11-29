@@ -144,6 +144,8 @@ class ExpenseReportQuerySet(models.QuerySet):
             models.Prefetch("lines", queryset=ExpenseLine.objects.select_related("category", "currency")
                             .order_by("expense_date", "id")),
             "settles__lines",   # a settlement's advance total
+            models.Prefetch("approval_steps", queryset=ReportApprovalStep.objects.select_related(
+                "group", "user", "acted_by").order_by("sequence")),
         )
 
 
@@ -536,3 +538,186 @@ class IdempotencyKey(models.Model):
 
     def __str__(self):
         return f"{self.user_id}:{self.key} {self.method} {self.path}"
+
+
+# ---------------------------------------------------------------------------
+# Configurable approval routing (managed by admins in the portal)
+# ---------------------------------------------------------------------------
+class ApprovalGroup(models.Model):
+    """A pool of approvers: any one active member can approve a group step."""
+
+    name = models.CharField(max_length=100, unique=True)
+    description = models.CharField(max_length=255, blank=True)
+    members = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="approval_groups")
+
+    history = audit_trail(m2m_fields=[members])
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
+class ApproverType(models.TextChoices):
+    PERSON = "person", "Specific person"
+    SUPERVISOR = "supervisor", "Employee's supervisor"
+    GROUP = "group", "Approval group (any one member)"
+    FINANCE = "finance", "Finance"
+
+
+class ApprovalRule(models.Model):
+    """
+    Who approves which reports. Rules are tried in priority order (lowest number
+    first) and the first one whose conditions all match is used. Empty conditions
+    match anything. When no rule matches, the built-in default applies: the direct
+    supervisor (escalating up the chain), then Finance.
+    """
+
+    class Settlement(models.TextChoices):
+        ANY = "any", "Any"
+        ONLY = "only", "Settlements only"
+        EXCLUDE = "exclude", "Not settlements"
+
+    name = models.CharField(max_length=150)
+    priority = models.PositiveIntegerField(default=100, db_index=True,
+                                           help_text="Lower numbers are checked first.")
+    is_active = models.BooleanField(default=True)
+    description = models.TextField(blank=True)
+    subsidiary = models.ForeignKey(Subsidiary, null=True, blank=True, on_delete=models.PROTECT)
+    department = models.ForeignKey(Department, null=True, blank=True, on_delete=models.PROTECT)
+    ns_class = models.ForeignKey(NsClass, null=True, blank=True, on_delete=models.PROTECT, verbose_name="class")
+    location = models.ForeignKey(Location, null=True, blank=True, on_delete=models.PROTECT)
+    transaction_type = models.ForeignKey(ExpenseTransactionType, null=True, blank=True, on_delete=models.PROTECT)
+    settlement = models.CharField(max_length=8, choices=Settlement.choices, default=Settlement.ANY)
+    min_amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True,
+                                     help_text="Applies when the report total is at least this "
+                                               "(in the report's subsidiary currency).")
+    max_amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True,
+                                     help_text="Applies when the report total is at most this.")
+
+    history = audit_trail()
+
+    class Meta:
+        ordering = ["priority", "id"]
+
+    def __str__(self):
+        return f"{self.priority}. {self.name}"
+
+    CONDITION_FIELDS = ("subsidiary_id", "department_id", "ns_class_id", "location_id", "transaction_type_id")
+
+    def matches(self, report, total) -> bool:
+        for field in self.CONDITION_FIELDS:
+            wanted = getattr(self, field)
+            if wanted is not None and getattr(report, field) != wanted:
+                return False
+        if self.settlement == self.Settlement.ONLY and not report.is_settlement:
+            return False
+        if self.settlement == self.Settlement.EXCLUDE and report.is_settlement:
+            return False
+        if self.min_amount is not None and total < self.min_amount:
+            return False
+        if self.max_amount is not None and total > self.max_amount:
+            return False
+        return True
+
+    def covers(self, other) -> bool:
+        """True if every report `other` matches is also matched by this rule."""
+        for field in self.CONDITION_FIELDS:
+            mine = getattr(self, field)
+            if mine is not None and mine != getattr(other, field):
+                return False
+        if self.settlement != self.Settlement.ANY and self.settlement != other.settlement:
+            return False
+        if self.min_amount is not None and (other.min_amount is None or other.min_amount < self.min_amount):
+            return False
+        if self.max_amount is not None and (other.max_amount is None or other.max_amount > self.max_amount):
+            return False
+        return True
+
+
+class ApprovalRuleStep(models.Model):
+    rule = models.ForeignKey(ApprovalRule, on_delete=models.CASCADE, related_name="steps")
+    sequence = models.PositiveSmallIntegerField(default=1)
+    approver_type = models.CharField(max_length=10, choices=ApproverType.choices, default=ApproverType.SUPERVISOR)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
+                             related_name="+", help_text="For 'Specific person'.")
+    supervisor_level = models.PositiveSmallIntegerField(
+        default=1, help_text="For 'Employee's supervisor': 1 = direct supervisor, 2 = their supervisor, …")
+    group = models.ForeignKey(ApprovalGroup, null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+                              help_text="For 'Approval group'.")
+    min_amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True,
+                                     help_text="Only needed when the report total is above this amount.")
+
+    history = audit_trail()
+
+    class Meta:
+        ordering = ["rule", "sequence", "id"]
+
+    def __str__(self):
+        return f"{self.sequence}. {step_label(self)}"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        if self.approver_type == ApproverType.PERSON and not self.user_id:
+            raise ValidationError({"user": "Choose the person."})
+        if self.approver_type == ApproverType.GROUP and not self.group_id:
+            raise ValidationError({"group": "Choose the approval group."})
+        if self.approver_type == ApproverType.SUPERVISOR and self.supervisor_level < 1:
+            raise ValidationError({"supervisor_level": "Use 1 or more."})
+
+
+def step_label(step) -> str:
+    """Readable description of a (rule or report) step."""
+    kind = step.approver_type
+    if kind == ApproverType.PERSON:
+        return str(step.user.get_full_name() or step.user) if step.user_id else "Person"
+    if kind == ApproverType.SUPERVISOR:
+        return "Supervisor" if step.supervisor_level == 1 else f"Supervisor level {step.supervisor_level}"
+    if kind == ApproverType.GROUP:
+        return str(step.group) if step.group_id else "Group"
+    return "Finance"
+
+
+class ReportApprovalStep(models.Model):
+    """
+    The approval chain of one submitted report, copied from the matching rule when
+    it is submitted. Later rule changes do not affect it. Who exactly approves a
+    supervisor or group step is worked out when it is that step's turn.
+    """
+
+    class StepStatus(models.TextChoices):
+        PENDING = "pending", "Waiting"
+        APPROVED = "approved", "Approved"
+        SKIPPED = "skipped", "Skipped"
+
+    report = models.ForeignKey(ExpenseReport, on_delete=models.CASCADE, related_name="approval_steps")
+    sequence = models.PositiveSmallIntegerField()
+    rule = models.ForeignKey(ApprovalRule, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    rule_name = models.CharField(max_length=150, blank=True)
+    approver_type = models.CharField(max_length=10, choices=ApproverType.choices)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                             related_name="+")
+    supervisor_level = models.PositiveSmallIntegerField(default=1)
+    group = models.ForeignKey(ApprovalGroup, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    status = models.CharField(max_length=10, choices=StepStatus.choices, default=StepStatus.PENDING)
+    note = models.CharField(max_length=200, blank=True, help_text="Why a step was skipped or changed.")
+    acted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                 related_name="+")
+    acted_on_behalf_of = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                           on_delete=models.SET_NULL, related_name="+")
+    acted_at = models.DateTimeField(null=True, blank=True)
+
+    history = audit_trail()
+
+    class Meta:
+        ordering = ["report", "sequence"]
+        constraints = [models.UniqueConstraint(fields=["report", "sequence"], name="unique_report_step")]
+
+    def __str__(self):
+        return f"{self.report_id} step {self.sequence}: {step_label(self)} ({self.status})"
+
+    @property
+    def label(self):
+        return step_label(self)

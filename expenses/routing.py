@@ -1,0 +1,190 @@
+"""
+Configurable approval routing.
+
+* match_rule(report): first active ApprovalRule (by priority) whose conditions match.
+* build_chain(report): on submit, copies the matching rule's steps onto the report
+  (ReportApprovalStep). No match -> no steps -> the built-in default routing in
+  services.py (direct supervisor, escalating, then Finance) applies unchanged.
+* Each step's approver is worked out when it is that step's turn, from the org chart:
+  a supervisor step follows the current hierarchy (with escalation), a group step
+  accepts any active member, and anything that cannot be resolved goes to Finance.
+"""
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from .models import ApprovalRule, ApproverType, ReportApprovalStep
+
+ST = ReportApprovalStep.StepStatus
+
+
+def match_rule(report, total=None):
+    total = report.total if total is None else total
+    for rule in ApprovalRule.objects.filter(is_active=True).prefetch_related("steps").order_by("priority", "id"):
+        if rule.matches(report, total):
+            return rule
+    return None
+
+
+def build_chain(report, chart):
+    """Replace the report's chain with the steps of the matching rule (or none: default routing)."""
+    report.approval_steps.all().delete()
+    total = report.total
+    rule = match_rule(report, total)
+    if rule is None:
+        return []
+    author = chart.author_of(report.employee_id)
+    planned, previous_user = [], None
+    for rs in sorted(rule.steps.all(), key=lambda s: (s.sequence, s.id)):
+        step = ReportApprovalStep(report=report, rule=rule, rule_name=rule.name, approver_type=rs.approver_type,
+                                  user_id=rs.user_id, supervisor_level=rs.supervisor_level, group_id=rs.group_id)
+        if rs.min_amount is not None and total <= rs.min_amount:
+            step.status, step.note = ST.SKIPPED, f"Only needed above {rs.min_amount:,.2f}"
+        elif step.approver_type == ApproverType.PERSON and step.user_id == author:
+            # nobody approves their own report: their supervisor approves instead
+            step.approver_type, step.user_id, step.supervisor_level = ApproverType.SUPERVISOR, None, 1
+            step.note = "The named approver submitted the report; their supervisor approves instead"
+        if step.status == ST.PENDING:
+            single = _single_approver(step, report, chart)
+            if single is not None and single == previous_user:
+                step.status = ST.SKIPPED
+                step.note = "; ".join(filter(None, [step.note, "Same approver as the previous step"]))
+            else:
+                previous_user = single
+        planned.append(step)
+    if planned and all(s.status == ST.SKIPPED for s in planned):
+        planned[0].status, planned[0].note = ST.PENDING, "At least one approval is always required"
+    for n, step in enumerate(planned, start=1):
+        step.sequence = n
+    ReportApprovalStep.objects.bulk_create(planned)
+    return planned
+
+
+def _single_approver(step, report, chart):
+    if step.approver_type == ApproverType.PERSON:
+        return step.user_id
+    if step.approver_type == ApproverType.SUPERVISOR:
+        return chart.supervisor_at_level(report.employee_id, step.supervisor_level)[0]
+    return None
+
+
+def steps_of(report):
+    cache = getattr(report, "_prefetched_objects_cache", {})
+    if "approval_steps" in cache:
+        return sorted(cache["approval_steps"], key=lambda s: s.sequence)
+    return list(report.approval_steps.order_by("sequence"))
+
+
+def current_step(report):
+    return next((s for s in steps_of(report) if s.status == ST.PENDING), None)
+
+
+def position(report, step):
+    """(n, m): step n of m counting the steps that need an approval."""
+    counted = [s for s in steps_of(report) if s.status != ST.SKIPPED]
+    return (counted.index(step) + 1 if step in counted else 1), len(counted)
+
+
+@dataclass
+class StepApprovers:
+    primary: list = field(default_factory=list)   # user ids who approve this step
+    person: int | None = None                     # the single person behind it (for delegation), if any
+    finance_fallback: bool = False                # nobody available: Finance approves
+    escalated: bool = False
+
+
+def approvers_for(step, report, chart) -> StepApprovers:
+    author = chart.author_of(report.employee_id)
+    kind = step.approver_type
+    result = StepApprovers()
+    if kind == ApproverType.PERSON:
+        if step.user_id and chart.user_active(step.user_id) and step.user_id != author:
+            result.primary, result.person = [step.user_id], step.user_id
+    elif kind == ApproverType.SUPERVISOR:
+        uid, result.escalated = chart.supervisor_at_level(report.employee_id, step.supervisor_level)
+        if uid:
+            result.primary, result.person = [uid], uid
+    elif kind == ApproverType.GROUP:
+        result.primary = [u for u in chart.group_members.get(step.group_id, [])
+                          if chart.user_active(u) and u != author]
+    if kind == ApproverType.FINANCE or not result.primary:
+        result.primary = [u for u in chart.finance_ids if u != author]
+        result.finance_fallback = kind != ApproverType.FINANCE
+        result.person = None
+    return result
+
+
+def role(user, report, chart) -> str:
+    """Why `user` may approve the report's current step; '' if they may not."""
+    step = current_step(report)
+    if step is None or chart.author_of(report.employee_id) == user.pk:
+        return ""
+    n, m = position(report, step)
+    suffix = f" (step {n} of {m})" if m > 1 else ""
+    who = approvers_for(step, report, chart)
+    if user.pk in who.primary and not who.finance_fallback:
+        if step.approver_type == ApproverType.PERSON:
+            label = "Named approver"
+        elif step.approver_type == ApproverType.SUPERVISOR:
+            label = ("Direct supervisor" if step.supervisor_level == 1 else f"Supervisor level {step.supervisor_level}")
+            label = f"Escalated: {label.lower()} unavailable" if who.escalated else label
+        elif step.approver_type == ApproverType.GROUP:
+            label = f"{step.group} member"
+        else:
+            label = "Finance"
+        return label + suffix
+    if who.person and user.pk in chart.delegates.get(who.person, []):
+        return f"Delegated by {chart.name(chart.users.get(who.person))}{suffix}"
+    if user.has_perm("expenses.approve_any_expensereport"):
+        return ("Finance: no approver available" if who.finance_fallback else "Finance") + suffix
+    return ""
+
+
+def recipients(report, chart):
+    """Users to notify for the current step (approvers and their active delegates)."""
+    step = current_step(report)
+    if step is None:
+        return []
+    who = approvers_for(step, report, chart)
+    author = chart.author_of(report.employee_id)
+    ids = list(who.primary)
+    if who.person:
+        ids += [d for d in chart.delegates.get(who.person, []) if chart.user_active(d) and d != author]
+    return [chart.users[i] for i in dict.fromkeys(ids) if i in chart.users]
+
+
+def preview(employee, transaction_type=None, is_settlement=False, total=Decimal("0"), chart=None):
+    """For the rule tester: which rule applies and who would approve, without saving anything."""
+    from .models import ExpenseReport
+    from .org import get_chart
+
+    chart = chart or get_chart()
+    report = ExpenseReport(employee=employee, transaction_type=transaction_type, is_settlement=is_settlement)
+    report.apply_employee_segments()
+    rule = match_rule(report, total)
+    if rule is None:
+        uid, escalated = chart.responsible_approver(employee.pk)
+        who = chart.name(chart.users.get(uid)) if uid else "Finance"
+        return None, [{"label": "Supervisor (default)", "approver": who, "status": "pending",
+                       "note": "escalated past unavailable supervisors" if escalated else ""}]
+    rows, previous = [], None
+    for rs in sorted(rule.steps.all(), key=lambda s: (s.sequence, s.id)):
+        step = ReportApprovalStep(approver_type=rs.approver_type, user_id=rs.user_id,
+                                  supervisor_level=rs.supervisor_level, group_id=rs.group_id)
+        step.user, step.group = rs.user, rs.group
+        note, status = "", "pending"
+        if rs.min_amount is not None and total <= rs.min_amount:
+            status, note = "skipped", f"only needed above {rs.min_amount:,.2f}"
+        elif rs.approver_type == ApproverType.PERSON and rs.user_id == chart.author_of(employee.pk):
+            step.approver_type, step.user_id, step.user = ApproverType.SUPERVISOR, None, None
+            note = "named approver is the employee: their supervisor approves"
+        who = approvers_for(step, report, chart)
+        single = who.person
+        if status == "pending" and single is not None and single == previous:
+            status, note = "skipped", "same approver as the previous step"
+        elif status == "pending":
+            previous = single
+        names = ", ".join(chart.name(chart.users[u]) for u in who.primary[:5] if u in chart.users)
+        if who.finance_fallback:
+            note = (note + "; " if note else "") + "nobody available: goes to Finance"
+        rows.append({"label": step.label, "approver": names or "–", "status": status, "note": note})
+    return rule, rows

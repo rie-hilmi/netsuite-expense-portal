@@ -203,6 +203,7 @@ def report_detail(request, pk):
         "my_role": services.approval_role(request.user, report)
                    if report.status == ExpenseReport.Status.PENDING_APPROVAL else "",
         "pending_with": services.pending_with(report),
+        "approval_chain": services.approval_chain(report),
         "can_reject_approved": report.status == ExpenseReport.Status.APPROVED
                                and services.can_reject(request.user, report),
         "history": history_for(report),
@@ -421,3 +422,53 @@ def receipt_download(request, line_id):
     if not services.visible_reports(request.user).filter(pk=line.report_id).exists() or not line.receipt:
         raise Http404
     return FileResponse(line.receipt.open("rb"), filename=line.receipt_filename)
+
+
+
+@login_required
+def approval_rules(request):
+    """Approval rules in priority order, with a tester: which rule applies and who approves."""
+    from decimal import Decimal, InvalidOperation
+
+    from django import forms as dj_forms
+
+    from . import routing
+    from .admin import describe_conditions, shadowed_by, step_text
+    from .models import ApprovalRule, Employee, ExpenseTransactionType
+
+    if not request.user.has_perm("expenses.view_approvalrule"):
+        raise PermissionDenied
+
+    class TesterForm(dj_forms.Form):
+        employee = dj_forms.ModelChoiceField(
+            Employee.objects.filter(is_active=True).select_related("subsidiary").order_by("name"))
+        transaction_type = dj_forms.ModelChoiceField(
+            ExpenseTransactionType.objects.filter(is_active=True), required=False, empty_label="Reimbursement")
+        is_settlement = dj_forms.BooleanField(required=False, label="Cash Advance settlement")
+        amount = dj_forms.DecimalField(min_value=0, decimal_places=2, initial=0,
+                                       help_text="In the employee's subsidiary currency")
+
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self.fields["employee"].label_from_instance = lambda e: f"{e.name} – {e.subsidiary or 'no subsidiary'}"
+            for f in self.fields.values():
+                f.widget.attrs.setdefault("class", "size-4" if isinstance(f.widget, dj_forms.CheckboxInput)
+                                          else ("select" if isinstance(f.widget, dj_forms.Select) else "input"))
+
+    form = TesterForm(request.GET or None)
+    result = None
+    if form.is_bound and form.is_valid():
+        data = form.cleaned_data
+        rule, rows = routing.preview(data["employee"], data["transaction_type"] or ExpenseTransactionType.default(),
+                                     data["is_settlement"], data["amount"])
+        result = {"rule": rule, "rows": rows}
+    rules = list(ApprovalRule.objects.select_related("subsidiary", "department", "ns_class", "location",
+                                                     "transaction_type").prefetch_related("steps__user", "steps__group"))
+    for rule in rules:
+        rule.summary = describe_conditions(rule)
+        rule.chain = " → ".join(step_text(s) for s in rule.steps.all())
+        rule.shadow = shadowed_by(rule)
+    return render(request, "expenses/approval_rules.html", {
+        "rules": rules, "form": form, "result": result,
+        "can_change": request.user.has_perm("expenses.change_approvalrule"),
+    })

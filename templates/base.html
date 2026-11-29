@@ -24,6 +24,7 @@
         <a class="nav-link {% if url == 'approval_list' %}active{% endif %}" href="{% url 'expenses:approval_list' %}">Approvals
           {% if approval_count %}<span class="badge ml-1 bg-amber-400 text-slate-900">{{ approval_count }}</span>{% endif %}</a>
         {% if has_team %}<a class="nav-link {% if url == 'team_list' %}active{% endif %}" href="{% url 'expenses:team_list' %}">Team reports</a>{% endif %}
+        {% if perms.expenses.view_approvalrule %}<a class="nav-link {% if url == 'approval_rules' %}active{% endif %}" href="{% url 'expenses:approval_rules' %}">Approval rules</a>{% endif %}
         {% if perms.expenses.sync_expensereport %}<a class="nav-link {% if url == 'integration' %}active{% endif %}" href="{% url 'expenses:integration' %}">NetSuite integration</a>{% endif %}
         {% if user.is_staff %}<a class="nav-link" href="{% url 'admin:index' %}">Admin</a>{% endif %}
         {% endwith %}

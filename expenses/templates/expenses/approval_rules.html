@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Approval rules · Expense Portal{% endblock %}
+{% block content %}
+<div class="mb-2 flex flex-wrap items-center justify-between gap-3">
+  <h1 class="text-2xl font-semibold">Approval rules</h1>
+  {% if can_change %}<div class="flex gap-2">
+    <a href="{% url 'admin:expenses_approvalrule_add' %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> New rule</a>
+    <a href="{% url 'admin:expenses_approvalgroup_changelist' %}" class="btn btn-secondary"><i class="bi bi-people"></i> Approval groups</a>
+  </div>{% endif %}
+</div>
+<p class="mb-4 text-sm text-slate-500">Rules are checked from the top; the <strong>first</strong> one that matches a report decides who approves it, step by step. If none matches, the employee's supervisor approves (escalating up the chain), then Finance. A report keeps the chain it got when it was submitted.</p>
+
+<div class="card mb-6 overflow-x-auto">
+<table class="table">
+  <thead><tr><th>#</th><th>Rule</th><th>Applies to</th><th>Approval chain</th><th></th></tr></thead>
+  <tbody>
+  {% for rule in rules %}
+  <tr class="{% if not rule.is_active %}opacity-50{% endif %}">
+    <td class="tabular-nums text-slate-500">{{ rule.priority }}</td>
+    <td class="font-medium">{% if can_change %}<a href="{% url 'admin:expenses_approvalrule_change' rule.pk %}">{{ rule.name }}</a>{% else %}{{ rule.name }}{% endif %}{% if not rule.is_active %} <span class="badge badge-draft">inactive</span>{% endif %}</td>
+    <td class="text-sm">{{ rule.summary }}</td>
+    <td class="text-sm">{{ rule.chain|default:"–" }}</td>
+    <td class="text-xs">{% if rule.shadow %}<span class="text-amber-700"><i class="bi bi-exclamation-triangle"></i> Never used: "{{ rule.shadow.name }}" catches these reports first</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  <tr class="bg-slate-50"><td class="text-slate-500">–</td><td class="font-medium">Default</td><td class="text-sm">everything else</td><td class="text-sm">Supervisor (escalating up the chain) → Finance if nobody is available</td><td></td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2 class="mb-2 text-lg font-semibold">Which rule applies?</h2>
+<div class="grid gap-4 lg:grid-cols-2">
+  <form method="get" class="card card-body space-y-3">
+    {% for field in form %}
+    <div>{% if field.field.widget.input_type == "checkbox" %}<label class="flex items-center gap-2 text-sm">{{ field }} {{ field.label }}</label>
+      {% else %}<label class="label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% endif %}
+      {% if field.help_text %}<div class="mt-1 text-xs text-slate-500">{{ field.help_text }}</div>{% endif %}
+      {% if field.errors %}<div class="field-error">{{ field.errors|striptags }}</div>{% endif %}</div>
+    {% endfor %}
+    <button class="btn btn-primary"><i class="bi bi-search"></i> Show the approval chain</button>
+  </form>
+  <div class="card card-body" id="tester-result">
+    {% if result %}
+      <div class="mb-2 text-sm">Rule: <strong>{% if result.rule %}{{ result.rule.name }}{% else %}Default{% endif %}</strong></div>
+      <ol class="space-y-2 text-sm">
+        {% for row in result.rows %}
+        <li class="flex gap-3 {% if row.status == 'skipped' %}text-slate-400{% endif %}">
+          <span class="badge {% if row.status == 'skipped' %}badge-draft{% else %}badge-approved{% endif %}">{{ forloop.counter }}</span>
+          <span><strong>{{ row.label }}</strong>: {{ row.approver }}{% if row.status == 'skipped' %} <em>(skipped)</em>{% endif %}
+            {% if row.note %}<span class="block text-xs text-slate-500">{{ row.note }}</span>{% endif %}</span>
+        </li>
+        {% endfor %}
+      </ol>
+    {% else %}<p class="text-sm text-slate-500">Choose an employee, a type and an amount to see who would approve it.</p>{% endif %}
+  </div>
+</div>
+{% endblock %}

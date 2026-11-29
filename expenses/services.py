@@ -6,6 +6,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
 from django.utils import timezone
 
+from . import routing
 from .models import ExpenseReport
 from .org import get_chart
 from .notifications import notify
@@ -58,9 +59,16 @@ def finance_users():
     return [chart.users[i] for i in chart.finance_ids]
 
 
+def has_chain(report) -> bool:
+    """True when a configured approval rule set this report's steps (see routing.py)."""
+    return bool(routing.steps_of(report))
+
+
 def approval_recipients(report: ExpenseReport, chart=None):
     """Users who may approve `report` right now (and get the emails)."""
     chart = chart or get_chart()
+    if has_chain(report):
+        return routing.recipients(report, chart)
     author = chart.author_of(report.employee_id)
     approver_id, _ = chart.responsible_approver(report.employee_id)
     if approver_id is None:
@@ -76,6 +84,8 @@ def approval_role(user, report: ExpenseReport, chart=None) -> str:
     chart = chart or get_chart()
     if chart.author_of(report.employee_id) == user.id:
         return ""  # nobody approves their own report
+    if has_chain(report):
+        return routing.role(user, report, chart)
     approver_id, escalated = chart.responsible_approver(report.employee_id)
     if approver_id == user.pk:
         return "Escalated: supervisor unavailable" if escalated else "Direct supervisor"
@@ -95,6 +105,16 @@ def pending_with(report: ExpenseReport, chart=None) -> list[str]:
     if report.status != S.PENDING_APPROVAL:
         return []
     chart = chart or get_chart()
+    if has_chain(report):
+        step = routing.current_step(report)
+        if step is None:
+            return []
+        who = routing.approvers_for(step, report, chart)
+        if who.finance_fallback or step.approver_type == "finance":
+            return ["Finance"]
+        if step.approver_type == "group":
+            return [str(step.group)]
+        return [chart.name(u) for u in routing.recipients(report, chart)]
     approver_id, _ = chart.responsible_approver(report.employee_id)
     if approver_id is None:
         return ["Finance"]
@@ -113,7 +133,13 @@ def reports_awaiting(user):
     scope = set(chart.subordinates(user.pk))
     for delegator in chart.delegators.get(user.pk, []):
         scope |= chart.subordinates(delegator)
-    candidates = qs.filter(employee_id__in=scope).only("pk", "employee_id")
+    # Rule-based chains can also name the user directly, through a group, or via a delegator.
+    named = Q(approval_steps__status="pending") & (
+        Q(approval_steps__user=user) | Q(approval_steps__group__in=[g for g, m in chart.group_members.items()
+                                                                     if user.pk in m])
+        | Q(approval_steps__user_id__in=chart.delegators.get(user.pk, [])))
+    candidates = qs.filter(Q(employee_id__in=scope) | named).distinct().only("pk", "employee_id") \
+        .prefetch_related("approval_steps__group")
     return qs.filter(pk__in=[r.pk for r in candidates if can_approve(user, r, chart)])
 
 
@@ -159,7 +185,10 @@ def visible_reports(user):
     team = Q(employee_id__in=subordinate_employee_ids(user)) & ~PRIVATE_DRAFT
     awaiting = Q(pk__in=reports_awaiting(user).values("pk"))  # e.g. as a delegate
     approved = Q(approved_by=user)                             # keeps access to what they approved
-    return ExpenseReport.objects.filter(own | team | awaiting | approved)
+    from .models import ReportApprovalStep
+    in_chain = Q(pk__in=ReportApprovalStep.objects.filter(      # named in, or acted on, an approval chain
+        Q(user=user) | Q(acted_by=user) | Q(group__members=user)).values("report_id"))
+    return ExpenseReport.objects.filter(own | team | awaiting | approved | in_chain)
 
 
 def can_edit(user, report: ExpenseReport) -> bool:
@@ -222,8 +251,10 @@ def submit(report: ExpenseReport, user):
     report.submitted_at = timezone.now()
     report.rejection_reason = ""
     report.last_reminded_at = None
-    report._change_reason = "Submitted for approval"
+    rule = routing.match_rule(report)
+    report._change_reason = "Submitted for approval" + (f" (approval rule: {rule.name})" if rule else "")
     report.save()
+    routing.build_chain(report, get_chart())   # configured rule's steps, or none -> default routing
     notify("submitted", report)
 
 
@@ -232,6 +263,23 @@ def approve(report: ExpenseReport, user):
         raise PermissionDenied
     if report.status != S.PENDING_APPROVAL:
         raise ValidationError("Only reports pending approval can be approved.")
+    step = routing.current_step(report)
+    if step is not None:
+        chart = get_chart()
+        role = approval_role(user, report, chart)
+        who = routing.approvers_for(step, report, chart)
+        n, m = routing.position(report, step)
+        step.status = step.StepStatus.APPROVED
+        step.acted_by, step.acted_at = user, timezone.now()
+        step.acted_on_behalf_of = chart.users.get(who.person) if role.startswith("Delegated") else None
+        step._change_reason = f"Approved: {role}"
+        step.save()
+        if routing.current_step(report) is not None:          # more steps to go
+            ExpenseReport.objects.filter(pk=report.pk).update(last_reminded_at=timezone.now())
+            report._change_reason = f"Approved step {n} of {m} ({step.label}) – {role}"
+            report.save(update_fields=["updated_at"])
+            notify("submitted", report)                       # the next step's approvers
+            return
     report.status = S.APPROVED
     report.sync_status = ExpenseReport.SyncStatus.NOT_SENT
     approver, _ = responsible_approver(report)
@@ -434,3 +482,30 @@ def _check_settlement_lines(report: ExpenseReport):
                               "lines cannot be added or removed (enter 0 if nothing was spent).")
     if report.lines.filter(amount__lt=0).exists():
         raise ValidationError("Actual amounts cannot be negative.")
+
+
+
+def approval_chain(report, chart=None):
+    """Rows describing a rule-based chain for display (empty for the default routing)."""
+    steps = routing.steps_of(report)
+    if not steps:
+        return []
+    chart = chart or get_chart()
+    current = routing.current_step(report)
+    rows = []
+    for step in steps:
+        who = ""
+        if step.status == step.StepStatus.PENDING:
+            approvers = routing.approvers_for(step, report, chart)
+            who = "Finance" if approvers.finance_fallback else (
+                str(step.group) if step.approver_type == "group"
+                else ", ".join(chart.name(chart.users[u]) for u in approvers.primary[:3] if u in chart.users))
+        rows.append({
+            "sequence": step.sequence, "label": step.label, "status": step.status,
+            "status_display": step.get_status_display(),
+            "current": current is not None and step.sequence == current.sequence,
+            "approver": who, "acted_by": chart.name(step.acted_by) if step.acted_by_id else "",
+            "on_behalf_of": chart.name(step.acted_on_behalf_of) if step.acted_on_behalf_of_id else "",
+            "acted_at": step.acted_at, "note": step.note, "rule": step.rule_name,
+        })
+    return rows

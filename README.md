@@ -28,6 +28,9 @@ SuiteTalk REST Web Services.
 * **Exchange rates from NetSuite** are filled in for each line's currency and date.
 * **Expense policy checks:** receipts, dates, closed NetSuite periods, category limits,
   rate deviations and possible duplicates.
+* **Configurable approval rules:** by subsidiary, department, class, location, type and
+  amount; multi-step chains of named people, supervisor levels and approval groups;
+  managed and tested in the portal.
 * **Audit trail** of every change to a report: who, when, why, and old → new values.
 * **Phone-friendly receipts:** HEIC photos are converted, photos are shrunk and stripped
   of GPS and other metadata, and an optional ClamAV malware scan runs on every upload.
@@ -265,21 +268,75 @@ translated in NetSuite. The type is sent in the custom body field
   and references.
 
 ### Who approves
+**Approval rules** (managed in the portal) decide who approves which reports. When no
+rule matches, the **default** applies:
 1. **The direct supervisor** in NetSuite.
 2. **Escalation:** if the supervisor is inactive in NetSuite, has no portal login, or
    their login is disabled, the next available supervisor up the chain approves.
 3. **Finance:** if nobody up the chain is available, the report goes to Finance (users
-   with `approve_any_expensereport`). Finance can always approve any report.
+   with `approve_any_expensereport`). Finance can always approve any report or step.
 
+#### Approval rules
+*Approval rules* in the menu (Finance), or *Admin → Approval rules / Approval groups*.
+
+* **Conditions:** subsidiary, department, class, location, transaction type, settlement
+  (any / only / not), and a minimum and maximum amount in the report's subsidiary
+  currency. Empty conditions match anything.
+* **Order:** rules are checked by **priority**, lowest number first, and **the first
+  matching rule is used**. Priorities can be edited straight in the admin list.
+* **Steps:** approved one after another. Each step is one of:
+  * a **specific person**;
+  * the **employee's supervisor**: level 1 = direct, 2 = their supervisor, …;
+    unavailable people are passed over;
+  * an **approval group**, where any one active member approves;
+  * **Finance**.
+
+  A step can carry an amount threshold ("only needed above 1,000").
+* **Example:**
+
+  | Priority | Rule | Steps |
+  |---|---|---|
+  | 10 | Reimbursement · Department A | 1. Person 1 → 2. Person 2 |
+  | 20 | Reimbursement · Department B | 1. Person 1 |
+  | – | Default | Supervisor (escalating) → Finance |
+* **On submit:** the matching rule's steps are copied onto the report. **Later rule
+  changes don't affect reports already submitted.** Who approves a supervisor or group
+  step is decided when it is that step's turn.
+* **Automatic adjustments:**
+  * a step whose named approver *is* the employee goes to their supervisor instead;
+  * a step with the same approver as the step before is skipped;
+  * steps under their amount threshold are skipped, but at least one approval is always
+    required;
+  * a step nobody can approve (an empty group, or an approver who has left) goes to
+    Finance.
+* **One step at a time:** only the current step's approvers see the report in their
+  queue, with their role ("Named approver (step 1 of 2)", "Controllers member (step 2
+  of 2)", "Delegated by …"). Only they get the email, and reminders restart at each
+  step.
+* **Rejecting** at any step returns the report to the employee; on resubmit, approval
+  starts again from step 1. The report is *Approved* (and sent to NetSuite) after the
+  last step.
+* **Visibility:** people named in a chain can open the report before their turn.
+  Delegation, the audit trail and the integration log work per step.
+* **Where to see the chain:** each report shows its chain (step, status, who approved,
+  on whose behalf). The API returns it as `approval_chain`.
+* **Tools:**
+  * **"Which rule applies?" tester:** on the Approval rules page, pick an employee,
+    type and amount to see the rule and the people who would approve.
+  * **Shadowed-rule warning:** a rule that can never match, because a rule above it
+    catches the same reports, is flagged.
+  * **Validation:** a rule must have at least one step.
+  * **History:** every change to rules, steps and groups is kept in the history.
+
+#### Out of office and reminders
 * **Out of office:** an approver can name a delegate for a date range (*Approvals → Out
   of office*, or `POST /api/v1/delegations/`). While it is active, the delegate sees and
-  can approve the reports waiting for the approver. The approval is recorded as "Rina
-  Staff on behalf of Alex Manager", and the approver can still approve too.
+  can approve what is waiting for the approver. The approval is recorded as "Rina Staff
+  on behalf of Alex Manager", and the approver can still approve too.
 * **Your own reports:** nobody can approve their own report, including as a delegate.
-* **What people see:** the approval queue shows each approver *why* they can approve
-  (direct supervisor, escalated, delegated, Finance) and how long each report has been
-  waiting. Employees see who their report is waiting for.
-* **Reminders:** approvers get an email when a report has been pending for
+* **What people see:** the approval queue shows each approver *why* they can approve and
+  how long each report has been waiting. Employees see who their report is waiting for.
+* **Reminders:** approvers get an email when a report has been waiting at their step for
   `APPROVAL_REMINDER_DAYS` (default 3) days, repeated every 3 days.
 
 ### Email notifications

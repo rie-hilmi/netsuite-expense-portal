@@ -159,6 +159,19 @@ class PolicySerializer(serializers.Serializer):
     warnings = serializers.ListField(child=serializers.CharField())
 
 
+class ApprovalStepSerializer(serializers.Serializer):
+    sequence = serializers.IntegerField()
+    label = serializers.CharField()
+    status = serializers.CharField(help_text="pending, approved or skipped")
+    current = serializers.BooleanField()
+    approver = serializers.CharField(help_text="Who approves this step now (pending steps)")
+    acted_by = serializers.CharField()
+    on_behalf_of = serializers.CharField()
+    acted_at = serializers.DateTimeField(allow_null=True)
+    note = serializers.CharField()
+    rule = serializers.CharField()
+
+
 class PermissionsSerializer(serializers.Serializer):
     can_create_settlement = serializers.BooleanField()
     can_reject = serializers.BooleanField()
@@ -207,6 +220,8 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
     approved_on_behalf_of = serializers.CharField(source="approved_on_behalf_of.get_username", read_only=True,
                                                   default=None)
     pending_with = serializers.SerializerMethodField(help_text="Who the report is waiting for (pending only)")
+    approval_chain = serializers.SerializerMethodField(
+        help_text="Steps from the matching approval rule (empty when the default routing applies)")
     my_approval_role = serializers.SerializerMethodField(
         help_text="Why the current user may approve: 'Direct supervisor', 'Escalated: …', 'Delegated by …', "
                   "'Finance'; empty if they may not")
@@ -226,7 +241,8 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
             "is_settlement", "settles", "settlement", "settlement_state", "advance_total", "amount_due",
             "amount_to_return", "return_payment_date", "return_proof", "tran_date", "purpose",
             "subsidiary", "department", "ns_class", "location", "currency",
-            "status", "status_display", "is_returned", "total", "submitted_at", "pending_with", "my_approval_role",
+            "status", "status_display", "is_returned", "total", "submitted_at", "pending_with", "approval_chain",
+            "my_approval_role",
             "approved_by", "approved_on_behalf_of", "approved_at",
             "rejection_reason", "paid_date", "payment_reference",
             "sync_status", "sync_status_display", "ns_internal_id", "ns_tran_id", "ns_status",
@@ -266,6 +282,10 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         if report.status not in (ExpenseReport.Status.DRAFT, ExpenseReport.Status.PENDING_APPROVAL):
             return None
         return check(report).as_dict()
+
+    @extend_schema_field(ApprovalStepSerializer(many=True))
+    def get_approval_chain(self, report):
+        return ApprovalStepSerializer(services.approval_chain(report), many=True).data
 
     def get_pending_with(self, report) -> list[str]:
         return services.pending_with(report)

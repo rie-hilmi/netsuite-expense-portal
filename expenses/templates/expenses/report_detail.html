@@ -88,6 +88,23 @@
     <div class="mt-1 text-sm">{% if report.status == 'paid' %}Paid {{ report.paid_date|date:"DATE_FORMAT" }}{% if report.payment_reference %} · {{ report.payment_reference }}{% endif %}{% elif report.is_settlement and report.amount_due <= 0 and report.status == 'approved' %}Nothing to pay to the employee{% elif report.status == 'approved' and report.ns_internal_id %}Awaiting payment{% else %}–{% endif %}</div></div>
 </div>
 
+{% if approval_chain %}
+<div class="card mb-4">
+  <div class="card-header flex flex-wrap items-center justify-between gap-2"><span><i class="bi bi-diagram-3"></i> Approval chain</span><span class="text-xs font-normal text-slate-500">Rule: {{ approval_chain.0.rule }}</span></div>
+  <ol class="flex flex-wrap gap-2 p-4 text-sm">
+    {% for s in approval_chain %}
+    <li class="min-w-48 flex-1 rounded-md border px-3 py-2 {% if s.current and report.status == 'pending_approval' %}border-amber-300 bg-amber-50{% elif s.status == 'approved' %}border-emerald-200 bg-emerald-50{% else %}border-slate-200 bg-slate-50 text-slate-500{% endif %}">
+      <div class="text-xs font-semibold tracking-wide uppercase">Step {{ s.sequence }} · {{ s.status_display }}{% if s.current and report.status == 'pending_approval' %} (current){% endif %}</div>
+      <div class="font-medium">{{ s.label }}</div>
+      {% if s.status == 'approved' %}<div class="text-xs">by {{ s.acted_by }}{% if s.on_behalf_of %} on behalf of {{ s.on_behalf_of }}{% endif %} · {{ s.acted_at|date:"DATE_FORMAT" }}</div>
+      {% elif s.status == 'pending' and s.approver %}<div class="text-xs">{{ s.approver }}</div>{% endif %}
+      {% if s.note %}<div class="text-xs italic">{{ s.note }}</div>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+</div>
+{% endif %}
+
 <div class="card mb-4 overflow-x-auto">
 <table class="table">
   <thead><tr><th>Date</th><th>Category</th><th>Memo</th>{% if report.is_settlement %}<th class="text-right">Advance</th>{% endif %}<th class="text-right">{% if report.is_settlement %}Actual{% else %}Foreign amount{% endif %}</th><th class="text-right">Rate</th><th class="text-right">Amount ({{ report.currency|default:"base" }})</th><th>Receipt</th></tr></thead>

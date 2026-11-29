@@ -1,8 +1,9 @@
 from django.contrib import admin
+from django.db import models
 from simple_history.admin import SimpleHistoryAdmin
 
 from .models import (
-    AccountingPeriod, ApprovalDelegation, CategoryLimit, Currency, Department, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, Location, NsClass,
+    AccountingPeriod, ApprovalDelegation, ApprovalGroup, ApprovalRule, ApprovalRuleStep, ReportApprovalStep, CategoryLimit, Currency, Department, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, Location, NsClass,
     Subsidiary, SyncLog,
 )
 
@@ -59,13 +60,26 @@ class SyncLogInline(admin.TabularInline):
     can_delete = False
 
 
+class ReportApprovalStepInline(admin.TabularInline):
+    model = ReportApprovalStep
+    extra = 0
+    can_delete = False
+    fields = ("sequence", "approver_type", "user", "supervisor_level", "group", "status", "note", "acted_by",
+              "acted_on_behalf_of", "acted_at", "rule_name")
+    readonly_fields = fields
+    verbose_name_plural = "approval chain (from the matching rule when submitted)"
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(ExpenseReport)
 class ExpenseReportAdmin(SimpleHistoryAdmin):
     list_display = ("id", "employee", "tran_date", "purpose", "status", "ns_tran_id", "sync_attempts")
     list_filter = ("status", "subsidiary")
     search_fields = ("purpose", "employee__name", "ns_tran_id", "ns_internal_id")
     readonly_fields = ("external_id", "ns_internal_id", "ns_tran_id", "synced_at", "last_sync_error", "sync_attempts")
-    inlines = [ExpenseLineInline, SyncLogInline]
+    inlines = [ExpenseLineInline, ReportApprovalStepInline, SyncLogInline]
     actions = ["push_to_netsuite"]
 
     @admin.action(description="Push selected approved reports to NetSuite")
@@ -118,3 +132,99 @@ class ApprovalDelegationAdmin(SimpleHistoryAdmin):
     list_filter = ("start_date", "end_date")
     search_fields = ("delegator__username", "delegator__email", "delegate__username", "delegate__email")
     autocomplete_fields = ("delegator", "delegate")
+
+
+
+# ---------------------------------------------------------------------------
+# Approval routing
+# ---------------------------------------------------------------------------
+from django.utils.html import format_html  # noqa: E402
+
+
+class ApprovalRuleStepInline(admin.TabularInline):
+    model = ApprovalRuleStep
+    extra = 0
+    min_num = 1
+    fields = ("sequence", "approver_type", "user", "supervisor_level", "group", "min_amount")
+    autocomplete_fields = ("user",)
+    verbose_name_plural = "steps (approved one after another)"
+
+    def get_formset(self, request, obj=None, **kwargs):
+        # The admin does not pass validate_min on its own: a rule must have at least one step.
+        return super().get_formset(request, obj, validate_min=True, **kwargs)
+
+
+@admin.register(ApprovalRule)
+class ApprovalRuleAdmin(SimpleHistoryAdmin):
+    list_display = ("priority", "name", "is_active", "conditions", "chain", "warning")
+    list_display_links = ("name",)
+    list_editable = ("priority", "is_active")
+    list_filter = ("is_active", "subsidiary", "transaction_type")
+    search_fields = ("name", "description")
+    inlines = [ApprovalRuleStepInline]
+    fieldsets = (
+        (None, {"fields": ("name", "priority", "is_active", "description")}),
+        ("Applies to (leave empty for 'any')", {
+            "fields": (("subsidiary", "department"), ("ns_class", "location"), ("transaction_type", "settlement"),
+                       ("min_amount", "max_amount")),
+            "description": "Rules are checked by priority, lowest number first; the first rule that matches is "
+                           "used. If none matches: direct supervisor (escalating up the chain), then Finance."}),
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related(
+            "subsidiary", "department", "ns_class", "location", "transaction_type").prefetch_related(
+            "steps__user", "steps__group")
+
+    @admin.display(description="applies to")
+    def conditions(self, rule):
+        return describe_conditions(rule)
+
+    @admin.display(description="approval chain")
+    def chain(self, rule):
+        return " → ".join(step_text(s) for s in rule.steps.all()) or "–"
+
+    @admin.display(description="")
+    def warning(self, rule):
+        shadow = shadowed_by(rule)
+        if shadow:
+            return format_html('<span style="color:#b45309">⚠ never used: rule "{}" (priority {}) catches '
+                               'these reports first</span>', shadow.name, shadow.priority)
+        return ""
+
+
+def describe_conditions(rule) -> str:
+    parts = [str(getattr(rule, f)) for f in ("subsidiary", "department", "ns_class", "location", "transaction_type")
+             if getattr(rule, f + "_id")]
+    if rule.settlement != rule.Settlement.ANY:
+        parts.append(rule.get_settlement_display())
+    if rule.min_amount is not None:
+        parts.append(f"≥ {rule.min_amount:,.2f}")
+    if rule.max_amount is not None:
+        parts.append(f"≤ {rule.max_amount:,.2f}")
+    return " · ".join(parts) or "all reports"
+
+
+def step_text(step) -> str:
+    text = str(step).split(". ", 1)[-1]
+    return f"{text} (above {step.min_amount:,.2f})" if step.min_amount is not None else text
+
+
+def shadowed_by(rule):
+    """An earlier active rule that matches every report this one would, if any."""
+    if not rule.is_active:
+        return None
+    earlier = ApprovalRule.objects.filter(is_active=True).exclude(pk=rule.pk).filter(
+        models.Q(priority__lt=rule.priority) | models.Q(priority=rule.priority, id__lt=rule.pk))
+    return next((other for other in earlier if other.covers(rule)), None)
+
+
+@admin.register(ApprovalGroup)
+class ApprovalGroupAdmin(SimpleHistoryAdmin):
+    list_display = ("name", "description", "member_count")
+    search_fields = ("name",)
+    filter_horizontal = ("members",)
+
+    @admin.display(description="members")
+    def member_count(self, group):
+        return group.members.count()
