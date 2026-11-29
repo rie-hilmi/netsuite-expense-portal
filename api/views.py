@@ -179,10 +179,7 @@ class ExpenseReportViewSet(IdempotencyMixin, viewsets.ModelViewSet):
                 qs = qs.filter(status=report_status)
         else:
             qs = services.visible_reports(user)
-        return qs.select_related(
-            "employee", "subsidiary__currency", "department", "ns_class", "location", "approved_by",
-            "employee__subsidiary__currency", "employee__supervisor",
-        ).prefetch_related(Prefetch("lines", queryset=ExpenseLine.objects.select_related("category", "currency")))
+        return qs.for_lists()
 
     def get_serializer_class(self):
         return s.ExpenseReportListSerializer if self.action == "list" else s.ExpenseReportSerializer

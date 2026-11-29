@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.contrib import messages
+from django.core.paginator import Paginator
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -17,8 +18,16 @@ from . import services
 from .employee_context import set_active_employee
 from .audit import history_for
 from .policy import check as policy_check
+from .policy import check_many as policy_check_many
 from .forms import ExpenseLineFormSet, ExpenseReportForm, RejectForm
 from .models import ExpenseLine, ExpenseReport, IntegrationLog, SyncLog
+
+
+PAGE_SIZE = 50
+
+
+def _page(request, items):
+    return Paginator(items, PAGE_SIZE).get_page(request.GET.get("page"))
 
 
 def _employee_or_403(request):
@@ -73,12 +82,14 @@ def select_employee(request):
 @login_required
 def report_list(request):
     emp = request.employee
-    reports = emp.expense_reports.prefetch_related("lines") if emp else ExpenseReport.objects.none()
+    reports = ExpenseReport.objects.filter(employee=emp).for_lists() if emp else ExpenseReport.objects.none()
     status = request.GET.get("status")
     if status:
         reports = reports.filter(status=status)
+    page = _page(request, reports)
     return render(request, "expenses/report_list.html", {
-        "reports": reports,
+        "reports": page,
+        "page_obj": page,
         "employee": emp,
         "statuses": ExpenseReport.Status.choices,
         "current_status": status,
@@ -179,22 +190,23 @@ def report_delete(request, pk):
 
 @login_required
 def team_list(request):
-    reports = services.team_reports(request.user).select_related(
-        "employee", "employee__supervisor", "subsidiary", "employee__subsidiary"
-    ).prefetch_related("lines")
+    reports = services.team_reports(request.user).for_lists()
     status = request.GET.get("status")
     if status:
         reports = reports.filter(status=status)
     employee = request.GET.get("employee")
     if employee:
         reports = reports.filter(employee__user_id=employee)
-    people = {r.employee.user_id or f"e{r.employee_id}": r.employee for r in services.team_reports(request.user)
-              .select_related("employee")}
+    from .models import Employee
+    people = Employee.objects.filter(
+        pk__in=services.team_reports(request.user).values("employee_id"), user__isnull=False).order_by("name")
+    page = _page(request, reports)
     return render(request, "expenses/team_list.html", {
-        "reports": reports,
+        "reports": page,
+        "page_obj": page,
         "statuses": ExpenseReport.Status.choices,
         "current_status": status,
-        "people": sorted({e.user_id: e for e in people.values() if e.user_id}.values(), key=lambda e: e.name),
+        "people": list({e.user_id: e for e in people}.values()),   # one entry per person
         "current_employee": employee,
         "is_finance": services.is_finance(request.user),
     })
@@ -202,16 +214,17 @@ def team_list(request):
 
 @login_required
 def approval_list(request):
-    reports = list(services.reports_awaiting(request.user)
-                   .select_related("employee__supervisor__user", "subsidiary__currency", "employee__subsidiary")
-                   .prefetch_related("lines").order_by("submitted_at"))
+    page = _page(request, services.reports_awaiting(request.user).for_lists().order_by("submitted_at", "id"))
+    reports = list(page)
     overdue_before = timezone.now() - timezone.timedelta(days=settings.APPROVAL_REMINDER_DAYS)
+    policies = policy_check_many(reports)          # one batch, not one check per report
     for report in reports:
         report.my_role = services.approval_role(request.user, report)
-        report.policy = policy_check(report)
+        report.policy = policies[report.pk]
         report.overdue = bool(report.submitted_at and report.submitted_at <= overdue_before)
     return render(request, "expenses/approval_list.html", {
         "reports": reports,
+        "page_obj": page,
         "to_reject": services.reports_to_reject(request.user),
         "reminder_days": settings.APPROVAL_REMINDER_DAYS,
         "covering_for": services.active_delegations(delegate=request.user),
