@@ -73,8 +73,19 @@ def _active(model):
     return model.objects.filter(is_active=True).order_by("name")
 
 
+def _user_checklist_label(u):
+    """Two lines in checklists: name, then e-mail (muted)."""
+    from django.utils.html import format_html
+
+    name = u.get_full_name() or u.email or u.username
+    return format_html('<span class="checklist-name">{}</span><span class="checklist-meta">{}</span>',
+                       name, u.email if u.email and u.email != name else "")
+
+
 def _user_label(u):
-    name = u.get_full_name() or u.username
+    name = u.get_full_name()
+    if not name:
+        return u.email or u.username
     return f"{name} ({u.email})" if u.email else name
 
 
@@ -101,7 +112,7 @@ class ApprovalGroupForm(SetupForm):
         super().__init__(*a, **kw)
         members = self.fields["members"]
         members.queryset = account_users().order_by("first_name", "last_name", "email")
-        members.label_from_instance = _user_label
+        members.label_from_instance = _user_checklist_label
 
 
 class ExpenseCategoryForm(SetupForm):
@@ -124,7 +135,7 @@ class EmployeeForm(SetupForm):
         self.fields["user"].label_from_instance = _user_label
         delegates = self.fields["expense_delegates"]
         delegates.queryset = account_users().exclude(pk=self.instance.user_id).order_by("first_name", "email")
-        delegates.label_from_instance = _user_label
+        delegates.label_from_instance = _user_checklist_label
 
 
 class DelegationAdminForm(SetupForm):

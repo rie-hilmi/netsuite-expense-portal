@@ -99,13 +99,13 @@ class MeSerializer(serializers.ModelSerializer):
                 for c in choices]
 
     @extend_schema_field(EmployeeSerializer(many=True))
-    @extend_schema_field(EmployeeSerializer(many=True))
     def get_can_enter_for(self, user):
         """Employee records of people who made this user their expense delegate (pass as `employee`)."""
         qs = services.enterable_employees(user).exclude(user=user).select_related(
             "subsidiary__currency", "department", "ns_class", "location", "supervisor")
         return EmployeeSerializer(qs, many=True).data
 
+    @extend_schema_field(EmployeeSerializer(many=True))
     def get_employees(self, user):
         qs = user.employees.filter(is_active=True).select_related(
             "subsidiary__currency", "department", "ns_class", "location", "supervisor")

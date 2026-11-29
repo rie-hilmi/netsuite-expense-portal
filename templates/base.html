@@ -148,6 +148,24 @@
       if (d) d.closest('.alert').remove();
     });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeMobile(); setMenu(false); } });
+
+    // Checklists (multi-select fields): "N selected" and an optional filter box
+    document.querySelectorAll('[data-checklist]').forEach((box) => {
+      const count = box.querySelector('[data-checklist-count]');
+      const update = () => {
+        const n = box.querySelectorAll('input[type=checkbox]:checked').length;
+        if (count) count.textContent = n ? `${n} selected` : 'None selected';
+      };
+      box.addEventListener('change', update);
+      update();
+      const filter = box.querySelector('[data-checklist-filter]');
+      if (filter) filter.addEventListener('input', () => {
+        const q = filter.value.trim().toLowerCase();
+        box.querySelectorAll('.checklist-item').forEach((item) => {
+          item.classList.toggle('hidden', q !== '' && !item.textContent.toLowerCase().includes(q));
+        });
+      });
+    });
   })();
 </script>
 {% block scripts %}{% endblock %}
