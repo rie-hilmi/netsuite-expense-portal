@@ -8,8 +8,13 @@
     {% if can_groups %}<a href="{% url 'expenses:setup_list' 'approval-groups' %}" class="btn btn-secondary"><i class="bi bi-people"></i> Approval groups</a>{% endif %}
   </div>
 </div>
-<p class="mb-4 text-sm text-slate-500">Rules are checked from the top; the <strong>first</strong> one that matches a report decides who approves it, step by step. If none matches, the employee's supervisor approves (escalating up the chain), then Finance. A report keeps the chain it got when it was submitted.</p>
+<p class="mb-4 text-sm text-slate-500">Rules are checked from the top; the <strong>first</strong> one that matches a report decides who approves it, step by step. If none matches, the employee's supervisor approves (escalating up the chain), then the Finance group{% if finance_group %} (<a href="{% url 'expenses:setup_edit' 'approval-groups' finance_group.pk %}">{{ finance_group }}</a>){% endif %}. A report keeps the chain it got when it was submitted.</p>
 
+{% if not finance_group %}
+<div class="alert alert-warning"><div><strong>No Finance group.</strong> Reports whose approver is not available, and “Finance group” steps, have nobody to approve them. Tick <em>Finance group</em> on one of the approval groups.</div></div>
+{% elif not finance_members %}
+<div class="alert alert-warning"><div><strong>The Finance group “{{ finance_group }}” has no active members.</strong> Reports whose approver is not available, and “Finance group” steps, have nobody to approve them.</div></div>
+{% endif %}
 <div class="card mb-6 overflow-x-auto">
 <table class="table">
   <thead><tr><th>#</th><th>Rule</th><th>Applies to</th><th>Approval chain</th><th></th></tr></thead>
@@ -23,7 +28,7 @@
     <td class="text-xs">{% if rule.shadow %}<span class="text-amber-700"><i class="bi bi-exclamation-triangle"></i> Never used: "{{ rule.shadow.name }}" catches these reports first</span>{% endif %}</td>
   </tr>
   {% endfor %}
-  <tr class="bg-slate-50"><td class="text-slate-500">–</td><td class="font-medium">Default</td><td class="text-sm">everything else</td><td class="text-sm">Supervisor (escalating up the chain) → Finance if nobody is available</td><td></td></tr>
+  <tr class="bg-slate-50"><td class="text-slate-500">–</td><td class="font-medium">Default</td><td class="text-sm">everything else</td><td class="text-sm">Supervisor (escalating up the chain) → Finance group if nobody is available</td><td></td></tr>
   </tbody>
 </table>
 </div>

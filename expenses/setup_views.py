@@ -96,6 +96,10 @@ def setup_delete(request, key, pk):
     section = _section(key, request.user, "delete")
     obj = get_object_or_404(section.get_queryset(), pk=pk)
     name = str(obj)
+    if getattr(obj, "is_finance", False):
+        messages.error(request, f"“{name}” is the Finance group, which approves when nobody else can. "
+                                "Make another group the Finance group first.")
+        return redirect("expenses:setup_edit", key=key, pk=pk)
     try:
         obj.delete()
     except ProtectedError:

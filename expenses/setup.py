@@ -91,7 +91,7 @@ class CategoryLimitForm(SetupForm):
 class ApprovalGroupForm(SetupForm):
     class Meta:
         model = ApprovalGroup
-        fields = ["name", "description", "members"]
+        fields = ["name", "description", "is_finance", "members"]
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
@@ -414,9 +414,11 @@ SECTIONS = [
             form=ApprovalRuleForm, search=("name", "description"),
             queryset=lambda: ApprovalRule.objects.prefetch_related("steps")),
     Section("approval-groups", "Approval groups", "approval group", "people", ApprovalGroup,
-            [col("Name", "name"), col("Description", "description", "text-slate-500"),
+            [col("Name", "name"), col("Finance group", "is_finance"), col("Description", "description", "text-slate-500"),
              col("Members", lambda g: ", ".join(u.get_full_name() or u.username for u in g.members.all()) or "–")],
-            form=ApprovalGroupForm, queryset=lambda: ApprovalGroup.objects.prefetch_related("members")),
+            form=ApprovalGroupForm, queryset=lambda: ApprovalGroup.objects.prefetch_related("members"),
+            help="Any one member approves a group step. The Finance group also approves 'Finance' steps and "
+                 "every report whose approver is not available."),
     Section("category-limits", "Category limits", "category limit", "sliders", CategoryLimit,
             [col("Category", "category"), col("Currency", "currency__symbol"),
              col("Max per line", lambda l: f"{l.max_amount:,.2f}", "text-right tabular-nums"),

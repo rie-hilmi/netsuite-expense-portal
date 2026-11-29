@@ -847,7 +847,7 @@ class NetSuiteDeletionTests(APIBase):
         self.alex.is_active = False
         self.alex.save()
         fin = User.objects.create_user("fin", "finance@example.com", "pw")
-        fin.user_permissions.add(Permission.objects.get(codename="approve_any_expensereport"))
+        __import__("expenses.models").models.ApprovalGroup.finance().members.add(fin)
         self.assertEqual(services.send_approval_reminders(now=timezone.now() + timedelta(days=3, minutes=1)), 1)
         self.assertEqual(mail.outbox[-1].to, ["finance@example.com"])
 

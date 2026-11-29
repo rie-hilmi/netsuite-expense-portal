@@ -31,15 +31,13 @@ class OrgChart:
     children: dict = field(default_factory=dict)           # employee id -> [employee ids]
     by_user: dict = field(default_factory=dict)            # user id -> [employee ids]
     users: dict = field(default_factory=dict)              # user id -> User
-    finance_ids: list = field(default_factory=list)        # active users with approve_any_expensereport
+    finance_ids: list = field(default_factory=list)        # active members of the Finance approval group
     delegates: dict = field(default_factory=dict)          # delegator user id -> [delegate user ids]
     delegators: dict = field(default_factory=dict)         # delegate user id -> [delegator user ids]
     group_members: dict = field(default_factory=dict)      # approval group id -> [user ids]
 
     @classmethod
     def build(cls):
-        from django.contrib.auth.models import Permission
-
         from .models import ApprovalDelegation, ApprovalGroup, Employee
 
         chart = cls()
@@ -51,12 +49,8 @@ class OrgChart:
             if emp.user_id:
                 chart.by_user.setdefault(emp.user_id, []).append(emp.id)
 
-        perm = Permission.objects.filter(codename="approve_any_expensereport",
-                                         content_type__app_label="expenses").first()
         User = get_user_model()
-        finance = User.objects.filter(is_active=True).filter(
-            Q(user_permissions=perm) | Q(groups__permissions=perm) | Q(is_superuser=True)).distinct() \
-            if perm else User.objects.none()
+        finance = User.objects.filter(is_active=True, approval_groups__is_finance=True).distinct()
         today = timezone.localdate()
         delegations = list(ApprovalDelegation.objects.filter(start_date__lte=today, end_date__gte=today)
                            .values_list("delegator_id", "delegate_id"))

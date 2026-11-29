@@ -483,6 +483,9 @@ def approval_rules(request):
         rule.shadow = shadowed_by(rule)
     return render(request, "expenses/approval_rules.html", {
         "rules": rules, "form": form, "result": result,
+        "finance_group": ApprovalGroup.finance(),
+        "finance_members": ApprovalGroup.finance().members.filter(is_active=True).count()
+        if ApprovalGroup.finance() else 0,
         "can_change": request.user.has_perm("expenses.change_approvalrule"),
         "can_add": request.user.has_perm("expenses.add_approvalrule"),
         "can_groups": has_any_perm(request.user, ApprovalGroup),

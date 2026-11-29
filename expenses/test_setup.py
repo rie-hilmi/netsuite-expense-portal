@@ -257,3 +257,39 @@ class ReportSearchTests(BaseCase):
         rows = data["results"] if isinstance(data, dict) else data
         self.assertEqual([r["id"] for r in rows], [self.a.pk])
         self.assertEqual(api.get("/api/v1/reports/", {"date_from": "bad"}).status_code, 400)
+
+
+class FinanceGroupTests(BaseCase):
+    def test_migration_created_the_finance_group(self):
+        from .models import ApprovalGroup
+        self.assertIsNotNone(ApprovalGroup.finance())
+
+    def test_only_one_finance_group(self):
+        from .models import ApprovalGroup
+        old = ApprovalGroup.finance()
+        new = ApprovalGroup.objects.create(name="Accounts Payable", is_finance=True)
+        self.assertEqual(ApprovalGroup.finance(), new)
+        old.refresh_from_db()
+        self.assertFalse(old.is_finance)
+
+    def test_finance_group_cannot_be_deleted(self):
+        from .models import ApprovalGroup
+        admin = User.objects.create_superuser("root", "root@example.com", "pw")
+        self.client.force_login(admin)
+        group = ApprovalGroup.finance()
+        resp = self.client.post(reverse("expenses:setup_delete", args=["approval-groups", group.pk]), follow=True)
+        self.assertContains(resp, "is the Finance group")
+        self.assertTrue(ApprovalGroup.objects.filter(pk=group.pk).exists())
+
+    def test_warning_when_finance_group_is_empty(self):
+        admin = User.objects.create_superuser("root", "root@example.com", "pw")
+        self.client.force_login(admin)
+        self.assertContains(self.client.get(reverse("expenses:approval_rules")), "has no active members")
+
+    def test_view_all_is_visibility_only(self):
+        from . import services
+        user = grant(self.other_user, "view_all_expensereport")
+        report = self.make_report()
+        services.submit(report, self.emp_user)
+        self.assertIn(report, services.visible_reports(user))
+        self.assertFalse(services.can_approve(user, report))

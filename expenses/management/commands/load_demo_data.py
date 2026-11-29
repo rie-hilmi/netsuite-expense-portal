@@ -13,7 +13,7 @@ class Command(BaseCommand):
         User = get_user_model()
         finance, _ = Group.objects.get_or_create(name="Finance")
         finance.permissions.add(
-            *Permission.objects.filter(codename__in=["approve_any_expensereport", "sync_expensereport"]),
+            *Permission.objects.filter(codename__in=["view_all_expensereport", "sync_expensereport"]),
             # Finance manages approval routing in the portal admin
             *Permission.objects.filter(content_type__app_label="expenses", content_type__model__in=[
                 "approvalrule", "approvalrulestep", "approvalgroup", "categorylimit"]),

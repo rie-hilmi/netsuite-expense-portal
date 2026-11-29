@@ -25,7 +25,7 @@ PRIVATE_DRAFT = Q(status=S.DRAFT, rejection_reason="")
 # 1. The employee's direct NetSuite supervisor.
 # 2. If that person is inactive in NetSuite, has no portal login, or their login
 #    is disabled: the next supervisor up the chain who is available.
-# 3. If nobody up the chain is available: Finance (approve_any_expensereport).
+# 3. If nobody up the chain is available: the Finance approval group.
 # A responsible approver who is away can delegate (ApprovalDelegation); the
 # delegate then approves "on behalf of" them. Nobody approves their own report.
 # ---------------------------------------------------------------------------
@@ -91,8 +91,8 @@ def approval_role(user, report: ExpenseReport, chart=None) -> str:
         return "Escalated: supervisor unavailable" if escalated else "Direct supervisor"
     if approver_id is not None and user.pk in chart.delegates.get(approver_id, []):
         return f"Delegated by {chart.name(chart.users.get(approver_id))}"
-    if user.has_perm("expenses.approve_any_expensereport"):
-        return "Finance" if approver_id is not None else "Finance: no supervisor available"
+    if approver_id is None and user.pk in chart.finance_ids:
+        return "Finance: no supervisor available"
     return ""
 
 
@@ -126,9 +126,11 @@ def reports_awaiting(user):
     qs = ExpenseReport.objects.filter(status=S.PENDING_APPROVAL).exclude(employee__user=user)
     if not user.is_authenticated:
         return qs.none()
-    if user.has_perm("expenses.approve_any_expensereport"):
-        return qs
     chart = get_chart()
+    if user.pk in chart.finance_ids:
+        # Finance approves Finance steps and fallbacks, which can be anywhere in the organisation.
+        candidates = qs.only("pk", "employee_id").prefetch_related("approval_steps__group")
+        return qs.filter(pk__in=[r.pk for r in candidates if can_approve(user, r, chart)])
     # Only reports below the user, or below someone who delegated to them, can qualify.
     scope = set(chart.subordinates(user.pk))
     for delegator in chart.delegators.get(user.pk, []):
@@ -144,7 +146,8 @@ def reports_awaiting(user):
 
 
 def is_finance(user) -> bool:
-    return user.has_perm("expenses.approve_any_expensereport") or user.has_perm("expenses.sync_expensereport")
+    """Sees every report (visibility only: approving follows the approval rules and the Finance group)."""
+    return user.has_perm("expenses.view_all_expensereport") or user.has_perm("expenses.sync_expensereport")
 
 
 def subordinate_employee_ids(user) -> frozenset:
@@ -219,7 +222,7 @@ def can_reject(user, report: ExpenseReport) -> bool:
     if report.status == S.APPROVED and not report.ns_internal_id \
             and report.sync_status != ExpenseReport.SyncStatus.NOT_NEEDED:
         return (report.approved_by_id == user.id or bool(approval_role(user, report))
-                or user.has_perm("expenses.approve_any_expensereport"))
+                or user.pk in get_chart().finance_ids)
     return False
 
 

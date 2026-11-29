@@ -157,16 +157,18 @@ class ExampleRulesTests(RulesBase):
         step = report.approval_steps.get(sequence=1)
         self.assertEqual((step.acted_by, step.acted_on_behalf_of), (self.alex, self.p1))
         fin = User.objects.create_user("fin", "fin@example.com", "pw")
-        fin.user_permissions.add(Permission.objects.get(codename="approve_any_expensereport"))
+        __import__("expenses.models").models.ApprovalGroup.finance().members.add(fin)
         fin = User.objects.get(pk=fin.pk)
-        self.assertEqual(services.approval_role(fin, self.fresh(report)), "Finance (step 2 of 2)")
+        # Step 2 names P2: Finance cannot step in while P2 is available (no override).
+        self.assertEqual(services.approval_role(fin, self.fresh(report)), "")
+        self.assertTrue(services.can_approve(self.p2, self.fresh(report)))
 
     def test_unavailable_named_approver_goes_to_finance(self):
         self.p1.is_active = False
         self.p1.save()
         report = self.submit()
         fin = User.objects.create_user("fin", "fin@example.com", "pw")
-        fin.user_permissions.add(Permission.objects.get(codename="approve_any_expensereport"))
+        __import__("expenses.models").models.ApprovalGroup.finance().members.add(fin)
         fin = User.objects.get(pk=fin.pk)
         self.assertEqual(services.pending_with(report), ["Finance"])
         self.assertEqual(services.approval_role(fin, report), "Finance: no approver available (step 1 of 2)")

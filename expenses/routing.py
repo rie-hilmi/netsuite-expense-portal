@@ -134,8 +134,8 @@ def role(user, report, chart) -> str:
         return label + suffix
     if who.person and user.pk in chart.delegates.get(who.person, []):
         return f"Delegated by {chart.name(chart.users.get(who.person))}{suffix}"
-    if user.has_perm("expenses.approve_any_expensereport"):
-        return ("Finance: no approver available" if who.finance_fallback else "Finance") + suffix
+    if who.finance_fallback and user.pk in who.primary:
+        return "Finance: no approver available" + suffix
     return ""
 
 

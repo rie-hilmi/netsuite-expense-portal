@@ -81,11 +81,22 @@ class WorkflowTests(BaseCase):
         services.approve(report, self.mgr_user)
         self.assertEqual(report.status, ExpenseReport.Status.APPROVED)
 
-    def test_finance_permission_can_approve_any(self):
-        self.other_user.user_permissions.add(Permission.objects.get(codename="approve_any_expensereport"))
+    def test_finance_cannot_override_the_supervisor(self):
+        """Approving follows the rules: Finance only steps in when nobody else is available."""
+        from .models import ApprovalGroup
+        ApprovalGroup.finance().members.add(self.other_user)
+        self.other_user.user_permissions.add(Permission.objects.get(codename="view_all_expensereport"))
         self.other_user = User.objects.get(pk=self.other_user.pk)
         report = self.make_report()
         services.submit(report, self.emp_user)
+        self.assertNotIn(report, services.reports_awaiting(self.other_user))
+        self.assertFalse(services.can_approve(self.other_user, report))
+        with self.assertRaises(PermissionDenied):
+            services.approve(report, self.other_user)
+        self.assertIn(report, services.team_reports(self.other_user))      # still sees it
+        self.assertIn(report, services.visible_reports(self.other_user))
+        self.mgr_user.is_active = False                                     # supervisor gone: Finance
+        self.mgr_user.save()
         self.assertIn(report, services.reports_awaiting(self.other_user))
 
     def test_reject_requires_reason_and_allows_resubmit(self):
@@ -561,7 +572,7 @@ class EmailNotificationTests(BaseCase):
 
     def test_no_supervisor_goes_to_finance(self):
         finance = User.objects.create_user("fin", "finance@example.com", "pw")
-        finance.user_permissions.add(Permission.objects.get(codename="approve_any_expensereport"))
+        __import__("expenses.models").models.ApprovalGroup.finance().members.add(finance)
         self.employee.supervisor = None
         self.employee.save()
         services.submit(self.make_report(), self.emp_user)
@@ -622,7 +633,7 @@ class ApproverRoutingTests(BaseCase):
 
     def test_finance_when_nobody_in_chain(self):
         finance = User.objects.create_user("fin", "fin@example.com", "pw")
-        finance.user_permissions.add(Permission.objects.get(codename="approve_any_expensereport"))
+        __import__("expenses.models").models.ApprovalGroup.finance().members.add(finance)
         finance = User.objects.get(pk=finance.pk)
         self.employee.supervisor = None
         self.employee.save()

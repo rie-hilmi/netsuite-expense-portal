@@ -231,7 +231,7 @@ class ExpenseReport(models.Model):
     class Meta:
         ordering = ["-tran_date", "-id"]
         permissions = [
-            ("approve_any_expensereport", "Can approve any expense report"),
+            ("view_all_expensereport", "Can view all expense reports"),
             ("sync_expensereport", "Can push expense reports to NetSuite"),
         ]
 
@@ -564,6 +564,10 @@ class ApprovalGroup(models.Model):
     name = models.CharField(max_length=100, unique=True)
     description = models.CharField(max_length=255, blank=True)
     members = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="approval_groups")
+    is_finance = models.BooleanField(
+        "Finance group", default=False,
+        help_text="Approves 'Finance' steps, and every report whose approver is not available (no supervisor, "
+                  "an inactive person, an empty group). Only one group can have this.")
 
     history = audit_trail(m2m_fields=[members])
 
@@ -573,12 +577,21 @@ class ApprovalGroup(models.Model):
     def __str__(self):
         return self.name
 
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.is_finance:   # only one Finance group: ticking it on one group moves it there
+            ApprovalGroup.objects.filter(is_finance=True).exclude(pk=self.pk).update(is_finance=False)
+
+    @classmethod
+    def finance(cls):
+        return cls.objects.filter(is_finance=True).first()
+
 
 class ApproverType(models.TextChoices):
     PERSON = "person", "Specific person"
     SUPERVISOR = "supervisor", "Employee's supervisor"
     GROUP = "group", "Approval group (any one member)"
-    FINANCE = "finance", "Finance"
+    FINANCE = "finance", "Finance group"
 
 
 class ApprovalRule(models.Model):

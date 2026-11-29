@@ -53,8 +53,9 @@ SuiteTalk REST Web Services.
     *Sync failed*, *Deleted in NetSuite*).
   * **Paid:** set **by NetSuite** when the employee is reimbursed. See
     [Payment status from NetSuite](#payment-status-from-netsuite).
-  * The NetSuite **supervisor** of the employee approves. Users with
-    `approve_any_expensereport` (the *Finance* group) can approve any report.
+  * The **approval rules** decide who approves (by default the NetSuite **supervisor**).
+    The **Finance group** steps in only when no approver is available. Nobody can
+    override the rules.
   * Nobody can approve their own report.
   * Expense categories can require a receipt (`requires_receipt`, managed in the admin).
 * Integration:
@@ -142,9 +143,11 @@ python manage.py sync_netsuite_reference   # pull employees, categories, etc.
 ```
 * Create portal users (in `/admin`, or through your SSO) whose **email matches the
   NetSuite employee email**. Running `sync_netsuite_reference` again links them.
-* Add Finance staff to the *Finance* group. `load_demo_data` creates this group;
-  in production, create it in the admin with the `approve_any_expensereport` and
-  `sync_expensereport` permissions.
+* Add Finance staff to the **Finance approval group** (*Setup → Approval groups*; the
+  database migration creates it) so they approve Finance steps and fallbacks. To let
+  them see every report and re-send to NetSuite, give them a role (*Setup → Roles*) with
+  *view all expense reports* and *push expense reports to NetSuite*. `load_demo_data`
+  sets up both for the `finance` user.
 
 ### Receipts from phones
 Every upload, from the web form or the API, goes through `expenses/receipts.py`:
@@ -302,8 +305,12 @@ rule matches, the **default** applies:
 1. **The direct supervisor** in NetSuite.
 2. **Escalation:** if the supervisor is inactive in NetSuite, has no portal login, or
    their login is disabled, the next available supervisor up the chain approves.
-3. **Finance:** if nobody up the chain is available, the report goes to Finance (users
-   with `approve_any_expensereport`). Finance can always approve any report or step.
+3. **Finance group:** if nobody up the chain is available, the report goes to the
+   members of the **Finance approval group** (the group with *Finance group* ticked;
+   there is exactly one). Finance cannot override: while the rule's approver is
+   available, only they (or their out-of-office delegate) can approve. The approval
+   rules page warns when the Finance group is missing or has no active members, and the
+   Finance group cannot be deleted.
 
 #### Approval rules
 **Setup → Approval rules / Approval groups** in the portal.
@@ -318,7 +325,7 @@ rule matches, the **default** applies:
   * the **employee's supervisor**: level 1 = direct, 2 = their supervisor, …;
     unavailable people are passed over;
   * an **approval group**, where any one active member approves;
-  * **Finance**.
+  * the **Finance group**.
 
   A step can carry an amount threshold ("only needed above 1,000").
 * **Example:**
@@ -327,7 +334,7 @@ rule matches, the **default** applies:
   |---|---|---|
   | 10 | Reimbursement · Department A | 1. Person 1 → 2. Person 2 |
   | 20 | Reimbursement · Department B | 1. Person 1 |
-  | – | Default | Supervisor (escalating) → Finance |
+  | – | Default | Supervisor (escalating) → Finance group |
 * **On submit:** the matching rule's steps are copied onto the report. **Later rule
   changes don't affect reports already submitted.** Who approves a supervisor or group
   step is decided when it is that step's turn.
@@ -337,7 +344,7 @@ rule matches, the **default** applies:
   * steps under their amount threshold are skipped, but at least one approval is always
     required;
   * a step nobody can approve (an empty group, or an approver who has left) goes to
-    Finance.
+    the Finance group.
 * **One step at a time:** only the current step's approvers see the report in their
   queue, with their role ("Named approver (step 1 of 2)", "Controllers member (step 2
   of 2)", "Delegated by …"). Only they get the email, and reminders restart at each
@@ -417,7 +424,8 @@ The NetSuite **supervisor** hierarchy, pulled with the employee records, decides
 |---|---|---|
 | Everyone | Their own reports, in every subsidiary they belong to | – |
 | A manager | Their own reports, plus the submitted reports of **everyone below them in the hierarchy**: direct reports, their reports, and so on. See *Team reports*. | Only reports of their **direct** reports |
-| Finance (`approve_any_expensereport` / `sync_expensereport`) | All submitted reports | Any report |
+| Users with *view all expense reports* (`view_all_expensereport`) or *push to NetSuite* (`sync_expensereport`) | All submitted reports | Only what the approval rules give them |
+| Finance approval group members | (as their role allows) | Finance steps, and reports whose approver is not available |
 
 * Nobody sees reports of their peers or of anyone above them.
 * Drafts stay private to their author until they are submitted.

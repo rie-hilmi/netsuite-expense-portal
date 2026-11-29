@@ -121,6 +121,10 @@ def load(stdout=None):
         "ns_class": NsClass.objects.get(name="Services"), "location": Location.objects.get(name="Headquarters"),
         "supervisor": Employee.objects.get(ns_id="10")})          # Alex Manager
 
+    # The Finance approval group: Finance steps and the fallback when no approver is available.
+    finance = ApprovalGroup.finance() or ApprovalGroup.objects.create(name="Finance", is_finance=True)
+    finance.members.add(*User.objects.filter(username="finance"))
+
     groups = {}
     for name, (description, members) in GROUPS.items():
         group, _ = ApprovalGroup.objects.update_or_create(name=name, defaults={"description": description})

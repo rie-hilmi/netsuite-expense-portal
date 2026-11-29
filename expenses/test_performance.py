@@ -29,7 +29,7 @@ class QueryCountTests(TestCase):
         self.emp = User.objects.create_user("sam", "employee@example.com", "pw")
         self.staff = User.objects.create_user("rina", "staff@example.com", "pw")
         self.fin = User.objects.create_user("fin", "fin@example.com", "pw")
-        self.fin.user_permissions.add(Permission.objects.get(codename="approve_any_expensereport"),
+        self.fin.user_permissions.add(Permission.objects.get(codename="view_all_expensereport"),
                                       Permission.objects.get(codename="sync_expensereport"))
         pull_reference_data(client=MockNetSuiteClient())
         self.sam = Employee.objects.get(user=self.emp, subsidiary__ns_id="1")
