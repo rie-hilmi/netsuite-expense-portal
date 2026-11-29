@@ -19,7 +19,7 @@ from .employee_context import set_active_employee
 from .audit import history_for
 from .policy import check as policy_check
 from .policy import check_many as policy_check_many
-from .forms import ExpenseLineFormSet, ExpenseReportForm, RejectForm
+from .forms import ExpenseLineFormSet, ExpenseReportForm, RejectForm, ReportSearchForm
 from .models import ExpenseLine, ExpenseReport, IntegrationLog, SyncLog
 
 
@@ -86,8 +86,13 @@ def report_list(request):
     status = request.GET.get("status")
     if status:
         reports = reports.filter(status=status)
+    search = ReportSearchForm(request.GET)
+    reports = search.apply(reports)
     page = _page(request, reports)
+    from urllib.parse import urlencode
     return render(request, "expenses/report_list.html", {
+        "search": search,
+        "search_query": urlencode({k: v for k in ("number", "date_from", "date_to") if (v := request.GET.get(k))}),
         "reports": page,
         "page_obj": page,
         "employee": emp,
@@ -252,11 +257,14 @@ def team_list(request):
     employee = request.GET.get("employee")
     if employee:
         reports = reports.filter(employee__user_id=employee)
+    search = ReportSearchForm(request.GET)
+    reports = search.apply(reports)
     from .models import Employee
     people = Employee.objects.filter(
         pk__in=services.team_reports(request.user).values("employee_id"), user__isnull=False).order_by("name")
     page = _page(request, reports)
     return render(request, "expenses/team_list.html", {
+        "search": search,
         "reports": page,
         "page_obj": page,
         "statuses": ExpenseReport.Status.choices,
@@ -269,7 +277,9 @@ def team_list(request):
 
 @login_required
 def approval_list(request):
-    page = _page(request, services.reports_awaiting(request.user).for_lists().order_by("submitted_at", "id"))
+    search = ReportSearchForm(request.GET)
+    page = _page(request, search.apply(services.reports_awaiting(request.user)).for_lists()
+                 .order_by("submitted_at", "id"))
     reports = list(page)
     overdue_before = timezone.now() - timezone.timedelta(days=settings.APPROVAL_REMINDER_DAYS)
     policies = policy_check_many(reports)          # one batch, not one check per report
@@ -278,6 +288,7 @@ def approval_list(request):
         report.policy = policies[report.pk]
         report.overdue = bool(report.submitted_at and report.submitted_at <= overdue_before)
     return render(request, "expenses/approval_list.html", {
+        "search": search,
         "reports": reports,
         "page_obj": page,
         "to_reject": services.reports_to_reject(request.user),
@@ -434,9 +445,11 @@ def approval_rules(request):
 
     from . import routing
     from .admin import describe_conditions, shadowed_by, step_text
-    from .models import ApprovalRule, Employee, ExpenseTransactionType
+    from .models import ApprovalGroup, ApprovalRule, Employee, ExpenseTransactionType
 
-    if not request.user.has_perm("expenses.view_approvalrule"):
+    from .setup import has_any_perm
+
+    if not has_any_perm(request.user, ApprovalRule):
         raise PermissionDenied
 
     class TesterForm(dj_forms.Form):
@@ -471,4 +484,6 @@ def approval_rules(request):
     return render(request, "expenses/approval_rules.html", {
         "rules": rules, "form": form, "result": result,
         "can_change": request.user.has_perm("expenses.change_approvalrule"),
+        "can_add": request.user.has_perm("expenses.add_approvalrule"),
+        "can_groups": has_any_perm(request.user, ApprovalGroup),
     })

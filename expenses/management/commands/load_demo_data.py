@@ -32,12 +32,20 @@ class Command(BaseCommand):
                 user.set_password("demo1234")
                 user.save()
             user.groups.add(*groups)
+        # Administrator: does everything in the portal (Setup menu); the Django admin stays as a fallback.
+        admin, created = User.objects.get_or_create(username="admin", defaults={
+            "email": "admin@example.com", "first_name": "Ada", "last_name": "Admin",
+            "is_staff": True, "is_superuser": True})
+        if created:
+            admin.set_password("demo1234")
+            admin.save()
         pull_reference_data(client=MockNetSuiteClient(), stdout=self.stdout)
         from expenses import demo
         demo.load(stdout=self.stdout)
         _demo_limits()
         self.stdout.write(self.style.SUCCESS(
-            "Demo users (password demo1234): staff -> employee -> manager hierarchy, finance, engineer; "
+            "Demo users (password demo1234): admin (administrator); staff -> employee -> manager hierarchy, "
+            "finance, engineer; "
             "approvers cfo, sales_director, eng_lead, treasury, country_manager"
         ))
 

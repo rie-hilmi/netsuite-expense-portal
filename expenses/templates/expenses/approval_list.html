@@ -3,7 +3,7 @@
 {% load humanize %}
 {% block content %}
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-  <h1 class="text-2xl font-semibold">Awaiting your approval</h1>
+  <h1 class="page-title">Awaiting your approval</h1>
   <a href="{% url 'expenses:delegations' %}" class="btn btn-secondary"><i class="bi bi-calendar2-x"></i> Out of office</a>
 </div>
 {% if to_reject %}
@@ -20,6 +20,7 @@
   </ul>
 </div>
 {% endif %}
+{% include "expenses/_report_search.html" %}
 {% for d in covering_for %}
 <div class="alert alert-info"><div>You are approving on behalf of <strong>{{ d.delegator|person }}</strong> until {{ d.end_date|date:"DATE_FORMAT" }}{% if d.reason %} ({{ d.reason }}){% endif %}.</div></div>
 {% endfor %}
@@ -37,7 +38,7 @@
     <td class="text-xs text-slate-600">{{ report.my_role }}</td>
     <td class="text-right"><a href="{% url 'expenses:report_detail' report.pk %}" class="btn btn-sm btn-primary">Review</a></td>
   </tr>
-  {% empty %}<tr><td colspan="11" class="py-8 text-center text-slate-500">Nothing to approve.</td></tr>
+  {% empty %}<tr><td colspan="11" class="py-8 text-center text-slate-500">{% if search.active %}No reports match your search.{% else %}Nothing to approve.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

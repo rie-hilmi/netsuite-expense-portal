@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="mb-2 flex flex-wrap items-center justify-between gap-3">
-  <h1 class="text-2xl font-semibold">NetSuite integration</h1>
+  <h1 class="page-title">NetSuite integration</h1>
   <form method="post">{% csrf_token %}<button class="btn btn-secondary"><i class="bi bi-arrow-repeat"></i> Refresh reference data</button></form>
 </div>
 <p class="mb-4 text-sm text-slate-500">Connection mode: <strong>{{ netsuite_mode }}</strong>. Employees, expense categories, currencies and segments come from NetSuite; approved reports are pushed back as Expense Report transactions.</p>

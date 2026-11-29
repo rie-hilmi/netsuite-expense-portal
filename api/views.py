@@ -159,6 +159,10 @@ SCOPE_PARAM = OpenApiParameter(
         SCOPE_PARAM,
         OpenApiParameter("status", str, enum=[c[0] for c in ExpenseReport.Status.choices]),
         OpenApiParameter("employee", int, description="scope=mine: only this employee record (subsidiary)"),
+        OpenApiParameter("number", str, description="Transaction number: portal reference (ER-00012) or "
+                                                    "NetSuite transaction number / internal ID (partial match)"),
+        OpenApiParameter("date_from", OpenApiTypes.DATE, description="Transaction date on or after (YYYY-MM-DD)"),
+        OpenApiParameter("date_to", OpenApiTypes.DATE, description="Transaction date on or before (YYYY-MM-DD)"),
     ]),
     retrieve=extend_schema(summary="Get a report with its lines"),
     create=extend_schema(summary="Create a draft report (optionally with lines)"),
@@ -186,6 +190,11 @@ class ExpenseReportViewSet(IdempotencyMixin, viewsets.ModelViewSet):
                 raise exceptions.ValidationError({"scope": "Use mine, team or approvals."})
             if report_status := self.request.query_params.get("status"):
                 qs = qs.filter(status=report_status)
+            from expenses.forms import ReportSearchForm
+            search = ReportSearchForm(self.request.query_params)
+            if not search.is_valid():
+                raise exceptions.ValidationError(search.errors)
+            qs = search.apply(qs)
         else:
             qs = services.visible_reports(user)
         return qs.for_lists()

@@ -7,20 +7,89 @@
 @source "../templates";
 @source "../expenses/templates";
 @source "../expenses/forms.py";
+@source "../expenses/setup.py";
 
+/* Self-hosted variable fonts (static/vendor/fonts, OFL licence): no third-party font requests. */
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("../vendor/fonts/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap;
+  src: url("../vendor/fonts/inter-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Sora"; font-style: normal; font-weight: 100 800; font-display: swap;
+  src: url("../vendor/fonts/sora-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Sora"; font-style: normal; font-weight: 100 800; font-display: swap;
+  src: url("../vendor/fonts/sora-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+
+/*
+ * Light theme in the style of the Algolia docs: white surfaces, cool blue-grey
+ * neutrals (mapped onto Tailwind's slate scale, so every slate-* class follows)
+ * and a "xenon" blue accent.
+ */
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --color-brand-50: #eef4fb;
-  --color-brand-100: #d7e4f4;
-  --color-brand-500: #4a6fa5;
-  --color-brand-600: #3d5e8f;
-  --color-brand-700: #324e78;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Sora", "Inter", ui-sans-serif, system-ui, sans-serif;
+
+  --color-slate-50: #f5f5fa;
+  --color-slate-100: #ebecf5;
+  --color-slate-200: #d6d6e7;
+  --color-slate-300: #c4c7dc;
+  --color-slate-400: #9698c3;
+  --color-slate-500: #777aaf;
+  --color-slate-600: #5a5e9a;
+  --color-slate-700: #484c7a;
+  --color-slate-800: #36395a;
+  --color-slate-900: #23263b;
+
+  --color-brand-50: #f2f4ff;
+  --color-brand-100: #e3e9ff;
+  --color-brand-200: #c2cfff;
+  --color-brand-500: #3d66ff;
+  --color-brand-600: #003dff;
+  --color-brand-700: #0032d1;
 }
 
 @layer base {
-  body { @apply bg-slate-100 text-slate-800 antialiased; }
-  h1, h2, h3 { @apply text-slate-900; }
+  body { @apply bg-white text-slate-700 antialiased; font-feature-settings: "cv11", "ss01"; }
+  h1, h2, h3 { @apply font-display tracking-tight text-slate-900; }
   a { @apply text-brand-600 hover:text-brand-700; }
+  ::selection { @apply bg-brand-100 text-slate-900; }
+}
+
+/* Layout: left sidebar, top bar, page headers */
+@layer components {
+  .sidebar { @apply fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200; }
+  .brand { @apply flex items-center gap-2 font-display text-[15px] font-semibold tracking-tight text-slate-900 hover:text-slate-900; }
+  .brand-mark { @apply inline-flex size-7 items-center justify-center rounded-md bg-brand-600 text-sm text-white; }
+  .side-label { @apply text-[11px] font-semibold tracking-wider text-slate-500 uppercase; }
+  .side-link { @apply flex items-center gap-2.5 rounded-md px-3 py-1.5 text-sm font-medium text-slate-700 transition-colors
+                      hover:bg-slate-50 hover:text-slate-900; }
+  .side-link > .bi { @apply text-base text-slate-400; }
+  .side-link.active { @apply bg-brand-50 text-brand-600; }
+  .side-link.active > .bi { @apply text-brand-600; }
+  .side-badge { @apply rounded-full bg-brand-600 px-1.5 py-px text-[11px] font-semibold text-white; }
+  .context-switch { @apply flex w-full items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium
+                           text-slate-800 shadow-xs hover:border-slate-300 hover:text-slate-900; }
+  .avatar { @apply inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-semibold text-brand-700; }
+  .topbar { @apply sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-slate-200 bg-white/85 px-4 backdrop-blur sm:px-6 lg:px-8; }
+
+  .page-header { @apply mb-5 flex flex-wrap items-start justify-between gap-3; }
+  .page-title { @apply font-display text-2xl font-semibold tracking-tight text-slate-900; }
+  .page-lead { @apply mt-1 max-w-3xl text-sm text-slate-500; }
+  .eyebrow { @apply mb-1 text-xs font-semibold tracking-wider text-brand-600 uppercase; }
+  .section-title { @apply mb-2 font-display text-base font-semibold text-slate-900; }
+  .breadcrumb { @apply mb-2 flex items-center gap-1.5 text-xs font-medium text-slate-500; }
+  .breadcrumb .bi { @apply text-[10px]; }
+  .breadcrumb a { @apply text-slate-500 hover:text-brand-600; }
+
+  .tabs { @apply flex gap-1 overflow-x-auto border-b border-slate-200; }
+  .tab { @apply -mb-px border-b-2 border-transparent px-3 py-2 text-sm font-medium whitespace-nowrap text-slate-600 hover:text-slate-900; }
+  .tab.active { @apply border-brand-600 text-brand-600; }
+
+  .checklist { @apply grid max-h-64 gap-x-4 gap-y-1 overflow-y-auto rounded-md border border-slate-200 p-3 sm:grid-cols-2 lg:grid-cols-3; }
+  .checklist-item { @apply flex items-center gap-2 text-sm text-slate-700; }
 }
 
 @layer components {
@@ -45,15 +114,15 @@
   .field-error { @apply mt-1 text-xs text-red-600; }
 
   /* Surfaces */
-  .card { @apply rounded-lg border border-slate-200 bg-white shadow-sm; }
+  .card { @apply rounded-lg border border-slate-200 bg-white shadow-[0_1px_3px_0_rgba(35,38,59,0.06)]; }
   .card-body { @apply p-4 sm:p-5; }
   .card-header { @apply border-b border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700; }
   .stat-label { @apply text-xs font-medium tracking-wide text-slate-500 uppercase; }
 
   /* Tables */
   .table { @apply w-full text-left text-sm; }
-  .table thead th { @apply border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold tracking-wide whitespace-nowrap text-slate-600 uppercase; }
-  .table tbody td { @apply border-b border-slate-100 px-3 py-2.5 align-middle; }
+  .table thead th { @apply border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold tracking-wider whitespace-nowrap text-slate-600 uppercase; }
+  .table tbody td { @apply border-b border-slate-100 px-3 py-2.5 align-middle text-slate-800; }
   .table tbody tr:last-child td { @apply border-b-0; }
   .table-hover tbody tr { @apply cursor-pointer hover:bg-brand-50; }
 
@@ -79,7 +148,7 @@
   .ns-status-ca-not_settled { @apply border-amber-300 bg-amber-50 text-amber-800; }
   .ns-status-ca-in_progress { @apply border-sky-300 bg-sky-50 text-sky-800; }
   .ns-status-ca-settled { @apply border-emerald-300 bg-emerald-50 text-emerald-800; }
-  .badge-muted { @apply bg-slate-700 text-slate-200; }
+  .badge-muted { @apply border border-amber-200 bg-amber-50 text-amber-800; }
 
   /* Alerts (Django message tags: debug, info, success, warning, error) */
   .alert { @apply mb-4 flex items-start gap-3 rounded-md border px-4 py-3 text-sm; }
@@ -88,11 +157,9 @@
   .alert-warning { @apply border-amber-200 bg-amber-50 text-amber-900; }
   .alert-error { @apply border-red-200 bg-red-50 text-red-900; }
 
-  .nav-link { @apply rounded-md px-3 py-2 text-sm font-medium text-slate-300 hover:bg-slate-800 hover:text-white; }
-  .nav-link.active { @apply bg-slate-800 text-white; }
 
   .filter-pill { @apply rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50; }
-  .filter-pill.active { @apply border-slate-800 bg-slate-800 text-white hover:bg-slate-700 hover:text-white; }
+  .filter-pill.active { @apply border-brand-600 bg-brand-50 text-brand-600 hover:bg-brand-100 hover:text-brand-700; }
 }
 
 /* ------------------------------------------------------------------------

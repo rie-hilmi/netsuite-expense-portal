@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}{% if obj %}{{ obj }}{% else %}New {{ section.singular }}{% endif %} · Setup · Expense Portal{% endblock %}
+{% block content %}
+<nav class="breadcrumb" aria-label="Breadcrumb">
+  <span>Setup</span><i class="bi bi-chevron-right"></i>
+  <a href="{% if section.key == 'approval-rules' %}{% url 'expenses:approval_rules' %}{% else %}{{ section.list_url }}{% endif %}">{{ section.label }}</a>
+</nav>
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{% if obj %}{{ obj }}{% else %}New {{ section.singular }}{% endif %}</h1>
+    {% if section.help %}<p class="page-lead">{{ section.help }}</p>{% endif %}
+    {% if not can_save %}<p class="page-lead"><i class="bi bi-eye"></i> You can view this {{ section.singular }} but not change it.</p>{% endif %}
+  </div>
+</div>
+
+<form method="post" enctype="multipart/form-data" class="space-y-6" novalidate>{% csrf_token %}
+  {% if form.non_field_errors %}<div class="alert alert-error"><div>{{ form.non_field_errors|striptags }}</div></div>{% endif %}
+
+  {% if section.key == "roles" %}
+    {% include "expenses/setup/_role_form.html" %}
+  {% else %}
+  <div class="card card-body">
+    <div class="grid gap-5 sm:grid-cols-2">
+      {% for field in form %}
+        {% include "expenses/setup/_field.html" with wide=field.field.widget.allow_multiple_selected %}
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if steps %}
+  <div>
+    <h2 class="section-title">Approval steps</h2>
+    <p class="mb-2 text-sm text-slate-500">Approved one after another, lowest sequence first. A step with “Only above” is skipped for smaller reports.</p>
+    {{ steps.management_form }}
+    {% if steps.non_form_errors %}<div class="alert alert-error"><div>{{ steps.non_form_errors|striptags }}</div></div>{% endif %}
+    <div class="card overflow-x-auto">
+      <table class="table" id="steps-table">
+        <thead><tr><th class="w-20">Seq.</th><th>Approver</th><th>Person / level / group</th><th class="w-36">Only above</th>{% if can_save %}<th class="w-16">Remove</th>{% endif %}</tr></thead>
+        <tbody>
+        {% for f in steps.forms %}{% include "expenses/setup/_step_row.html" %}{% endfor %}
+        </tbody>
+      </table>
+      <template id="step-template">{% with f=steps.empty_form %}{% include "expenses/setup/_step_row.html" %}{% endwith %}</template>
+    </div>
+    {% if can_save %}<button type="button" class="btn btn-secondary mt-2" data-add-step><i class="bi bi-plus-lg"></i> Add step</button>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if can_save %}
+  <div class="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4">
+    <button class="btn btn-primary"><i class="bi bi-check-lg"></i> Save</button>
+    {% if section.can_add %}<button name="save_add" value="1" class="btn btn-secondary">Save and add another</button>{% endif %}
+    <a href="{% if section.key == 'approval-rules' %}{% url 'expenses:approval_rules' %}{% else %}{{ section.list_url }}{% endif %}" class="btn btn-link">Cancel</a>
+  </div>
+  {% endif %}
+</form>
+
+{% if can_delete %}
+<form method="post" action="{% url 'expenses:setup_delete' section.key obj.pk %}" class="mt-4"
+      onsubmit="return confirm('Delete this {{ section.singular }}? This cannot be undone.')">{% csrf_token %}
+  <button class="btn btn-danger"><i class="bi bi-trash"></i> Delete {{ section.singular }}</button>
+</form>
+{% endif %}
+
+{% if history %}
+<div class="mt-8">
+  <h2 class="section-title">History</h2>
+  <ul class="card divide-y divide-slate-100 text-sm">
+    {% for h in history %}<li class="flex flex-wrap gap-x-3 px-4 py-2"><span class="w-20 font-medium">{{ h.what }}</span>
+      <span class="text-slate-600">{{ h.who }}</span>
+      <span class="ml-auto text-slate-500">{{ h.when|date:"d M Y H:i" }}</span></li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if steps %}
+<script>
+  (() => {
+    const table = document.querySelector('#steps-table tbody');
+    const total = document.getElementById('id_steps-TOTAL_FORMS');
+    const sync = (row) => {
+      const type = row.querySelector('[data-approver-type]');
+      if (!type) return;
+      row.querySelectorAll('[data-for]').forEach((el) => {
+        el.closest('[data-cell]').classList.toggle('hidden', el.dataset.for !== type.value);
+      });
+      const none = row.querySelector('[data-none]');
+      if (none) none.classList.toggle('hidden', type.value !== 'finance');
+    };
+    table.querySelectorAll('tr').forEach(sync);
+    table.addEventListener('change', (e) => { if (e.target.matches('[data-approver-type]')) sync(e.target.closest('tr')); });
+    const add = document.querySelector('[data-add-step]');
+    if (add) add.addEventListener('click', () => {
+      const n = parseInt(total.value, 10);
+      const html = document.getElementById('step-template').innerHTML.replace(/__prefix__/g, n);
+      table.insertAdjacentHTML('beforeend', html);
+      const row = table.lastElementChild;
+      row.querySelector('[name$="-sequence"]').value = n + 1;
+      total.value = n + 1;
+      sync(row);
+    });
+  })();
+</script>
+{% endif %}
+{% endblock %}

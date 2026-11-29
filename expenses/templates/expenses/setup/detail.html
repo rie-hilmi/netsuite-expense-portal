@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ obj }} · Setup · Expense Portal{% endblock %}
+{% block content %}
+{% include "expenses/setup/_tabs.html" %}
+<nav class="breadcrumb" aria-label="Breadcrumb">
+  <span>Setup</span><i class="bi bi-chevron-right"></i><a href="{{ section.list_url }}">{{ section.label }}</a>
+</nav>
+<div class="page-header"><div>
+  <h1 class="page-title">{{ obj }}</h1>
+  <p class="page-lead"><i class="bi bi-cloud-download"></i> Read-only: comes from NetSuite with the reference-data refresh.</p>
+</div></div>
+<div class="card max-w-2xl">
+  <dl class="divide-y divide-slate-100 text-sm">
+    {% for label, value in fields %}
+    <div class="grid grid-cols-3 gap-4 px-4 py-2.5"><dt class="text-slate-500">{{ label }}</dt>
+      <dd class="col-span-2 text-slate-900">{% if value is True %}Yes{% elif value is False %}No{% else %}{{ value|default:"–" }}{% endif %}</dd></div>
+    {% endfor %}
+  </dl>
+</div>
+{% endblock %}

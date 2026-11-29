@@ -4,65 +4,98 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Expense Portal{% endblock %}</title>
+  <link rel="preload" href="{% static 'vendor/fonts/inter-latin-wght-normal.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link href="{% static 'css/app.css' %}" rel="stylesheet">
   <link href="{% static 'vendor/bootstrap-icons/bootstrap-icons.min.css' %}" rel="stylesheet">
 </head>
 <body class="min-h-screen">
-<nav class="mb-6 bg-slate-900">
-  <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-    <a href="{% url 'expenses:report_list' %}" class="flex items-center gap-2 text-lg font-semibold text-white hover:text-white">
-      <i class="bi bi-receipt text-amber-400"></i> Expense Portal
-    </a>
-    {% if user.is_authenticated %}
-    <button type="button" class="ml-auto rounded-md p-2 text-slate-300 hover:bg-slate-800 md:hidden" data-toggle="#nav-menu" aria-label="Menu">
-      <i class="bi bi-list text-xl"></i>
-    </button>
-    <div id="nav-menu" class="hidden w-full flex-col gap-3 md:flex md:w-auto md:flex-1 md:flex-row md:items-center">
-      <div class="flex flex-col gap-1 md:flex-row">
-        {% with url=request.resolver_match.url_name %}
-        <a class="nav-link {% if url == 'report_list' %}active{% endif %}" href="{% url 'expenses:report_list' %}">My reports</a>
-        <a class="nav-link {% if url == 'approval_list' %}active{% endif %}" href="{% url 'expenses:approval_list' %}">Approvals
-          {% if approval_count %}<span class="badge ml-1 bg-amber-400 text-slate-900">{{ approval_count }}</span>{% endif %}</a>
-        {% if has_team %}<a class="nav-link {% if url == 'team_list' %}active{% endif %}" href="{% url 'expenses:team_list' %}">Team reports</a>{% endif %}
-        {% if perms.expenses.view_approvalrule %}<a class="nav-link {% if url == 'approval_rules' %}active{% endif %}" href="{% url 'expenses:approval_rules' %}">Approval rules</a>{% endif %}
-        {% if perms.expenses.sync_expensereport %}<a class="nav-link {% if url == 'integration' %}active{% endif %}" href="{% url 'expenses:integration' %}">NetSuite integration</a>{% endif %}
-        {% if user.is_staff %}<a class="nav-link" href="{% url 'admin:index' %}">Admin</a>{% endif %}
-        {% endwith %}
-      </div>
-      <div class="flex flex-wrap items-center gap-2 md:ml-auto">
-        {% if netsuite_mode == "mock" %}<span class="badge badge-muted">NetSuite: mock mode</span>{% endif %}
-        <span class="text-sm text-slate-300">{{ active_employee.name|default:user.username }}</span>
-        {% if active_employee %}
-          {% if employee_choice_count > 1 %}
-          <a href="{% url 'expenses:select_employee' %}" class="btn btn-sm btn-warning" title="Switch subsidiary">
-            <i class="bi bi-building"></i> {{ active_employee.context_label }} <i class="bi bi-arrow-left-right"></i></a>
-          {% else %}
-          <span class="badge bg-slate-100 text-slate-800"><i class="bi bi-building mr-1"></i>{{ active_employee.context_label }}</span>
-          {% endif %}
-        {% endif %}
-        <form method="post" action="{% url 'logout' %}">{% csrf_token %}
-          <button class="btn btn-sm border-slate-500 text-slate-100 hover:bg-slate-800">Log out</button></form>
-      </div>
-    </div>
+{% if user.is_authenticated %}
+<div id="sidebar-backdrop" class="fixed inset-0 z-30 hidden bg-slate-900/30 lg:hidden" data-sidebar-close></div>
+<aside id="sidebar" class="sidebar -translate-x-full lg:translate-x-0" aria-label="Main menu">
+  <div class="flex h-14 shrink-0 items-center gap-2 border-b border-slate-200 px-5">
+    <a href="{% url 'expenses:report_list' %}" class="brand"><span class="brand-mark"><i class="bi bi-receipt"></i></span> Expense Portal</a>
+    <button type="button" class="ml-auto rounded-md p-1.5 text-slate-500 hover:bg-slate-100 lg:hidden" data-sidebar-close aria-label="Close menu"><i class="bi bi-x-lg"></i></button>
+  </div>
+  {% if active_employee %}
+  <div class="border-b border-slate-200 px-4 py-3">
+    <div class="side-label mb-1">Subsidiary</div>
+    {% if employee_choice_count > 1 %}
+    <a href="{% url 'expenses:select_employee' %}" class="context-switch" title="Switch subsidiary">
+      <i class="bi bi-building text-slate-400"></i><span class="truncate">{{ active_employee.context_label }}</span><i class="bi bi-chevron-expand ml-auto text-slate-400"></i></a>
+    {% else %}
+    <div class="context-switch cursor-default"><i class="bi bi-building text-slate-400"></i><span class="truncate">{{ active_employee.context_label }}</span></div>
     {% endif %}
   </div>
-</nav>
-<main class="mx-auto max-w-7xl px-4 pb-12">
-  {% for message in messages %}
-  <div class="alert alert-{{ message.tags }}" role="alert">
-    <div class="flex-1">{{ message }}</div>
-    <button type="button" class="text-current opacity-60 hover:opacity-100" data-dismiss aria-label="Close"><i class="bi bi-x-lg"></i></button>
+  {% endif %}
+  <nav class="flex-1 overflow-y-auto px-3 py-4">
+    {% for group in menu %}
+    <div class="{% if not forloop.first %}mt-6{% endif %}">
+      <div class="side-label px-3 pb-1.5">{{ group.label }}</div>
+      <ul class="space-y-0.5">
+        {% for item in group.items %}
+        <li><a href="{{ item.url }}" class="side-link{% if item.active %} active{% endif %}"{% if item.active %} aria-current="page"{% endif %}>
+          <i class="bi bi-{{ item.icon }}"></i><span class="flex-1 truncate">{{ item.label }}</span>
+          {% if item.badge %}<span class="side-badge">{{ item.badge }}</span>{% endif %}</a></li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+    {% if user.is_staff %}
+    <div class="mt-6 border-t border-slate-200 pt-3">
+      <a href="{% url 'admin:index' %}" class="side-link text-xs text-slate-500"><i class="bi bi-tools"></i> Django admin (fallback)</a>
+    </div>
+    {% endif %}
+  </nav>
+  <div class="flex shrink-0 items-center gap-3 border-t border-slate-200 px-4 py-3">
+    <span class="avatar">{{ user.first_name|default:user.username|first|upper }}</span>
+    <div class="min-w-0 flex-1 text-sm">
+      <div class="truncate font-medium text-slate-900">{{ active_employee.name|default:user.get_full_name|default:user.username }}</div>
+      <div class="truncate text-xs text-slate-500">{{ user.email|default:user.username }}</div>
+    </div>
+    <form method="post" action="{% url 'logout' %}">{% csrf_token %}
+      <button class="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900" title="Log out" aria-label="Log out"><i class="bi bi-box-arrow-right"></i></button></form>
   </div>
-  {% endfor %}
-  {% block content %}{% endblock %}
-</main>
+</aside>
+{% endif %}
+<div class="{% if user.is_authenticated %}lg:pl-64{% endif %}">
+  {% if user.is_authenticated %}
+  <header class="topbar">
+    <button type="button" class="-ml-1 rounded-md p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden" data-sidebar-open aria-label="Open menu"><i class="bi bi-list text-xl"></i></button>
+    <span class="brand lg:hidden">Expense Portal</span>
+    <div class="ml-auto flex items-center gap-2">
+      {% if netsuite_mode == "mock" %}<span class="badge badge-muted"><i class="bi bi-cone-striped mr-1"></i>NetSuite: mock mode</span>{% endif %}
+    </div>
+  </header>
+  {% endif %}
+  <main class="mx-auto max-w-7xl px-4 pt-6 pb-12 sm:px-6 lg:px-8">
+    {% for message in messages %}
+    <div class="alert alert-{{ message.tags }}" role="alert">
+      <div class="flex-1">{{ message }}</div>
+      <button type="button" class="text-current opacity-60 hover:opacity-100" data-dismiss aria-label="Close"><i class="bi bi-x-lg"></i></button>
+    </div>
+    {% endfor %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
 <script>
-  document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-toggle]');
-    if (t) document.querySelector(t.dataset.toggle).classList.toggle('hidden');
-    const d = e.target.closest('[data-dismiss]');
-    if (d) d.closest('.alert').remove();
-  });
+  (() => {
+    const sidebar = document.getElementById('sidebar');
+    const backdrop = document.getElementById('sidebar-backdrop');
+    const setOpen = (open) => {
+      if (!sidebar) return;
+      sidebar.classList.toggle('-translate-x-full', !open);
+      backdrop.classList.toggle('hidden', !open);
+    };
+    document.addEventListener('click', (e) => {
+      if (e.target.closest('[data-sidebar-open]')) setOpen(true);
+      if (e.target.closest('[data-sidebar-close]')) setOpen(false);
+      const t = e.target.closest('[data-toggle]');
+      if (t) document.querySelector(t.dataset.toggle).classList.toggle('hidden');
+      const d = e.target.closest('[data-dismiss]');
+      if (d) d.closest('.alert').remove();
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
+  })();
 </script>
 {% block scripts %}{% endblock %}
 </body>

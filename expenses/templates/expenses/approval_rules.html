@@ -2,11 +2,11 @@
 {% block title %}Approval rules · Expense Portal{% endblock %}
 {% block content %}
 <div class="mb-2 flex flex-wrap items-center justify-between gap-3">
-  <h1 class="text-2xl font-semibold">Approval rules</h1>
-  {% if can_change %}<div class="flex gap-2">
-    <a href="{% url 'admin:expenses_approvalrule_add' %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> New rule</a>
-    <a href="{% url 'admin:expenses_approvalgroup_changelist' %}" class="btn btn-secondary"><i class="bi bi-people"></i> Approval groups</a>
-  </div>{% endif %}
+  <h1 class="page-title">Approval rules</h1>
+  <div class="flex gap-2">
+    {% if can_add %}<a href="{% url 'expenses:setup_add' 'approval-rules' %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> New rule</a>{% endif %}
+    {% if can_groups %}<a href="{% url 'expenses:setup_list' 'approval-groups' %}" class="btn btn-secondary"><i class="bi bi-people"></i> Approval groups</a>{% endif %}
+  </div>
 </div>
 <p class="mb-4 text-sm text-slate-500">Rules are checked from the top; the <strong>first</strong> one that matches a report decides who approves it, step by step. If none matches, the employee's supervisor approves (escalating up the chain), then Finance. A report keeps the chain it got when it was submitted.</p>
 
@@ -17,7 +17,7 @@
   {% for rule in rules %}
   <tr class="{% if not rule.is_active %}opacity-50{% endif %}">
     <td class="tabular-nums text-slate-500">{{ rule.priority }}</td>
-    <td class="font-medium">{% if can_change %}<a href="{% url 'admin:expenses_approvalrule_change' rule.pk %}">{{ rule.name }}</a>{% else %}{{ rule.name }}{% endif %}{% if not rule.is_active %} <span class="badge badge-draft">inactive</span>{% endif %}</td>
+    <td class="font-medium"><a href="{% url 'expenses:setup_edit' 'approval-rules' rule.pk %}">{{ rule.name }}</a>{% if not rule.is_active %} <span class="badge badge-draft">inactive</span>{% endif %}</td>
     <td class="text-sm">{{ rule.summary }}</td>
     <td class="text-sm">{{ rule.chain|default:"–" }}</td>
     <td class="text-xs">{% if rule.shadow %}<span class="text-amber-700"><i class="bi bi-exclamation-triangle"></i> Never used: "{{ rule.shadow.name }}" catches these reports first</span>{% endif %}</td>

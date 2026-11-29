@@ -12,4 +12,7 @@ def portal(request):
 
         ctx["approval_count"] = reports_awaiting(request.user).count()
         ctx["has_team"] = is_finance(request.user) or bool(subordinate_employee_ids(request.user))
+        from .setup import menu
+
+        ctx["menu"] = menu(request, ctx["approval_count"], ctx["has_team"])
     return ctx

@@ -1,0 +1,6 @@
+{% if tabs %}
+<div class="mb-1 text-xs font-medium tracking-wide text-slate-500 uppercase">{{ family_label }}</div>
+<nav class="tabs mb-5" aria-label="{{ family_label }}">
+  {% for tab in tabs %}<a href="{{ tab.list_url }}" class="tab{% if tab.key == section.key %} active{% endif %}">{{ tab.label }}</a>{% endfor %}
+</nav>
+{% endif %}

@@ -2,9 +2,13 @@
 {% load humanize %}
 {% block title %}Team reports · Expense Portal{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-semibold">{% if is_finance %}All expense reports{% else %}Team expense reports{% endif %}</h1>
+<h1 class="page-title">{% if is_finance %}All expense reports{% else %}Team expense reports{% endif %}</h1>
 <p class="mb-4 text-sm text-slate-500">{% if is_finance %}As Finance you can see every submitted report.{% else %}Reports from everyone who reports to you, directly or further down the chain. Drafts are not shown until they are submitted.{% endif %}</p>
+{% include "expenses/_report_search.html" %}
 <form class="mb-3 flex flex-wrap gap-2" method="get">
+  {% if search.number.value %}<input type="hidden" name="number" value="{{ search.number.value }}">{% endif %}
+  {% if search.date_from.value %}<input type="hidden" name="date_from" value="{{ search.date_from.value }}">{% endif %}
+  {% if search.date_to.value %}<input type="hidden" name="date_to" value="{{ search.date_to.value }}">{% endif %}
   <select name="employee" class="select w-auto" onchange="this.form.submit()">
     <option value="">Everyone</option>
     {% for e in people %}<option value="{{ e.user_id }}" {% if current_employee == e.user_id|stringformat:"s" %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
@@ -30,7 +34,7 @@
     <td class="text-right whitespace-nowrap tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</td>
     <td>{% include "expenses/_status.html" %}</td>
   </tr>
-  {% empty %}<tr><td colspan="9" class="py-8 text-center text-slate-500">No reports.</td></tr>
+  {% empty %}<tr><td colspan="9" class="py-8 text-center text-slate-500">{% if search.active %}No reports match your search.{% else %}No reports.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

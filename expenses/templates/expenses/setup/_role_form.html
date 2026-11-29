@@ -1,0 +1,23 @@
+<div class="card card-body max-w-xl">
+  {% include "expenses/setup/_field.html" with field=form.name %}
+</div>
+<div>
+  <h2 class="section-title">Permissions</h2>
+  {% if form.permissions.errors %}<div class="field-error mb-2">{{ form.permissions.errors|striptags }}</div>{% endif %}
+  {% with selected=form.selected_ids %}
+  <div class="card overflow-x-auto">
+    <table class="table">
+      <thead><tr><th>Area</th><th class="text-center">View</th><th class="text-center">Add</th><th class="text-center">Change</th><th class="text-center">Delete</th><th>Other</th></tr></thead>
+      <tbody>
+      {% for row in form.permission_grid %}
+      <tr>
+        <td class="font-medium">{{ row.label }}</td>
+        {% for p in row.ordered %}<td class="text-center">{% if p %}<input type="checkbox" name="{{ form.permissions.html_name }}" value="{{ p.pk }}" class="size-4 rounded border-slate-300" aria-label="{{ p.name }}"{% if p.pk in selected %} checked{% endif %}{% if not can_save %} disabled{% endif %}>{% endif %}</td>{% endfor %}
+        <td>{% for p in row.extra %}<label class="mr-3 inline-flex items-center gap-1.5 text-sm"><input type="checkbox" name="{{ form.permissions.html_name }}" value="{{ p.pk }}" class="size-4 rounded border-slate-300"{% if p.pk in selected %} checked{% endif %}{% if not can_save %} disabled{% endif %}> {{ p.name|cut:"Can " }}</label>{% endfor %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endwith %}
+</div>

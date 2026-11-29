@@ -1,0 +1,16 @@
+<tr class="align-top">
+  <td>{% for h in f.hidden_fields %}{{ h }}{% endfor %}{{ f.sequence }}{% if f.sequence.errors %}<div class="field-error">{{ f.sequence.errors|striptags }}</div>{% endif %}</td>
+  <td>{{ f.approver_type }}</td>
+  <td>
+    <div data-cell>{{ f.user }}</div>
+    <div data-cell class="flex items-center gap-2">{{ f.supervisor_level }}<span class="text-xs whitespace-nowrap text-slate-500">1 = direct supervisor</span></div>
+    <div data-cell>{{ f.group }}</div>
+    <div data-none class="hidden py-1.5 text-sm text-slate-500">Anyone with Finance approval rights</div>
+    {% for err in f.non_field_errors %}<div class="field-error">{{ err }}</div>{% endfor %}
+    {% if f.user.errors %}<div class="field-error">{{ f.user.errors|striptags }}</div>{% endif %}
+    {% if f.group.errors %}<div class="field-error">{{ f.group.errors|striptags }}</div>{% endif %}
+    {% if f.supervisor_level.errors %}<div class="field-error">{{ f.supervisor_level.errors|striptags }}</div>{% endif %}
+  </td>
+  <td>{{ f.min_amount }}{% if f.min_amount.errors %}<div class="field-error">{{ f.min_amount.errors|striptags }}</div>{% endif %}</td>
+  {% if can_save %}<td class="pt-3 text-center">{% if f.DELETE %}{{ f.DELETE }}{% endif %}</td>{% endif %}
+</tr>

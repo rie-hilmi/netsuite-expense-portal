@@ -207,3 +207,55 @@ class DelegationForm(StyledFieldsMixin, forms.ModelForm):
     def save(self, commit=True):
         self.instance.delegator = self.delegator
         return super().save(commit)
+
+
+class ReportSearchForm(forms.Form):
+    """Search on the report lists: transaction number and/or a transaction date range."""
+
+    number = forms.CharField(required=False, max_length=50, label="Transaction number",
+                             widget=forms.TextInput(attrs={"placeholder": "ER-00012 or NetSuite number",
+                                                           "class": "input pl-9", "type": "search"}))
+    date_from = forms.DateField(required=False, label="Date from",
+                                widget=forms.DateInput(attrs={"type": "date", "class": "input"}))
+    date_to = forms.DateField(required=False, label="Date to",
+                              widget=forms.DateInput(attrs={"type": "date", "class": "input"}))
+
+    def clean(self):
+        data = super().clean()
+        start, end = data.get("date_from"), data.get("date_to")
+        if start and end and end < start:
+            self.add_error("date_to", "“Date to” must be on or after “Date from”.")
+        return data
+
+    @property
+    def active(self):
+        return self.is_valid() and any(self.cleaned_data.values())
+
+    def apply(self, reports):
+        """Filter a report queryset; invalid input filters nothing (the errors are shown)."""
+        if not self.is_valid():
+            return reports
+        return search_reports(reports, **self.cleaned_data)
+
+
+def search_reports(reports, number="", date_from=None, date_to=None):
+    """
+    number: the portal reference (ER-00012, er12 or 12) or the NetSuite transaction
+    number / internal ID (partial match). Dates filter the report (transaction) date.
+    """
+    import re
+
+    from django.db.models import Q
+
+    number = (number or "").strip()
+    if number:
+        cond = Q(ns_tran_id__icontains=number) | Q(ns_internal_id=number)
+        portal = re.fullmatch(r"(?:ER[-\s]?)?0*(\d{1,9})", number, re.IGNORECASE)
+        if portal:
+            cond |= Q(pk=int(portal.group(1)))
+        reports = reports.filter(cond)
+    if date_from:
+        reports = reports.filter(tran_date__gte=date_from)
+    if date_to:
+        reports = reports.filter(tran_date__lte=date_to)
+    return reports

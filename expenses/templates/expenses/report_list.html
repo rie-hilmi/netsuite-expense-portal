@@ -2,15 +2,16 @@
 {% load humanize %}
 {% block content %}
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-  <h1 class="text-2xl font-semibold">My expense reports{% if employee.subsidiary %} <span class="ml-1 text-sm font-normal text-slate-500"><i class="bi bi-building"></i> {{ employee.subsidiary }}</span>{% endif %}</h1>
+  <h1 class="page-title">My expense reports{% if employee.subsidiary %} <span class="ml-1 text-sm font-normal text-slate-500"><i class="bi bi-building"></i> {{ employee.subsidiary }}</span>{% endif %}</h1>
   {% if employee %}<a href="{% url 'expenses:report_create' %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> New report</a>{% endif %}
 </div>
 {% if not employee %}
   <div class="alert alert-warning">Your login is not linked to a NetSuite employee record. Ask Finance to make sure your email address matches your employee record in NetSuite, then refresh reference data.</div>
 {% else %}
+{% include "expenses/_report_search.html" %}
 <div class="mb-3 flex flex-wrap gap-1.5">
-  <a href="?" class="filter-pill {% if not current_status %}active{% endif %}">All</a>
-  {% for value, label in statuses %}<a href="?status={{ value }}" class="filter-pill {% if current_status == value %}active{% endif %}">{{ label }}</a>{% endfor %}
+  <a href="?{{ search_query }}" class="filter-pill {% if not current_status %}active{% endif %}">All</a>
+  {% for value, label in statuses %}<a href="?status={{ value }}{% if search_query %}&amp;{{ search_query }}{% endif %}" class="filter-pill {% if current_status == value %}active{% endif %}">{{ label }}</a>{% endfor %}
 </div>
 <div class="card overflow-x-auto">
 <table class="table table-hover">
@@ -27,7 +28,7 @@
       <td>{% include "expenses/_status.html" %}</td>
     </tr>
   {% empty %}
-    <tr><td colspan="7" class="py-8 text-center text-slate-500">No expense reports yet.</td></tr>
+    <tr><td colspan="7" class="py-8 text-center text-slate-500">{% if search.active %}No reports match your search.{% else %}No expense reports yet.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

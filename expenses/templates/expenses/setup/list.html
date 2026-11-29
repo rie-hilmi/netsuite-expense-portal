@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{{ section.label }} · Setup · Expense Portal{% endblock %}
+{% block content %}
+{% include "expenses/setup/_tabs.html" %}
+<div class="page-header">
+  <div>
+    <div class="eyebrow">Setup</div>
+    <h1 class="page-title">{{ section.label }}</h1>
+    {% if section.help %}<p class="page-lead">{{ section.help }}</p>{% endif %}
+    {% if section.read_only %}<p class="page-lead"><i class="bi bi-cloud-download"></i> Read-only: comes from NetSuite with the reference-data refresh.</p>{% endif %}
+  </div>
+  {% if can_add %}<a href="{% url 'expenses:setup_add' section.key %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> New {{ section.singular }}</a>{% endif %}
+</div>
+
+<form method="get" class="mb-4 flex flex-wrap items-end gap-2">
+  {% if section.search %}
+  <div class="relative w-full sm:w-72">
+    <i class="bi bi-search pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400"></i>
+    <input type="search" name="q" value="{{ q }}" placeholder="Search {{ section.label|lower }}" class="input pl-9" aria-label="Search">
+  </div>
+  {% endif %}
+  {% for f in filters %}
+  <select name="{{ f.param }}" class="select w-auto" aria-label="{{ f.label }}" onchange="this.form.submit()">
+    <option value="">{{ f.label }}: all</option>
+    {% for value, name in f.choices %}<option value="{{ value }}"{% if f.value == value %} selected{% endif %}>{{ name }}</option>{% endfor %}
+  </select>
+  {% endfor %}
+  {% if section.search %}<button class="btn btn-secondary">Search</button>{% endif %}
+  {% if q or request.GET %}<a href="{{ section.list_url }}" class="btn btn-link">Clear</a>{% endif %}
+</form>
+
+<div class="card overflow-x-auto">
+  <table class="table table-hover">
+    <thead><tr>{% for c in section.columns %}<th class="{{ c.css }}">{{ c.label }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr data-href="{% url 'expenses:setup_edit' section.key row.obj.pk %}">
+        {% for value, css in row.cells %}
+        <td class="{{ css }}">{% if forloop.first %}<a class="font-medium" href="{% url 'expenses:setup_edit' section.key row.obj.pk %}">{{ value|default:"–" }}</a>{% else %}{{ value }}{% endif %}</td>
+        {% endfor %}
+      </tr>
+    {% empty %}
+      <tr><td colspan="{{ section.columns|length }}" class="py-10 text-center text-slate-500">Nothing found.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% include "expenses/_pagination.html" with page_obj=page %}
+{% endblock %}
+{% block scripts %}
+<script>
+  document.querySelectorAll('tr[data-href]').forEach((tr) => tr.addEventListener('click', (e) => {
+    if (!e.target.closest('a, button, input')) window.location = tr.dataset.href;
+  }));
+</script>
+{% endblock %}

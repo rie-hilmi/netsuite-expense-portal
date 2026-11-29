@@ -1,0 +1,125 @@
+"""Generic Setup pages: list, add/edit and delete for every section in setup.SECTIONS."""
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.db import transaction
+from django.db.models import ProtectedError, Q
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_POST
+
+from .setup import BY_KEY, FAMILIES, StepFormSet, family_tabs
+
+
+def _section(key, user, action=None):
+    section = BY_KEY.get(key)
+    if section is None:
+        raise Http404
+    if not section.allowed(user, action):
+        raise PermissionDenied
+    return section
+
+
+def _rows(section, objects):
+    return [{"obj": o, "cells": [(c.value(o), c.css) for c in section.columns]} for o in objects]
+
+
+@login_required
+def setup_list(request, key):
+    from .views import _page
+
+    section = _section(key, request.user)
+    qs = section.get_queryset()
+    q = request.GET.get("q", "").strip()
+    if q and section.search:
+        cond = Q()
+        for name in section.search:
+            cond |= Q(**{f"{name}__icontains": q})
+        qs = qs.filter(cond)
+    active_filters = []
+    for param, label, options, names in section.filters:
+        value = request.GET.get(param, "")
+        if value in options:
+            qs = qs.filter(options[value])
+        active_filters.append({"param": param, "label": label, "value": value, "choices": list(names.items())})
+    page = _page(request, qs)
+    return render(request, "expenses/setup/list.html", {
+        "section": section, "rows": _rows(section, page), "page": page, "q": q, "filters": active_filters,
+        "tabs": family_tabs(section, request.user), "family_label": FAMILIES.get(section.family, ""),
+        "can_add": section.allowed(request.user, "add"),
+    })
+
+
+@login_required
+def setup_edit(request, key, pk=None):
+    section = _section(key, request.user, "view" if pk else "add")
+    obj = get_object_or_404(section.get_queryset(), pk=pk) if pk else None
+    if obj is not None and section.model.__name__ == "User" and obj.is_superuser and not request.user.is_superuser:
+        raise PermissionDenied   # only administrators edit administrators
+    can_save = section.allowed(request.user, "change" if pk else "add")
+    if section.read_only:
+        return render(request, "expenses/setup/detail.html", {
+            "section": section, "obj": obj, "fields": _field_values(obj),
+            "tabs": family_tabs(section, request.user), "family_label": FAMILIES.get(section.family, "")})
+
+    data = request.POST if request.method == "POST" and can_save else None
+    form = section.form(data, request.FILES or None, instance=obj, request=request)
+    steps = StepFormSet(data, instance=obj or section.model(), prefix="steps") if key == "approval-rules" else None
+    if not can_save:
+        form.make_read_only()
+        if steps is not None:
+            for f in steps.forms:
+                for field in f.fields.values():
+                    field.disabled = True
+    if data is not None and form.is_valid() and (steps is None or steps.is_valid()):
+        with transaction.atomic():
+            saved = form.save()
+            if steps is not None:
+                steps.instance = saved
+                steps.save()
+        messages.success(request, f"{section.singular.capitalize()} “{saved}” saved.")
+        if "save_add" in request.POST:
+            return redirect("expenses:setup_add", key=key)
+        if key == "approval-rules":
+            return redirect("expenses:approval_rules")
+        return redirect(section.list_url())
+    return render(request, "expenses/setup/form.html", {
+        "section": section, "obj": obj, "form": form, "steps": steps, "can_save": can_save,
+        "can_delete": obj is not None and section.allowed(request.user, "delete"),
+        "history": _history(obj),
+    })
+
+
+@login_required
+@require_POST
+def setup_delete(request, key, pk):
+    section = _section(key, request.user, "delete")
+    obj = get_object_or_404(section.get_queryset(), pk=pk)
+    name = str(obj)
+    try:
+        obj.delete()
+    except ProtectedError:
+        messages.error(request, f"“{name}” is still in use and cannot be deleted. Deactivate it instead.")
+        return redirect("expenses:setup_edit", key=key, pk=pk)
+    messages.success(request, f"{section.singular.capitalize()} “{name}” deleted.")
+    return redirect("expenses:approval_rules" if key == "approval-rules" else section.list_url())
+
+
+def _field_values(obj):
+    rows = []
+    for f in obj._meta.concrete_fields:
+        if f.name == "id":
+            continue
+        value = getattr(obj, f"get_{f.name}_display")() if f.choices else getattr(obj, f.name)
+        rows.append((f.verbose_name.capitalize(), value))
+    return rows
+
+
+def _history(obj, limit=15):
+    history = getattr(obj, "history", None)
+    if obj is None or history is None:
+        return []
+    kinds = {"+": "Created", "~": "Changed", "-": "Deleted"}
+    return [{"when": h.history_date, "what": kinds.get(h.history_type, ""),
+             "who": (h.history_user.get_full_name() or h.history_user.username) if h.history_user else "System"}
+            for h in history.select_related("history_user")[:limit]]

@@ -76,12 +76,12 @@ pip install -r requirements.txt
 cp .env.example .env
 python manage.py migrate
 python manage.py load_demo_data      # demo users + fake NetSuite reference data
-python manage.py createsuperuser     # optional, for /admin
+python manage.py createsuperuser     # optional: your own administrator login
 python manage.py runserver
 ```
 
-Demo hierarchy: `staff` → `employee` → `manager`, plus `finance`. The password for
-all of them is `demo1234`.
+Demo hierarchy: `staff` → `employee` → `manager`, plus `finance`, and `admin` (the
+administrator: every Setup page). The password for all of them is `demo1234`.
 
 The demo also loads **sample approval rules** (`expenses/demo.py`), covering every
 transaction type, department (Sales, Engineering, Finance) and subsidiary (USD and
@@ -189,8 +189,9 @@ API), and the approver decides.
   `isyear`, `isquarter`).
 
 ### Category limits
-Limits are maintained in **Admin → Category limits**; administrators also see them under *Admin → Expense
-categories*. The demo Finance group can manage them there (categories themselves stay view-only, as they come from NetSuite).
+Limits are maintained in **Setup → Category limits** in the portal. The demo Finance
+role can manage them (categories themselves come from NetSuite; only their receipt rule
+is edited in the portal).
 
 * **Per line**, in the **subsidiary currency** (the line's converted amount is compared).
 * **Departments, classes, locations:** multi-select. Leave a field empty to apply to all.
@@ -305,7 +306,7 @@ rule matches, the **default** applies:
    with `approve_any_expensereport`). Finance can always approve any report or step.
 
 #### Approval rules
-*Approval rules* in the menu (Finance), or *Admin → Approval rules / Approval groups*.
+**Setup → Approval rules / Approval groups** in the portal.
 
 * **Conditions:** subsidiary, department, class, location, transaction type, settlement
   (any / only / not), and a minimum and maximum amount in the report's subsidiary
@@ -390,7 +391,8 @@ Each email has a plain-text and an HTML version with a link to the report.
 * The portal links **every** NetSuite employee record with the same email address to
   the same portal login.
   * If a person's records use different emails, set the *User* field on the extra
-    records in **Admin → Employees**. Manual links are kept on the next sync.
+    records in **Setup → Employees** (the *Portal login* field). Manual links are kept on
+    the next sync.
 * At each login, a person with more than one active employee record sees a
   **"Which subsidiary are you working in?"** page. It shows each subsidiary with its
   currency, department, and counts of drafts and pending reports.
@@ -586,6 +588,50 @@ Redis is needed.
 * **Without a worker,** you can still use cron with the management commands
   `push_expense_reports`, `sync_netsuite_reference` and `purge_integration_logs`.
 
+## Setup (administration in the portal)
+Administrators work in the portal, not in the Django admin. The left menu has two groups:
+
+* **Expense:** My reports, Approvals, Team reports, Out of office (everyone).
+* **Setup:** Approval rules, Approval groups, Category limits, Expense categories,
+  Out-of-office delegations, Users, Roles, Employees, NetSuite data (subsidiaries,
+  departments, classes, locations, currencies, transaction types, accounting periods,
+  exchange rates) and NetSuite integration.
+
+**Permissions decide what is shown.** A Setup item appears when the user holds *any*
+permission on it (view, add, change or delete), and the Setup group appears when at least
+one item does. On the page:
+
+| Permission | Allows |
+|---|---|
+| any | open the list and the records (read-only with *view* alone) |
+| add | *New …* |
+| change | save changes |
+| delete | delete (records still in use are refused: deactivate them instead) |
+
+* **Roles** are Django groups: a name plus a permission grid (view / add / change /
+  delete per area, plus *approve any* and *sync to NetSuite*). Users get roles on the
+  **Users** page, which also sets passwords and the administrator flag.
+* **No privilege escalation:** someone who is not an administrator can only grant
+  permissions they hold themselves, can only assign roles made of those, cannot make
+  administrators and cannot edit administrator accounts. Permissions they cannot see on
+  a role are kept as they are.
+* **NetSuite data** is read-only: it comes from the reference-data refresh. Expense
+  categories allow only the portal's *receipt required* rule; employees only the
+  *Portal login* link.
+* Changes keep a **history** (who, when), shown at the bottom of each record.
+* The **Django admin** (`/admin/`) is still there as a fallback, linked at the bottom of
+  the menu for users with *Django admin access* (`is_staff`).
+
+## Searching reports
+*My reports*, *Approvals* and *Team reports* have a search bar:
+
+* **Transaction number:** the portal reference (`ER-00012`, `er12` or `12`) or the
+  NetSuite transaction number / internal ID (partial match, e.g. `EXP-77`).
+* **Date from / Date to:** the report (transaction) date, both ends included.
+
+The status and employee filters keep working with the search. The API takes the same
+filters: `GET /reports/?number=&date_from=YYYY-MM-DD&date_to=YYYY-MM-DD`.
+
 ## Field mapping (portal → NetSuite `expenseReport`)
 
 | Portal | NetSuite |
@@ -645,7 +691,7 @@ call the same `expenses/services.py`.
 |---|---|
 | `GET /me/` | User, employee records (subsidiary, currency, department, class, location), `is_finance`, `has_team`, `approval_count` |
 | `GET /expense-categories/`, `GET /currencies/` | Active reference data for pickers |
-| `GET /reports/?scope=mine\|team\|approvals&status=&employee=` | Paginated lists: own reports, everyone below you in the hierarchy (drafts excluded), or reports waiting for your approval |
+| `GET /reports/?scope=mine\|team\|approvals&status=&employee=&number=&date_from=&date_to=` | Paginated lists: own reports, everyone below you in the hierarchy (drafts excluded), or reports waiting for your approval |
 | `POST /reports/` | Create a draft, optionally with `lines` in the same request |
 | `GET/PATCH/PUT/DELETE /reports/{id}/` | Read; edit (drafts and rejected reports, author only); delete (drafts only). A `lines` list on update replaces the lines: with `id` = update, without = create, missing = delete. |
 | `POST /reports/{id}/submit/` · `approve/` · `reject/` (`reason`) · `sync/` | Workflow actions. `sync` is Finance only. |
@@ -676,7 +722,11 @@ call the same `expenses/services.py`.
   on another domain is added later, add `django-cors-headers`.
 
 ## Styling (Tailwind CSS)
-The UI uses **Tailwind CSS v4**.
+The UI uses **Tailwind CSS v4** with a light theme in the style of the Algolia docs:
+white surfaces, cool blue-grey neutrals (mapped onto Tailwind's `slate-*` scale in
+`assets/app.css`), a blue accent (`brand-*`), Inter for text and Sora for headings.
+The fonts are self-hosted in `static/vendor/fonts` (SIL Open Font License), so pages make
+no third-party requests.
 * `static/css/app.css` is compiled and committed, so running the app does **not** need
   Node.js.
 * Reusable classes such as `.btn`, `.input`, `.card`, `.badge-*` and the `.sublist-*`
@@ -689,7 +739,7 @@ npm install
 npm run build:css      # or: npm run watch:css while developing
 ```
 Commit the updated `static/css/app.css`. Tailwind only generates classes it finds in
-`templates/`, `expenses/templates/` and `expenses/forms.py`.
+`templates/`, `expenses/templates/`, `expenses/forms.py` and `expenses/setup.py`.
 
 ## Performance
 List pages and the API load what they show in a **fixed number of queries**, however
