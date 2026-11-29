@@ -62,6 +62,9 @@ class MeSerializer(serializers.ModelSerializer):
     employees = serializers.SerializerMethodField(
         help_text="The user's NetSuite employee records (one per subsidiary). Pass one of these ids as "
                   "`employee` when creating a report.")
+    can_enter_for = serializers.SerializerMethodField(
+        help_text="Employee records of people who made this user their expense delegate: pass one as "
+                  "`employee` to create a report for them.")
     is_finance = serializers.SerializerMethodField()
     has_team = serializers.SerializerMethodField()
     approval_count = serializers.SerializerMethodField()
@@ -72,7 +75,8 @@ class MeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = get_user_model()
-        fields = ["id", "email", "first_name", "last_name", "account", "role", "roles", "employees", "is_finance",
+        fields = ["id", "email", "first_name", "last_name", "account", "role", "roles", "employees", "can_enter_for",
+                  "is_finance",
                   "has_team", "approval_count"]
 
     def _request(self):
@@ -95,6 +99,13 @@ class MeSerializer(serializers.ModelSerializer):
                 for c in choices]
 
     @extend_schema_field(EmployeeSerializer(many=True))
+    @extend_schema_field(EmployeeSerializer(many=True))
+    def get_can_enter_for(self, user):
+        """Employee records of people who made this user their expense delegate (pass as `employee`)."""
+        qs = services.enterable_employees(user).exclude(user=user).select_related(
+            "subsidiary__currency", "department", "ns_class", "location", "supervisor")
+        return EmployeeSerializer(qs, many=True).data
+
     def get_employees(self, user):
         qs = user.employees.filter(is_active=True).select_related(
             "subsidiary__currency", "department", "ns_class", "location", "supervisor")
@@ -238,6 +249,8 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         help_text="Employee record (subsidiary) to file under. Required on create when the user has "
                   "more than one; ignored on update.")
     employee_name = serializers.CharField(source="employee.name", read_only=True)
+    entered_by = serializers.SerializerMethodField(
+        help_text="Who entered the report when it was not the employee (an expense delegate), else null.")
     custom_fields = custom_fields_field()
     subsidiary = RefSerializer(read_only=True, allow_null=True)
     department = RefSerializer(read_only=True, allow_null=True)
@@ -288,7 +301,7 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
     class Meta:
         model = ExpenseReport
         fields = [
-            "id", "reference", "employee", "employee_name", "transaction_type", "type_label", "kind",
+            "id", "reference", "employee", "employee_name", "entered_by", "transaction_type", "type_label", "kind",
             "is_settlement", "settles", "settlement", "settlement_state", "advance_total", "amount_due",
             "amount_to_return", "return_payment_date", "return_proof", "tran_date", "purpose",
             "subsidiary", "department", "ns_class", "location", "currency",
@@ -311,7 +324,8 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         super().__init__(*args, **kwargs)
         request = self.context.get("request")
         if request is not None and request.user.is_authenticated:
-            self.fields["employee"].queryset = request.user.employees.filter(is_active=True)
+            # their own records, plus those of people who made them their expense delegate
+            self.fields["employee"].queryset = services.enterable_employees(request.user)
 
     def get_settlement(self, report) -> int | None:
         settlement = getattr(report, "settlement", None) if report.is_cash_advance else None
@@ -360,6 +374,11 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
             "can_sync": services.can_sync(user, report),
         }
 
+    def get_entered_by(self, report) -> dict | None:
+        if not report.entered_on_behalf:
+            return None
+        return {"id": report.entered_by_id, "name": services.display_name(report.entered_by)}
+
     def validate(self, attrs):
         validate_custom(self, attrs, "header")
         instance = self.instance
@@ -377,7 +396,8 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
             if "transaction_type" in attrs and attrs["transaction_type"] is None:
                 attrs["transaction_type"] = ExpenseTransactionType.default()
         if self.instance is None and "employee" not in attrs:
-            choices = list(self.fields["employee"].queryset[:2])
+            request = self.context.get("request")
+            choices = list(self.fields["employee"].queryset.filter(user=request.user)[:2]) if request else []
             if len(choices) != 1:
                 raise serializers.ValidationError(
                     {"employee": "Choose the employee record (subsidiary) to file this report under."})
@@ -403,6 +423,9 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         lines = validated_data.pop("lines", [])
         validated_data.setdefault("transaction_type", ExpenseTransactionType.default())
         report = ExpenseReport(**validated_data)
+        request = self.context.get("request")
+        if request is not None:
+            report.entered_by = request.user
         report.apply_employee_segments()
         report.save()
         for index, line in enumerate(lines):

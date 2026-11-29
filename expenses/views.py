@@ -81,8 +81,13 @@ def select_employee(request):
 
 @login_required
 def report_list(request):
+    from django.db.models import Q
+
     emp = request.employee
-    reports = ExpenseReport.objects.filter(employee=emp).for_lists() if emp else ExpenseReport.objects.none()
+    # Own reports (active subsidiary) plus those of people who made the user their expense delegate
+    mine = Q(employee=emp) if emp else Q(pk__in=[])
+    reports = ExpenseReport.objects.filter(mine | Q(employee__expense_delegates=request.user)).distinct().for_lists()
+    delegators = services.enterable_employees(request.user).exclude(user=request.user)
     status = request.GET.get("status")
     if status:
         reports = reports.filter(status=status)
@@ -96,6 +101,7 @@ def report_list(request):
         "reports": page,
         "page_obj": page,
         "employee": emp,
+        "delegators": list(delegators),
         "statuses": ExpenseReport.Status.choices,
         "current_status": status,
     })
@@ -103,14 +109,26 @@ def report_list(request):
 
 @login_required
 def report_edit(request, pk=None):
-    emp = _employee_or_403(request)
+    enterable = services.enterable_employees(request.user)
     if pk:
-        report = get_object_or_404(ExpenseReport, pk=pk, employee=emp)
+        report = get_object_or_404(services.visible_reports(request.user), pk=pk)
+        if report.employee.user_id == request.user.id and request.employee is not None \
+                and report.employee_id != request.employee.pk:
+            raise Http404   # own report of another subsidiary: switch subsidiary first (as before)
+        if not services.acts_for(request.user, report.employee):
+            raise PermissionDenied
         if not report.is_editable:
             messages.warning(request, "This report can no longer be edited.")
             return redirect("expenses:report_detail", pk=pk)
     else:
-        report = ExpenseReport(employee=emp)
+        emp = request.employee
+        wanted = request.GET.get("for")
+        if wanted and wanted.isdigit():   # "New report for …" (expense delegates)
+            emp = enterable.filter(pk=int(wanted)).first() or emp
+        if emp is None:
+            emp = _employee_or_403(request) if not enterable.exists() else enterable.first()
+        report = ExpenseReport(employee=emp, entered_by=request.user)
+    emp = report.employee
     report.apply_employee_segments()
     if report.is_settlement:
         return _settlement_edit(request, report)
@@ -118,7 +136,11 @@ def report_edit(request, pk=None):
     from . import custom_fields as cf
     from .models import CustomField, ExpenseTransactionType
 
-    form = ExpenseReportForm(request.POST or None, instance=report)
+    from django.db.models import Q
+
+    # New report: the current employee record, or someone who made the user their expense delegate
+    choices = enterable.filter(Q(pk=emp.pk) | ~Q(user=request.user)) if report.pk is None else None
+    form = ExpenseReportForm(request.POST or None, instance=report, employees=choices)
     line_fields = cf.definitions(CustomField.Scope.LINE)
     posted_type = request.POST.get("transaction_type") if request.method == "POST" else None
     type_id = int(posted_type) if posted_type and posted_type.isdigit() else (
@@ -180,13 +202,16 @@ def _settlement_edit(request, report):
 @login_required
 @require_POST
 def create_settlement(request, pk):
-    advance = get_object_or_404(ExpenseReport, pk=pk, employee__user=request.user)
+    advance = get_object_or_404(services.visible_reports(request.user), pk=pk)
+    if not services.acts_for(request.user, advance.employee):
+        raise PermissionDenied
     try:
         settlement = services.create_settlement(advance, request.user)
     except ValidationError as exc:
         messages.error(request, _error_text(exc))
         return redirect("expenses:report_detail", pk=pk)
-    if request.employee is None or request.employee.pk != settlement.employee_id:
+    if settlement.employee.user_id == request.user.id and (
+            request.employee is None or request.employee.pk != settlement.employee_id):
         set_active_employee(request, settlement.employee)  # the advance's subsidiary
     messages.info(request, "Enter what you actually spent on each line (0 if nothing). "
                            "Lines cannot be added or removed.")
@@ -221,7 +246,7 @@ def report_detail(request, pk):
                      if f.is_active or f.key in report.custom_values]
     return render(request, "expenses/report_detail.html", {
         "report": report,
-        "is_own_active": is_own and is_active,
+        "is_own_active": (is_own and is_active) or (not is_own and services.acts_for(request.user, report.employee)),
         "is_own_other_subsidiary": is_own and not is_active,
         "lines": lines,
         "line_fields": line_fields,
@@ -435,6 +460,9 @@ def exchange_rate(request):
     from .rates import lookup
 
     emp = request.employee
+    wanted = request.GET.get("employee", "")
+    if wanted.isdigit():   # the report's employee, e.g. when entering as their expense delegate
+        emp = services.enterable_employees(request.user).filter(pk=int(wanted)).first() or emp
     try:
         currency = Currency.objects.get(pk=request.GET.get("currency"))
         on = _date.fromisoformat(request.GET.get("date", ""))

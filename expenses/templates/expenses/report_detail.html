@@ -7,6 +7,7 @@
   <div>
     <div class="text-sm text-slate-600"><i class="bi bi-building"></i> {{ report.subsidiary|default:report.employee.subsidiary }} · {{ report.tran_date }} · {{ report.purpose }}</div>
     <div class="text-xs text-slate-500">Department: {{ report.department|default:"–" }} · Class: {{ report.ns_class|default:"–" }} · Location: {{ report.location|default:"–" }}</div>
+    {% if report.entered_on_behalf %}<div class="mt-1 text-xs text-slate-600"><i class="bi bi-person-check"></i> Entered by {{ report.entered_by.get_full_name|default:report.entered_by.email }} (expense delegate) for {{ report.employee.name }}</div>{% endif %}
     {% if header_custom %}<dl class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">{% for label, value in header_custom %}<div><dt class="inline text-slate-500">{{ label }}:</dt> <dd class="inline font-medium text-slate-800">{{ value|default:"–" }}</dd></div>{% endfor %}</dl>{% endif %}
   </div>
   <div class="flex flex-wrap gap-2">

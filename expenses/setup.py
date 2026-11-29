@@ -114,7 +114,7 @@ class ExpenseCategoryForm(SetupForm):
 class EmployeeForm(SetupForm):
     class Meta:
         model = Employee
-        fields = ["user"]
+        fields = ["user", "expense_delegates"]
         labels = {"user": "Portal login"}
         help_texts = {"user": "Linked automatically by e-mail address when empty. Change it here if needed."}
 
@@ -122,6 +122,9 @@ class EmployeeForm(SetupForm):
         super().__init__(*a, **kw)
         self.fields["user"].queryset = account_users(active_only=False).order_by("email")
         self.fields["user"].label_from_instance = _user_label
+        delegates = self.fields["expense_delegates"]
+        delegates.queryset = account_users().exclude(pk=self.instance.user_id).order_by("first_name", "email")
+        delegates.label_from_instance = _user_label
 
 
 class DelegationAdminForm(SetupForm):
@@ -759,10 +762,15 @@ SECTIONS = [
                  "NetSuite. You can only grant permissions you hold yourself."),
     Section("employees", "Employees", "employee", "person-vcard", Employee,
             [col("Name", "name"), col("Subsidiary", "subsidiary"), col("Department", "department"),
-             col("Supervisor", "supervisor"), col("Portal login", "user"), col("Active", "is_active")],
+             col("Supervisor", "supervisor"), col("Portal login", "user"),
+             col("Expense delegates", lambda e: ", ".join(u.get_full_name() or u.email for u in e.expense_delegates.all())
+                 or "–"),
+             col("Active", "is_active")],
             form=EmployeeForm, can_add=False, can_delete=False, search=("name", "email", "entity_id"),
-            queryset=lambda: Employee.objects.select_related("subsidiary", "department", "supervisor", "user"),
-            help="Employees come from NetSuite. Only the portal login can be changed here."),
+            queryset=lambda: Employee.objects.select_related("subsidiary", "department", "supervisor", "user")
+            .prefetch_related("expense_delegates"),
+            help="Employees come from NetSuite. Here you set their portal login and their expense delegates: "
+                 "people who can enter and submit expense reports for them."),
     # --- NetSuite reference data (read-only, shown as tabs on one page) ---------------
     Section("accounts", "Accounts", "account", "buildings", Tenant,
             [col("Name", "name"), col("Slug", "slug", "font-mono text-xs"), col("Active", "is_active"),

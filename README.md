@@ -828,6 +828,27 @@ one item does. On the page:
   linked at the bottom of the menu for `is_staff` logins. It shows the account you are
   working in.
 
+## Expense delegates (entering on behalf)
+An employee's **expense delegates** can enter, edit and submit expense reports for them,
+for example an assistant entering for a manager. Set them in **Setup → Employees →
+Expense delegates** (one or more people with access to the account).
+
+Example: on *Fakhri Hilmi*'s employee record, *Damar Galih* is an expense delegate. Damar
+then has **New report** (for himself) and **New report for Fakhri Hilmi** on *My reports*;
+the form shows an *Employee* choice.
+
+* **The report is Fakhri's:** his subsidiary, department, class and location, his approval
+  chain and his reimbursement. It records **Entered by Damar Galih** (report page, list,
+  API `entered_by`, history).
+* **Damar** sees Fakhri's reports in *My reports*, can edit drafts, submit, create Cash
+  Advance settlements, and gets the status e-mails (approved, returned, paid) with Fakhri.
+* **Damar never approves a report he entered**, even when an approval rule names him; the
+  step then goes to the next available approver (or the Finance group).
+* Removing the delegate removes that access at once. Fakhri keeps full access to his own
+  reports.
+* **API:** `GET /me/` → `can_enter_for` lists the employee records the user may enter for;
+  pass one as `employee` on `POST /reports/`.
+
 ## Custom fields
 Each account can add its own fields to expense reports, without code changes:
 **Setup → Custom fields → New custom field** (permission: custom fields).

@@ -195,7 +195,10 @@ class ExpenseReportViewSet(IdempotencyMixin, viewsets.ModelViewSet):
             elif scope == "approvals":
                 qs = services.reports_awaiting(user)
             elif scope == "mine":
-                qs = ExpenseReport.objects.filter(employee__user=user)
+                from django.db.models import Q
+
+                # own reports, and those of people who made the user their expense delegate
+                qs = ExpenseReport.objects.filter(Q(employee__user=user) | Q(employee__expense_delegates=user)).distinct()
                 if employee := self.request.query_params.get("employee"):
                     qs = qs.filter(employee_id=employee)
             else:

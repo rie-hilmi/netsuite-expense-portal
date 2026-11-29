@@ -93,21 +93,22 @@ class StepApprovers:
 
 
 def approvers_for(step, report, chart) -> StepApprovers:
-    author = chart.author_of(report.employee_id)
+    # Nobody approves their own report, and an expense delegate never approves what they entered.
+    excluded = {chart.author_of(report.employee_id), getattr(report, "entered_by_id", None)} - {None}
     kind = step.approver_type
     result = StepApprovers()
     if kind == ApproverType.PERSON:
-        if step.user_id and chart.user_active(step.user_id) and step.user_id != author:
+        if step.user_id and chart.user_active(step.user_id) and step.user_id not in excluded:
             result.primary, result.person = [step.user_id], step.user_id
     elif kind == ApproverType.SUPERVISOR:
         uid, result.escalated = chart.supervisor_at_level(report.employee_id, step.supervisor_level)
-        if uid:
+        if uid and uid not in excluded:
             result.primary, result.person = [uid], uid
     elif kind == ApproverType.GROUP:
         result.primary = [u for u in chart.group_members.get(step.group_id, [])
-                          if chart.user_active(u) and u != author]
+                          if chart.user_active(u) and u not in excluded]
     if kind == ApproverType.FINANCE or not result.primary:
-        result.primary = [u for u in chart.finance_ids if u != author]
+        result.primary = [u for u in chart.finance_ids if u not in excluded]
         result.finance_fallback = kind != ApproverType.FINANCE
         result.person = None
     return result
@@ -116,7 +117,7 @@ def approvers_for(step, report, chart) -> StepApprovers:
 def role(user, report, chart) -> str:
     """Why `user` may approve the report's current step; '' if they may not."""
     step = current_step(report)
-    if step is None or chart.author_of(report.employee_id) == user.pk:
+    if step is None or chart.author_of(report.employee_id) == user.pk or report.entered_by_id == user.pk:
         return ""
     n, m = position(report, step)
     suffix = f" (step {n} of {m})" if m > 1 else ""
@@ -145,10 +146,10 @@ def recipients(report, chart):
     if step is None:
         return []
     who = approvers_for(step, report, chart)
-    author = chart.author_of(report.employee_id)
+    excluded = {chart.author_of(report.employee_id), getattr(report, "entered_by_id", None)}
     ids = list(who.primary)
     if who.person:
-        ids += [d for d in chart.delegates.get(who.person, []) if chart.user_active(d) and d != author]
+        ids += [d for d in chart.delegates.get(who.person, []) if chart.user_active(d) and d not in excluded]
     return [chart.users[i] for i in dict.fromkeys(ids) if i in chart.users]
 
 

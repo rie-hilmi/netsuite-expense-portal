@@ -49,14 +49,25 @@ class ExpenseReportForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
 
     class Meta:
         model = ExpenseReport
-        fields = ["transaction_type", "tran_date", "purpose"]
+        fields = ["employee", "transaction_type", "tran_date", "purpose"]
         widgets = {
             "tran_date": forms.DateInput(attrs={"type": "date"}),
             "purpose": forms.TextInput(attrs={"placeholder": "e.g. Customer visit Jakarta, 3–5 Nov"}),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, employees=None, **kwargs):
         super().__init__(*args, **kwargs)
+        # Expense delegates choose whom the report is for (new reports only); others never see the field.
+        if employees is not None and employees.count() > 1:
+            field = self.fields["employee"]
+            field.queryset = employees
+            field.empty_label = None
+            field.label = "Employee"
+            field.help_text = "You can enter reports for people who made you their expense delegate."
+            field.label_from_instance = lambda e: (f"{e.name} – {e.subsidiary}" if e.subsidiary else e.name)
+            field.required = False   # not sent: the report's current employee
+        else:
+            del self.fields["employee"]
         types = _active(ExpenseTransactionType).order_by("pk")
         if types.exists():
             field = self.fields["transaction_type"]
@@ -73,6 +84,9 @@ class ExpenseReportForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
 
     def clean_transaction_type(self):
         return self.cleaned_data.get("transaction_type") or ExpenseTransactionType.default()
+
+    def clean_employee(self):
+        return self.cleaned_data.get("employee") or self.instance.employee
 
     def clean(self):
         data = super().clean()

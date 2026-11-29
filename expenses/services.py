@@ -69,11 +69,11 @@ def approval_recipients(report: ExpenseReport, chart=None):
     chart = chart or get_chart()
     if has_chain(report):
         return routing.recipients(report, chart)
-    author = chart.author_of(report.employee_id)
+    excluded = {chart.author_of(report.employee_id), report.entered_by_id}
     approver_id, _ = chart.responsible_approver(report.employee_id)
     if approver_id is None:
-        return [chart.users[i] for i in chart.finance_ids if i != author]
-    delegates = [d for d in chart.delegates.get(approver_id, []) if chart.user_active(d) and d != author]
+        return [chart.users[i] for i in chart.finance_ids if i not in excluded]
+    delegates = [d for d in chart.delegates.get(approver_id, []) if chart.user_active(d) and d not in excluded]
     return [chart.users[i] for i in (approver_id, *delegates)]
 
 
@@ -82,8 +82,8 @@ def approval_role(user, report: ExpenseReport, chart=None) -> str:
     if not user.is_authenticated:
         return ""
     chart = chart or get_chart()
-    if chart.author_of(report.employee_id) == user.id:
-        return ""  # nobody approves their own report
+    if chart.author_of(report.employee_id) == user.id or report.entered_by_id == user.id:
+        return ""  # nobody approves their own report, nor one they entered for someone else
     if has_chain(report):
         return routing.role(user, report, chart)
     approver_id, escalated = chart.responsible_approver(report.employee_id)
@@ -123,13 +123,13 @@ def pending_with(report: ExpenseReport, chart=None) -> list[str]:
 
 def reports_awaiting(user):
     """Pending reports `user` may approve, as a queryset."""
-    qs = ExpenseReport.objects.filter(status=S.PENDING_APPROVAL).exclude(employee__user=user)
+    qs = ExpenseReport.objects.filter(status=S.PENDING_APPROVAL).exclude(employee__user=user).exclude(entered_by=user)
     if not user.is_authenticated:
         return qs.none()
     chart = get_chart()
     if user.pk in chart.finance_ids:
         # Finance approves Finance steps and fallbacks, which can be anywhere in the organisation.
-        candidates = qs.only("pk", "employee_id").prefetch_related("approval_steps__group")
+        candidates = qs.only("pk", "employee_id", "entered_by_id").prefetch_related("approval_steps__group")
         return qs.filter(pk__in=[r.pk for r in candidates if can_approve(user, r, chart)])
     # Only reports below the user, or below someone who delegated to them, can qualify.
     scope = set(chart.subordinates(user.pk))
@@ -140,7 +140,7 @@ def reports_awaiting(user):
         Q(approval_steps__user=user) | Q(approval_steps__group__in=[g for g, m in chart.group_members.items()
                                                                      if user.pk in m])
         | Q(approval_steps__user_id__in=chart.delegators.get(user.pk, [])))
-    candidates = qs.filter(Q(employee_id__in=scope) | named).distinct().only("pk", "employee_id") \
+    candidates = qs.filter(Q(employee_id__in=scope) | named).distinct().only("pk", "employee_id", "entered_by_id") \
         .prefetch_related("approval_steps__group")
     return qs.filter(pk__in=[r.pk for r in candidates if can_approve(user, r, chart)])
 
@@ -184,7 +184,7 @@ def visible_reports(user):
         return ExpenseReport.objects.none()
     if is_finance(user):
         return ExpenseReport.objects.all()
-    own = Q(employee__user=user)
+    own = Q(employee__user=user) | Q(employee__expense_delegates=user) | Q(entered_by=user)
     team = Q(employee_id__in=subordinate_employee_ids(user)) & ~PRIVATE_DRAFT
     awaiting = Q(pk__in=reports_awaiting(user).values("pk"))  # e.g. as a delegate
     approved = Q(approved_by=user)                             # keeps access to what they approved
@@ -194,14 +194,31 @@ def visible_reports(user):
     return ExpenseReport.objects.filter(own | team | awaiting | approved | in_chain)
 
 
+def acts_for(user, employee) -> bool:
+    """The employee themself, or one of their expense delegates (who enter reports for them)."""
+    if not user.is_authenticated or employee is None:
+        return False
+    return employee.user_id == user.id or employee.expense_delegates.filter(pk=user.pk).exists()
+
+
+def enterable_employees(user):
+    """Employee records the user can enter expense reports for: their own, and those who delegated to them."""
+    from .models import Employee
+
+    if not user.is_authenticated:
+        return Employee.objects.none()
+    return Employee.objects.filter(Q(user=user) | Q(expense_delegates=user), is_active=True) \
+        .select_related("subsidiary__currency", "user").distinct().order_by("name", "subsidiary__name")
+
+
 def can_edit(user, report: ExpenseReport) -> bool:
-    """Only the author edits, and only while the report is a Draft (new or returned by the approver)."""
-    return report.employee.user_id == user.id and report.is_editable
+    """The employee or their expense delegate, while the report is a Draft (new or returned by the approver)."""
+    return report.is_editable and acts_for(user, report.employee)
 
 
 def can_delete(user, report: ExpenseReport) -> bool:
     """Drafts that were never submitted. Returned reports keep their approval history."""
-    return report.employee.user_id == user.id and report.status == S.DRAFT and not report.is_returned
+    return report.status == S.DRAFT and not report.is_returned and acts_for(user, report.employee)
 
 
 def can_sync(user, report: ExpenseReport) -> bool:
@@ -215,7 +232,7 @@ def can_reject(user, report: ExpenseReport) -> bool:
     transaction (deleted in NetSuite, or never created): the approver of record,
     whoever may approve it now, or Finance. Paid reports: never.
     """
-    if not user.is_authenticated or report.employee.user_id == user.id:
+    if not user.is_authenticated or report.employee.user_id == user.id or report.entered_by_id == user.id:
         return False
     if report.status == S.PENDING_APPROVAL:
         return can_approve(user, report)
@@ -234,7 +251,7 @@ def reports_to_reject(user):
 
 
 def submit(report: ExpenseReport, user):
-    if report.employee.user_id != user.id:
+    if not acts_for(user, report.employee):
         raise PermissionDenied
     if not report.is_editable:
         raise ValidationError("Only Draft reports can be submitted.")
@@ -438,7 +455,7 @@ def send_approval_reminders(now=None) -> int:
 # difference decides who pays whom (ExpenseReport.amount_due).
 # ---------------------------------------------------------------------------
 def can_create_settlement(user, report: ExpenseReport) -> bool:
-    return (report.is_cash_advance and report.status == S.PAID and report.employee.user_id == user.id
+    return (report.is_cash_advance and report.status == S.PAID and acts_for(user, report.employee)
             and getattr(report, "settlement", None) is None)
 
 
@@ -449,7 +466,7 @@ def create_settlement(advance: ExpenseReport, user) -> ExpenseReport:
     existing = ExpenseReport.objects.filter(settles=advance).first()
     if existing is not None:
         return existing
-    if advance.employee.user_id != user.id:
+    if not acts_for(user, advance.employee):
         raise PermissionDenied
     if not advance.is_cash_advance:
         raise ValidationError("Only a Cash Advance can be settled.")
@@ -459,6 +476,7 @@ def create_settlement(advance: ExpenseReport, user) -> ExpenseReport:
         with transaction.atomic():
             settlement = ExpenseReport(
                 employee=advance.employee, transaction_type=advance.transaction_type, is_settlement=True,
+                entered_by=user,
                 settles=advance, tran_date=timezone.localdate(),
                 purpose=f"Settlement of {advance.reference}: {advance.purpose}"[:999],
                 custom_values=dict(advance.custom_values))   # custom fields carry over

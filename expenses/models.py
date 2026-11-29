@@ -124,6 +124,10 @@ class Employee(NetSuiteRecord):
     supervisor = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="direct_reports"
     )
+    expense_delegates = models.ManyToManyField(
+        settings.AUTH_USER_MODEL, blank=True, related_name="expense_delegations",
+        help_text="People who can enter, edit and submit expense reports for this employee (e.g. an "
+                  "assistant). The reports stay this employee's: their approvers, their reimbursement.")
 
     @property
     def currency(self):
@@ -142,7 +146,7 @@ class ExpenseReportQuerySet(TenantQuerySet):
     def for_lists(self):
         """Everything list pages, the API and policy checks read, loaded in a fixed number of queries."""
         return self.select_related(
-            "employee__user", "employee__supervisor", "employee__subsidiary__currency", "subsidiary__currency",
+            "employee__user", "entered_by", "employee__supervisor", "employee__subsidiary__currency", "subsidiary__currency",
             "department", "ns_class", "location", "approved_by", "approved_on_behalf_of", "transaction_type",
             "settles", "settlement",
         ).prefetch_related(
@@ -201,6 +205,9 @@ class ExpenseReport(TenantOwned):
 
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT, db_index=True)
     submitted_at = models.DateTimeField(null=True, blank=True)
+    entered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+        help_text="Who created the report: the employee, or one of their expense delegates.")
     approved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
@@ -258,6 +265,11 @@ class ExpenseReport(TenantOwned):
         self.department = emp.department
         self.ns_class = emp.ns_class
         self.location = emp.location
+
+    @property
+    def entered_on_behalf(self) -> bool:
+        """Created by an expense delegate rather than the employee."""
+        return bool(self.entered_by_id) and self.entered_by_id != self.employee.user_id
 
     @property
     def reference(self):

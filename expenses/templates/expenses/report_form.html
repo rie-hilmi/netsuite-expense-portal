@@ -6,6 +6,7 @@
   <div class="card card-body mb-5">
     {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
     <div class="grid gap-4 md:grid-cols-12">
+      {% if form.employee %}<div class="md:col-span-12 lg:col-span-4"><label class="label" for="{{ form.employee.id_for_label }}">Employee <span class="text-red-600">*</span></label>{{ form.employee }}<div class="mt-1 text-xs text-slate-500">{{ form.employee.help_text }}</div>{% if form.employee.errors %}<div class="field-error">{{ form.employee.errors|striptags }}</div>{% endif %}</div>{% endif %}
       {% if form.transaction_type %}<div class="md:col-span-3 lg:col-span-2"><label class="label" for="{{ form.transaction_type.id_for_label }}">Transaction type <span class="text-red-600">*</span></label>{{ form.transaction_type }}{% if form.transaction_type.errors %}<div class="field-error">{{ form.transaction_type.errors|striptags }}</div>{% endif %}</div>{% endif %}
       <div class="md:col-span-3 lg:col-span-2"><label class="label" for="{{ form.tran_date.id_for_label }}">Date <span class="text-red-600">*</span></label>{{ form.tran_date }}{% if form.tran_date.errors %}<div class="field-error">{{ form.tran_date.errors|striptags }}</div>{% endif %}</div>
       <div class="md:col-span-6 lg:col-span-8"><label class="label" for="{{ form.purpose.id_for_label }}">Purpose <span class="text-red-600">*</span></label>{{ form.purpose }}{% if form.purpose.errors %}<div class="field-error">{{ form.purpose.errors|striptags }}</div>{% endif %}</div>
@@ -25,7 +26,7 @@
       </div>
       {% endfor %}
     </div>
-    <p class="mt-3 text-xs text-slate-500"><i class="bi bi-lock"></i> Employee: {{ report.employee.name }}. Subsidiary, department, class and location come from your NetSuite employee record and apply to every line.</p>
+    <p class="mt-3 text-xs text-slate-500"><i class="bi bi-lock"></i> Employee: {{ report.employee.name }}{% if report.entered_on_behalf %} (entered by {{ report.entered_by.get_full_name|default:report.entered_by.email }}){% endif %}{% if form.employee %} – after choosing another employee, their subsidiary and segments apply when you save{% endif %}. Subsidiary, department, class and location come from {% if report.employee.user_id == user.pk %}your{% else %}the employee's{% endif %} NetSuite employee record and apply to every line.</p>
   </div>
 
   {{ formset.management_form }}
@@ -164,7 +165,7 @@
     const hint = row.querySelector('[data-rate-hint]');
     if (!cur || !day || (rateInput.dataset.manual && !force)) return;
     try {
-      const resp = await fetch(`${RATE_URL}?currency=${encodeURIComponent(cur)}&date=${encodeURIComponent(day)}`,
+      const resp = await fetch(`${RATE_URL}?currency=${encodeURIComponent(cur)}&date=${encodeURIComponent(day)}&employee={{ report.employee_id|default:'' }}`,
                                { headers: { Accept: 'application/json' } });
       const data = await resp.json();
       if (data.rate) {

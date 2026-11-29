@@ -45,6 +45,8 @@ def recipients(event: str, report) -> list[str]:
     audience = EVENTS[event][1]
     if audience == "employee":
         addresses = [_employee_address(report)]
+        if report.entered_on_behalf and report.entered_by and report.entered_by.is_active:
+            addresses.append(report.entered_by.email)   # the expense delegate who entered it
     elif audience == "approver_of_record" and report.approved_by and report.approved_by.is_active:
         addresses = [report.approved_by.email]
     else:

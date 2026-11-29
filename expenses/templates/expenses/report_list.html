@@ -3,9 +3,12 @@
 {% block content %}
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
   <h1 class="page-title">My expense reports{% if employee.subsidiary %} <span class="ml-1 text-sm font-normal text-slate-500"><i class="bi bi-building"></i> {{ employee.subsidiary }}</span>{% endif %}</h1>
-  {% if employee %}<a href="{% url 'expenses:report_create' %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> New report</a>{% endif %}
+  <div class="flex flex-wrap gap-2">
+    {% if employee %}<a href="{% url 'expenses:report_create' %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> New report</a>{% endif %}
+    {% for d in delegators %}<a href="{% url 'expenses:report_create' %}?for={{ d.pk }}" class="btn btn-secondary" title="You are {{ d.name }}'s expense delegate"><i class="bi bi-person-plus"></i> New report for {{ d.name }}{% if d.subsidiary %} <span class="text-xs text-slate-500">({{ d.subsidiary }})</span>{% endif %}</a>{% endfor %}
+  </div>
 </div>
-{% if not employee %}
+{% if not employee and not delegators %}
   <div class="alert alert-warning">Your login is not linked to a NetSuite employee record. Ask Finance to make sure your email address matches your employee record in NetSuite, then refresh reference data.</div>
 {% else %}
 {% include "expenses/_report_search.html" %}
@@ -22,7 +25,7 @@
       <td class="font-semibold">{{ report.reference }}</td>
       <td class="whitespace-nowrap">{{ report.tran_date }}</td>
       <td>{% include "expenses/_type.html" %}</td>
-      <td>{{ report.purpose|truncatechars:60 }}</td>
+      <td>{{ report.purpose|truncatechars:60 }}{% if report.employee.user_id != user.pk %}<span class="block text-xs text-slate-500"><i class="bi bi-person"></i> for {{ report.employee.name }}</span>{% elif report.entered_on_behalf %}<span class="block text-xs text-slate-500"><i class="bi bi-person-check"></i> entered by {{ report.entered_by.get_full_name|default:report.entered_by.email }}</span>{% endif %}</td>
       <td class="text-right">{{ report.lines.all|length }}</td>
       <td class="text-right whitespace-nowrap tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</td>
       <td>{% include "expenses/_status.html" %}</td>

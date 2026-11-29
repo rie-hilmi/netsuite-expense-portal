@@ -43,6 +43,10 @@ class Command(BaseCommand):
             demo.load(stdout=self.stdout)
             _demo_limits()
             _demo_custom_fields()
+            # Expense delegate: Fiona (Finance) can enter expense reports for Alex Manager
+            from expenses.models import Employee
+            for emp in Employee.objects.filter(email__iexact="manager@example.com"):
+                emp.expense_delegates.add(*get_user_model().objects.filter(email="finance@example.com"))
 
         # --- Account 2: a second client, to show separation and switching ---------------
         second, _ = Tenant.objects.get_or_create(slug="second", defaults={"name": "Second Company"})
@@ -58,6 +62,7 @@ class Command(BaseCommand):
             "Demo accounts: 'Demo Company' and 'Second Company'. Log in by e-mail, password demo1234:\n"
             "  admin@example.com      administrator of both accounts (switch with 'Change role')\n"
             "  manager@example.com    employee in Demo Company, Finance role in Second Company\n"
+            "  finance@example.com    expense delegate of Alex Manager: can enter reports for him\n"
             "  staff@ / employee@ / finance@example.com, approvers cfo@, sales.director@, eng.lead@, "
             "treasury@, country.manager@, engineer@example.com\n"
             "  admin@second.example.com   administrator of Second Company only\n"
