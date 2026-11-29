@@ -119,23 +119,121 @@ The REST API for the mobile app is documented at http://127.0.0.1:8000/api/v1/do
    * Setup: *REST Web Services*, *Log in using OAuth 2.0 Access Tokens*
      (or *User Access Tokens* for TBA)
    * Reports: *SuiteAnalytics Workbook* (needed for SuiteQL)
-4. **OAuth 2.0 M2M:** generate a key pair, then upload the certificate under
-   *Setup → Integration → OAuth 2.0 Client Credentials (M2M) Setup* for the
-   integration and role.
-   ```bash
-   openssl req -new -x509 -newkey rsa:3072 -keyout netsuite_private_key.pem \
-     -sigopt rsa_padding_mode:pss -sha256 -sigopt rsa_pss_saltlen:64 -out public.pem -nodes -days 730
-   ```
-   Put the certificate ID, client ID and key path in `.env`, and set
-   `NETSUITE_AUTH_MODE=oauth2`.
-   **TBA:** create an access token for the integration, user and role, put the four
-   keys in `.env`, and set `NETSUITE_AUTH_MODE=tba`.
+4. **Sign-in for the portal:** OAuth 2.0 M2M (recommended) or TBA. See
+   [NetSuite sign-in step by step](#netsuite-sign-in-step-by-step) below.
 5. **Receipts (optional):** upload `netsuite_scripts/customscript_exp_portal_receipt_rl.js`
    as a RESTlet script.
    * Add an Integer parameter `custscript_exp_portal_folder` that holds the File Cabinet
      folder ID for receipts.
    * Deploy it for the integration role.
    * Set `NETSUITE_RECEIPT_RESTLET_SCRIPT_ID` and `NETSUITE_RECEIPT_RESTLET_DEPLOY_ID`.
+
+### NetSuite sign-in step by step
+The portal signs in to NetSuite as an integration, with no person logging in.
+**OAuth 2.0 Client Credentials (M2M)** is recommended: the portal signs a short-lived
+request with a **private key**, and NetSuite checks it against the matching
+**certificate** you uploaded. No password or token is stored in NetSuite.
+
+**A. Before you start** (in NetSuite, as an administrator)
+1. *Setup → Company → Enable Features → SuiteCloud*: tick **REST Web Services**,
+   **SuiteScript** (server and client) and **OAuth 2.0**.
+2. Create the **integration role** with the permissions listed above, including
+   *Setup → Log in using OAuth 2.0 Access Tokens* and *REST Web Services*.
+3. Choose the **integration user**: an employee record (ideally a dedicated one, e.g.
+   "Expense Portal Integration") with **Give Access** ticked and the integration role
+   on its *Access* tab.
+4. *Setup → Integration → Manage Integrations → New*:
+   * **State:** Enabled.
+   * **Token-based Authentication / TBA: Authorization Flow:** off.
+   * **OAuth 2.0 → Authorization Code Grant:** off (so no Redirect URI is needed).
+   * **OAuth 2.0 → Client Credentials (Machine to Machine) Grant:** on.
+   * **Scope:** **REST Web Services** and **RESTlets** on (the portal asks for both).
+   * Save, and copy the **Client ID** (shown only once) → `NETSUITE_CLIENT_ID`.
+     The client secret is not used with M2M; store it safely anyway.
+5. Note your **Account ID** (*Setup → Company → Company Information*), e.g.
+   `1234567_SB1` for a sandbox → `NETSUITE_ACCOUNT_ID`.
+
+**B. Create the key pair** (on your computer, or wherever the portal runs)
+1. Make a folder **outside the project**, so the key can never be committed:
+   ```bash
+   mkdir -p ~/.netsuite && cd ~/.netsuite
+   ```
+2. Check your OpenSSL: `openssl version`. macOS ships *LibreSSL*; if the next command
+   fails there, install OpenSSL 3 (`brew install openssl@3`) and run it as
+   `$(brew --prefix openssl@3)/bin/openssl`.
+3. Generate the private key and a self-signed certificate (valid 2 years, the maximum
+   NetSuite accepts):
+   ```bash
+   openssl req -new -x509 -newkey rsa:3072 -nodes -sha256 \
+     -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:64 \
+     -keyout netsuite_private_key.pem -out public.pem -days 730 \
+     -subj "/CN=Expense Portal"
+   chmod 600 netsuite_private_key.pem
+   ```
+   * `netsuite_private_key.pem`: the **secret**. It stays with the portal only; never
+     upload, e-mail or commit it (`*.pem` is in `.gitignore`).
+   * `public.pem`: the **certificate**. This one goes to NetSuite.
+4. Check the certificate: `openssl x509 -in public.pem -noout -subject -enddate`.
+   Put the expiry date in your calendar: the portal stops connecting when it passes.
+
+**C. Upload the certificate to NetSuite**
+1. *Setup → Integration → OAuth 2.0 Client Credentials (M2M) Setup → Create New*.
+2. **Entity:** the integration user from A3. **Role:** the integration role.
+   **Application:** the integration record from A4.
+3. **Certificate:** choose `public.pem` (not the private key). Save.
+4. Copy the **Certificate ID** shown in the list → `NETSUITE_CERTIFICATE_ID`.
+
+**D. Configure the portal** (`.env`)
+```bash
+NETSUITE_AUTH_MODE=oauth2
+NETSUITE_ACCOUNT_ID=1234567_SB1
+NETSUITE_CLIENT_ID=<Client ID from A4>
+NETSUITE_CERTIFICATE_ID=<Certificate ID from C4>
+NETSUITE_PRIVATE_KEY_PATH=/Users/<you>/.netsuite/netsuite_private_key.pem   # full path
+NETSUITE_JWT_ALGORITHM=PS256
+```
+Use a separate database for a real account (e.g. `DATABASE_URL=sqlite:///netsuite_sandbox.sqlite3`):
+the mock demo data uses fake NetSuite IDs.
+
+**E. Test**
+```bash
+python manage.py migrate
+python manage.py sync_netsuite_reference
+```
+It prints what it pulled (employees, categories, subsidiaries, …). If it fails, the
+request and NetSuite's answer are in **Setup → NetSuite integration** (integration log).
+
+| Error | Usual cause |
+|---|---|
+| `invalid_client` | Wrong Client ID or account ID, or the integration record is disabled |
+| `unauthorized_client` | *Client Credentials (M2M) Grant* not ticked on the integration record |
+| `invalid_scope` | *REST Web Services* or *RESTlets* scope not ticked on the integration record |
+| `invalid_grant` | Wrong Certificate ID; certificate mapped to another entity/role; the entity lacks the role or *Give Access*; certificate expired; the computer's clock is off by minutes |
+| `401` on data calls | Role lacks *Log in using OAuth 2.0 Access Tokens* or *REST Web Services* |
+| `403` / permission errors on SuiteQL | Role lacks a list permission or *SuiteAnalytics Workbook* |
+| "No such file" for the key | `NETSUITE_PRIVATE_KEY_PATH` is not the full path, or the file is not readable |
+
+**F. In production**
+* Store the private key as a **secret file** on the host (e.g. Render *Secret Files*)
+  and point `NETSUITE_PRIVATE_KEY_PATH` at it. Never bake it into the Docker image
+  (`*.pem` is in `.dockerignore`).
+* Use **one key pair per environment** (sandbox, production), each uploaded to its own
+  account.
+* **Renewing:** before the expiry date, create a new key pair, upload the new
+  certificate as an additional mapping (C), switch the two `.env` values, restart,
+  then revoke the old mapping. No downtime.
+* **If the private key leaks:** revoke its mapping in *OAuth 2.0 Client Credentials
+  (M2M) Setup* immediately and create a new pair.
+
+**Alternative: Token-Based Authentication (TBA)**
+1. On the integration record, tick **Token-based Authentication** (and leave OAuth 2.0
+   off). Save and copy the **Consumer Key** and **Consumer Secret**.
+2. Give the integration role *Setup → User Access Tokens* (and *Access Token
+   Management* for whoever creates the token).
+3. *Setup → Users/Roles → Access Tokens → New*: choose the application, the integration
+   user and role. Save and copy the **Token ID** and **Token Secret** (shown once).
+4. In `.env`: `NETSUITE_AUTH_MODE=tba` and `NETSUITE_CONSUMER_KEY`,
+   `NETSUITE_CONSUMER_SECRET`, `NETSUITE_TOKEN_ID`, `NETSUITE_TOKEN_SECRET`. Test as in E.
 
 ### 2. Portal setup
 ```bash
