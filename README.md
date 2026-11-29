@@ -749,7 +749,17 @@ subsidiary, like every other record, belongs to exactly one account. The account
 automatically from the account you are working in and never changes; it is shown on
 Setup pages (header) and in the Django admin (read-only column and field).
 
-**Time zone per account** (*Platform → Accounts*, e.g. `Asia/Jakarta`): pages, report
+**Header and switching (like NetSuite).** The top bar shows the application logo, then
+the active account's **logo and name** (with *Demo* for simulated NetSuite or *SB* for a
+sandbox account). Your name sits at the top right; hover it (or tap it) for **Log out**,
+**View my roles**, the roles in this account (✓ = current) and **Switch to another
+account** (which opens in your last role there). The side menu collapses to icons with
+the menu button or *Collapse menu* (remembered per browser); on phones it slides in.
+
+**Account settings** (*Setup → Account settings*, account administrators): name, logo
+(PNG/JPG/WebP, resized to 256 px and stored in the database) and time zone.
+
+**Time zone per account** (*Setup → Account settings* or *Platform → Accounts*, e.g. `Asia/Jakarta`): pages, report
 dates, "today" in policy checks and scheduled jobs use it. Empty: `DJANGO_TIME_ZONE`.
 
 **Each account's NetSuite** is configured on *Setup → NetSuite connection*: sign-in mode,

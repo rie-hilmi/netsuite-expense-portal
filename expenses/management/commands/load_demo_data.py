@@ -29,6 +29,10 @@ class Command(BaseCommand):
 
         # --- Account 1: the full demo (hierarchy, approval rules, limits) -----------------
         first, _ = Tenant.objects.get_or_create(slug="demo", defaults={"name": "Demo Company", "time_zone": "Asia/Jakarta"})
+        if not first.logo:
+            from tenants.logo import demo_logo
+            first.logo = demo_logo()
+            first.save(update_fields=["logo"])
         with tenant_context(first):
             finance_role(first)
             demo.demo_login("admin@example.com", "Ada", "Admin", is_admin=True)

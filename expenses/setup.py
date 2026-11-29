@@ -408,7 +408,13 @@ class AccountForm(SetupForm):
         fields = ["name", "slug", "time_zone", "is_active", "admin_email", "admin_password"]
 
     def __init__(self, *a, **kw):
+        from tenants.models import TIME_ZONES
+
         super().__init__(*a, **kw)
+        self.fields["time_zone"] = forms.ChoiceField(
+            choices=[("", "Server default")] + TIME_ZONES, required=False, label="Time zone",
+            help_text=Tenant._meta.get_field("time_zone").help_text,
+            widget=forms.Select(attrs={"class": "select"}))
         if self.instance.pk:
             del self.fields["admin_email"], self.fields["admin_password"]
             self.fields["slug"].disabled = True     # used by the API and commands
@@ -720,6 +726,9 @@ def menu(request, approval_count=0, has_team=False):
     if netsuite_tabs:
         setup.append(item(FAMILIES["netsuite"], netsuite_tabs[0].list_url(), "database",
                           bool(current and current.family == "netsuite")))
+    if is_account_admin(user) and getattr(request, "tenant", None):
+        setup.append(item("Account settings", reverse("tenants:account_settings"), "gear",
+                          url_name == "account_settings"))
     if has_any_perm(user, NetSuiteConnection):
         setup.append(item("NetSuite connection", reverse("expenses:netsuite_connection"), "plug",
                           url_name == "netsuite_connection"))

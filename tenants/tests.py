@@ -402,3 +402,53 @@ class AccountDisplayAndTimeZoneTests(TwoAccounts):
         with mock.patch("tenants.middleware.activate_time_zone", wraps=activate_time_zone) as used:
             self.client.get("/")
         self.assertIn(mock.call(self.b), used.call_args_list)           # the request ran in Jakarta time
+
+
+class HeaderAndAccountSettingsTests(TwoAccounts):
+    def png(self):
+        import io
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (900, 300), (255, 0, 0)).save(buf, format="PNG")
+        return SimpleUploadedFile("logo.png", buf.getvalue(), content_type="image/png")
+
+    def test_admin_uploads_logo_and_time_zone(self):
+        Membership.objects.filter(user=self.alice).update(is_admin=True)
+        self.client.force_login(self.alice)
+        switch(self.client, self.a)
+        url = reverse("tenants:account_settings")
+        resp = self.client.post(url, {"name": "Alpha Group", "time_zone": "Asia/Jakarta", "logo_upload": self.png()})
+        self.assertEqual(resp.status_code, 302, resp.content[:500])
+        self.a.refresh_from_db()
+        self.assertEqual((self.a.name, self.a.time_zone), ("Alpha Group", "Asia/Jakarta"))
+        self.assertTrue(self.a.logo.startswith("data:image/png;base64,"))
+        page = self.client.get("/").content.decode()
+        self.assertIn(self.a.logo, page)                                # next to the application logo
+        self.assertIn("Alpha Group", page)
+        bad = self.client.post(url, {"name": "Alpha Group", "logo_upload": __import__(
+            "django.core.files.uploadedfile", fromlist=["x"]).SimpleUploadedFile("x.png", b"not an image")})
+        self.assertEqual(bad.status_code, 200)                         # refused
+
+    def test_only_account_admins(self):
+        self.client.force_login(self.alice)
+        self.assertEqual(self.client.get(reverse("tenants:account_settings")).status_code, 403)
+
+    def test_user_menu_lists_roles_and_other_accounts(self):
+        Membership.all_tenants.create(tenant=self.b, user=self.alice, is_admin=True)
+        self.client.force_login(self.alice)
+        switch(self.client, self.a, "employee")
+        menu = self.client.get("/").context["account_menu"]
+        self.assertEqual([c.role_name for c in menu["roles"]], ["Employee"])
+        self.assertEqual([(o["tenant"].slug, o["badge"]) for o in menu["others"]], [("beta", "Demo")])
+        page = self.client.get("/").content.decode()
+        self.assertIn("Log out", page)
+        self.assertIn("Switch to another account", page)
+        # choosing an account in the menu opens it in its default role
+        self.client.post(reverse("tenants:switch_role"), {"choice": menu["others"][0]["key"]})
+        self.assertEqual(self.client.get("/").context["tenant"], self.b)
+
+    def test_sandbox_badge(self):
+        NetSuiteConnection.objects.filter(tenant=self.b).update(auth_mode="oauth2", account_id="1234567_SB1")
+        self.assertEqual(Tenant.objects.get(pk=self.b.pk).badge, "SB")

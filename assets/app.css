@@ -61,7 +61,12 @@
 
 /* Layout: left sidebar, top bar, page headers */
 @layer components {
-  .sidebar { @apply fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200; }
+  /* Sidebar: below the top bar. Phones: slides in. Desktop: full width or icons only (collapsed). */
+  .sidebar { @apply fixed top-14 bottom-0 left-0 z-30 flex w-64 -translate-x-full flex-col border-r border-slate-200 bg-white
+                    transition-[transform,width] duration-200 lg:translate-x-0; }
+  .content-area { @apply pt-14 transition-[padding] duration-200 lg:pl-64; }
+  .side-collapse { @apply items-center gap-2.5 border-t border-slate-200 px-6 py-3 text-xs font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-900; }
+  .side-collapse-icon { @apply transition-transform duration-200; }
   .brand { @apply flex items-center gap-2 font-display text-[15px] font-semibold tracking-tight text-slate-900 hover:text-slate-900; }
   .brand-mark { @apply inline-flex size-7 items-center justify-center rounded-md bg-brand-600 text-sm text-white; }
   .side-label { @apply text-[11px] font-semibold tracking-wider text-slate-500 uppercase; }
@@ -74,7 +79,22 @@
   .context-switch { @apply flex w-full items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium
                            text-slate-800 shadow-xs hover:border-slate-300 hover:text-slate-900; }
   .avatar { @apply inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-semibold text-brand-700; }
-  .topbar { @apply sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-slate-200 bg-white/85 px-4 backdrop-blur sm:px-6 lg:px-8; }
+  .topbar { @apply fixed inset-x-0 top-0 z-40 flex h-14 items-center gap-3 border-b border-slate-200 bg-white px-3 sm:px-4; }
+  .icon-btn { @apply rounded-md p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900; }
+  .account-brand { @apply flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-800; }
+  .account-logo { @apply size-7 shrink-0 rounded-md object-contain; }
+  .account-logo-empty { @apply inline-flex items-center justify-center bg-slate-100 text-xs font-bold text-slate-600; }
+  .account-tag { @apply ml-1 shrink-0 rounded-full bg-slate-600 px-2 py-px text-[10px] font-semibold tracking-wide text-white; }
+
+  /* User menu (NetSuite-style): opens on hover, keyboard focus or tap */
+  .user-menu { @apply relative; }
+  .user-menu-button { @apply flex h-11 max-w-[19rem] items-center gap-2.5 rounded-md px-2.5 hover:bg-slate-50; }
+  .user-menu-panel { @apply invisible absolute top-full right-0 z-50 w-80 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border
+                            border-slate-200 bg-white py-1 opacity-0 shadow-lg transition-opacity duration-100; }
+  .user-menu:hover .user-menu-panel, .user-menu:focus-within .user-menu-panel, .user-menu[data-open] .user-menu-panel {
+    @apply visible opacity-100; }
+  .user-menu-item { @apply flex items-center gap-2 px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 hover:text-slate-900 cursor-pointer; }
+  .user-menu-heading { @apply mt-1 border-t border-slate-200 px-4 pt-2.5 pb-1 text-[11px] font-semibold tracking-wider text-slate-500 uppercase; }
 
   .page-header { @apply mb-5 flex flex-wrap items-start justify-between gap-3; }
   .page-title { @apply font-display text-2xl font-semibold tracking-tight text-slate-900; }
@@ -201,4 +221,20 @@
   .sublist-btn.attach { @apply px-1.5 py-px; }
   .btn-remove { @apply cursor-pointer px-1.5 py-1 text-slate-400 hover:text-red-600; }
   input[data-file]:focus-visible + .sublist-btn { @apply ring-2 ring-brand-500; }
+}
+
+/* Sidebar states (set on <html> by the menu button) */
+html[data-sidebar-open] .sidebar { translate: 0 0; }
+@media (min-width: 1024px) {
+  html[data-sidebar="collapsed"] .sidebar { width: 4rem; }
+  html[data-sidebar="collapsed"] .content-area { padding-left: 4rem; }
+  html[data-sidebar="collapsed"] .sidebar .side-text,
+  html[data-sidebar="collapsed"] .sidebar .side-badge { display: none; }
+  html[data-sidebar="collapsed"] .sidebar .side-group { visibility: hidden; height: 0.75rem; padding: 0; overflow: hidden; }
+  html[data-sidebar="collapsed"] .sidebar .side-link { justify-content: center; padding-left: 0; padding-right: 0; }
+  html[data-sidebar="collapsed"] .sidebar .side-context { padding-left: 0.5rem; padding-right: 0.5rem; }
+  html[data-sidebar="collapsed"] .sidebar .context-switch { justify-content: center; padding-left: 0; padding-right: 0; }
+  html[data-sidebar="collapsed"] .sidebar nav { padding-left: 0.5rem; padding-right: 0.5rem; }
+  html[data-sidebar="collapsed"] .side-collapse { justify-content: center; padding-left: 0; padding-right: 0; }
+  html[data-sidebar="collapsed"] .side-collapse-icon { transform: rotate(180deg); }
 }

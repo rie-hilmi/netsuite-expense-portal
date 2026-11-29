@@ -27,8 +27,10 @@ class Tenant(models.Model):
                             help_text="Short code used by commands (--account) and in the API, e.g. 'acme'.")
     is_active = models.BooleanField(default=True, help_text="Inactive accounts cannot log in or sync.")
     time_zone = models.CharField(
-        max_length=64, blank=True, choices=TIME_ZONES,
+        max_length=64, blank=True,   # choices only on the form: the list differs between servers
         help_text="Dates and times for this account (e.g. Asia/Jakarta). Empty: the server's DJANGO_TIME_ZONE.")
+    logo = models.TextField(blank=True, editable=False,
+                            help_text="Small PNG shown next to the application logo (stored as a data URI).")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -38,6 +40,14 @@ class Tenant(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def badge(self) -> str:
+        """NetSuite-style tag for the account switcher: 'Demo' (simulated) or 'SB' (sandbox)."""
+        conn = getattr(self, "_netsuite_cache", None) or NetSuiteConnection.objects.filter(tenant=self).first()
+        if conn is None or conn.auth_mode == NetSuiteConnection.AuthMode.MOCK:
+            return "Demo"
+        return "SB" if "_SB" in conn.account_id.upper() or "-SB" in conn.account_id.upper() else ""
 
     @property
     def netsuite(self):
