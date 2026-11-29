@@ -13,6 +13,17 @@
       <div class="md:col-span-3"><label class="label">Department</label><input class="input" value="{{ report.department|default:'–' }}" disabled></div>
       <div class="md:col-span-3"><label class="label">Class</label><input class="input" value="{{ report.ns_class|default:'–' }}" disabled></div>
       <div class="md:col-span-3"><label class="label">Location</label><input class="input" value="{{ report.location|default:'–' }}" disabled></div>
+      {% for bf, types in form.custom_bound %}
+      <div class="md:col-span-3" data-types="{{ types }}">
+        {% if bf.field.widget.input_type == "checkbox" %}
+        <label class="mt-6 flex items-center gap-2 text-sm font-medium text-slate-700">{{ bf }} {{ bf.label }}</label>
+        {% else %}
+        <label class="label" for="{{ bf.id_for_label }}">{{ bf.label }}{% if bf.field.custom_field.required %} <span class="text-red-600">*</span>{% endif %}</label>{{ bf }}
+        {% endif %}
+        {% if bf.help_text %}<div class="mt-1 text-xs text-slate-500">{{ bf.help_text }}</div>{% endif %}
+        {% if bf.errors %}<div class="field-error">{{ bf.errors|striptags }}</div>{% endif %}
+      </div>
+      {% endfor %}
     </div>
     <p class="mt-3 text-xs text-slate-500"><i class="bi bi-lock"></i> Employee: {{ report.employee.name }}. Subsidiary, department, class and location come from your NetSuite employee record and apply to every line.</p>
   </div>
@@ -35,13 +46,14 @@
               <th class="num w-[110px]">Foreign amount <span class="req">*</span></th>
               <th class="num w-[85px]">Rate</th>
               <th class="num w-[110px]">Amount{% if report.currency %} ({{ report.currency }}){% endif %}</th>
+              {% for f, types in line_fields %}<th class="min-w-32" data-types="{{ types }}" title="{{ f.help_text }}">{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</th>{% endfor %}
               <th class="w-[165px]">Receipt</th>
               <th class="w-8"></th>
             </tr>
           </thead>
           <tbody id="lines">{% for line in formset %}{% include "expenses/_line_form.html" %}{% endfor %}</tbody>
           <tfoot>
-            <tr><td colspan="7" class="text-right">Total</td><td class="text-right tabular-nums" id="sublist-total">0.00</td><td colspan="2"></td></tr>
+            <tr><td colspan="7" class="text-right">Total</td><td class="text-right tabular-nums" id="sublist-total">0.00</td><td colspan="{{ line_fields|length|add:2 }}"></td></tr>
           </tfoot>
         </table>
       </div>
@@ -63,6 +75,19 @@
 </form>
 {% endblock %}
 {% block scripts %}
+<script>
+// Custom fields that only apply to some transaction types follow the type chosen on the form.
+(() => {
+  const type = document.getElementById('id_transaction_type');
+  const sync = () => document.querySelectorAll('[data-types]').forEach((el) => {
+    const types = el.dataset.types ? el.dataset.types.split(',') : [];
+    el.classList.toggle('hidden', types.length > 0 && !(type && types.includes(type.value)));
+  });
+  if (type) type.addEventListener('change', sync);
+  sync();
+  document.addEventListener('lines:added', sync);
+})();
+</script>
 <script>
 (() => {
   const total = document.getElementById('id_lines-TOTAL_FORMS');
@@ -93,6 +118,7 @@
   function addLine(copyFrom) {
     const html = document.getElementById('empty-line').innerHTML.replace(/__prefix__/g, total.value);
     tbody.insertAdjacentHTML('beforeend', html);
+    document.dispatchEvent(new Event('lines:added'));
     total.value = Number(total.value) + 1;
     const row = rows().at(-1);
     if (copyFrom) {

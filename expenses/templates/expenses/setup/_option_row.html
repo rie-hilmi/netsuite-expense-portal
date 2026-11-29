@@ -1,0 +1,7 @@
+<tr>
+  <td>{% for h in f.hidden_fields %}{{ h }}{% endfor %}{{ f.value }}{% if f.value.errors %}<div class="field-error">{{ f.value.errors|striptags }}</div>{% endif %}</td>
+  <td>{{ f.label }}{% if f.label.errors %}<div class="field-error">{{ f.label.errors|striptags }}</div>{% endif %}</td>
+  <td>{{ f.order }}</td>
+  <td class="text-center">{{ f.is_active }}</td>
+  {% if can_save %}<td class="text-center">{{ f.DELETE }}</td>{% endif %}
+</tr>

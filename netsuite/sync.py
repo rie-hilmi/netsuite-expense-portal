@@ -172,6 +172,13 @@ def pull_reference_data(client=None, stdout=None) -> dict:
                         all_locked=row.get("alllocked") == "T")
             counts["accounting periods"] = len(periods)
         counts["users linked"] = link_users_to_employees()
+        from expenses.custom_fields import refresh_all_options
+        try:   # options of the account's 'List from NetSuite' custom fields
+            options = refresh_all_options(client)
+            if options:
+                counts["custom field options"] = options
+        except NetSuiteError as exc:
+            log(f"Skipping custom field options ({exc}).")
 
     SyncLog.objects.create(
         kind=SyncLog.Kind.PULL_REFERENCE, success=True, message=", ".join(f"{k}: {v}" for k, v in counts.items())
@@ -259,6 +266,14 @@ def build_expense_report_payload(report: ExpenseReport) -> dict:
         if report.return_payment_date:
             body[f["return_payment_date"]] = report.return_payment_date.isoformat()
 
+    # The account's own custom fields (Setup → Custom fields), mapped to its NetSuite fields
+    from expenses import custom_fields as cf
+    from expenses.models import CustomField
+
+    header_fields = cf.definitions(CustomField.Scope.HEADER, active_only=False)
+    line_fields = cf.definitions(CustomField.Scope.LINE, active_only=False)
+    body.update(cf.netsuite_values(header_fields, report.custom_values))
+
     for line in report.lines.select_related("category", "currency"):
         if report.is_settlement and line.amount == 0:
             continue  # nothing was spent on this planned expense
@@ -274,6 +289,7 @@ def build_expense_report_payload(report: ExpenseReport) -> dict:
             "department": _ref(report.department),
             "class": _ref(report.ns_class),
             "location": _ref(report.location),
+            **cf.netsuite_values(line_fields, line.custom_values),
         }
         body["expense"]["items"].append({k: v for k, v in item.items() if v not in (None, "")})
 

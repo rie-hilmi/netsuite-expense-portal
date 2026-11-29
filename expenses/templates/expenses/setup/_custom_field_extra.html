@@ -1,0 +1,36 @@
+{# Setup → Custom fields: NetSuite field picker, typed list options, and showing what applies to the type. #}
+<datalist id="ns-field-options">
+  {% for f in form.catalog.header %}<option value="{{ f.id }}" data-scope="header">{{ f.label }} · {{ f.type }}</option>{% endfor %}
+  {% for f in form.catalog.line %}<option value="{{ f.id }}" data-scope="line">{{ f.label }} · {{ f.type }}</option>{% endfor %}
+</datalist>
+{% if form.catalog_error %}
+<div class="alert alert-warning"><div>The list of NetSuite fields could not be loaded ({{ form.catalog_error }}). Type the field ID (custbody_… / custcol_…) from NetSuite's Records Browser instead.</div></div>
+{% elif form.catalog.header or form.catalog.line %}
+<p class="-mt-3 text-xs text-slate-500"><i class="bi bi-lightbulb"></i> The NetSuite field box suggests this account's {{ form.catalog.header|length }} header and {{ form.catalog.line|length }} line custom fields on Expense Report.</p>
+{% endif %}
+
+{% if options %}
+<div data-show-for="list">
+  <h2 class="section-title">List options</h2>
+  <p class="mb-2 text-sm text-slate-500">The <em>value</em> is what NetSuite receives (for a NetSuite list field, the option's internal ID).</p>
+  {{ options.management_form }}
+  {% if options.non_form_errors %}<div class="alert alert-error"><div>{{ options.non_form_errors|striptags }}</div></div>{% endif %}
+  <div class="card overflow-x-auto">
+    <table class="table" id="options-table">
+      <thead><tr><th>Value</th><th>Label</th><th class="w-24">Order</th><th class="w-20">Active</th>{% if can_save %}<th class="w-20">Remove</th>{% endif %}</tr></thead>
+      <tbody>
+      {% for f in options.forms %}{% include "expenses/setup/_option_row.html" %}{% endfor %}
+      </tbody>
+    </table>
+    <template id="option-template">{% with f=options.empty_form %}{% include "expenses/setup/_option_row.html" %}{% endwith %}</template>
+  </div>
+  {% if can_save %}<button type="button" class="btn btn-secondary mt-2" data-add-option><i class="bi bi-plus-lg"></i> Add option</button>{% endif %}
+</div>
+{% if obj and obj.field_type == "ns_list" %}
+<div class="card card-body">
+  <h2 class="section-title">Options from NetSuite</h2>
+  <p class="mb-2 text-sm text-slate-500">Read from <code>{{ obj.ns_list }}</code> when the field is saved and with every reference-data refresh.</p>
+  <ul class="flex flex-wrap gap-1.5 text-sm">{% for o in obj.options.all %}<li class="badge {% if o.is_active %}badge-approved{% else %}badge-draft{% endif %}">{{ o.label }}</li>{% empty %}<li class="text-slate-500">None yet.</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% endif %}

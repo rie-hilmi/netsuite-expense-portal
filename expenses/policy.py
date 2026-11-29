@@ -43,6 +43,10 @@ class _Context:
     def __init__(self, reports):
         self.today = timezone.localdate()
         self.limits = _load_limits()
+        from . import custom_fields as cf
+        from .models import CustomField
+        self.header_fields = cf.definitions(CustomField.Scope.HEADER)
+        self.line_fields = cf.definitions(CustomField.Scope.LINE)
         self.periods = list(AccountingPeriod.objects.all())
         self._rates = {}
         self.lines = {r.pk: _lines(r) for r in reports}
@@ -190,6 +194,16 @@ def _check(report: ExpenseReport, ctx: _Context) -> PolicyResult:
                 result.warnings.append(
                     f"{label}: exchange rate {line.exchange_rate.normalize():f} differs from NetSuite's "
                     f"{ns.rate.normalize():f} by more than {settings.EXPENSE_RATE_TOLERANCE:.0%}.")
+
+    # --- custom fields required by the account (e.g. mandatory in NetSuite) ----------
+    from . import custom_fields as cf
+    for field in cf.missing_required(ctx.header_fields, report.custom_values, report.transaction_type_id):
+        result.errors.append(f"{field.label} is required.")
+    for n, line in enumerate(lines, start=1):
+        if report.is_settlement and line.amount == 0:
+            continue
+        for field in cf.missing_required(ctx.line_fields, line.custom_values, report.transaction_type_id):
+            result.errors.append(f"Line {n}: {field.label} is required.")
 
     # --- settlement: returning the unspent advance --------------------------------
     if report.is_settlement and report.settles_id and report.amount_to_return > 0 \

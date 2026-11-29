@@ -141,9 +141,33 @@ class ExchangeRateSerializer(serializers.Serializer):
     source = serializers.CharField(help_text="'netsuite', 'netsuite (inverse)', 'same currency' or '' if none")
 
 
+CUSTOM_FIELDS_HELP = ("The account's custom fields, by key (GET /custom-fields/). Lists take the option id. "
+                      "On update, only the keys sent change; null clears a value. Required fields are "
+                      "checked when the report is submitted.")
+
+
+def custom_fields_field():
+    return serializers.JSONField(source="custom_values", required=False, help_text=CUSTOM_FIELDS_HELP)
+
+
+def validate_custom(serializer, attrs, scope):
+    """Check `custom_fields` against the account's definitions (unknown keys, types, list options)."""
+    from expenses import custom_fields as cf
+
+    if "custom_values" not in attrs:
+        return attrs
+    previous = getattr(serializer.instance, "custom_values", None) or {}
+    values, errors = cf.validate(cf.definitions(scope), attrs["custom_values"], None, previous, partial=True)
+    if errors:
+        raise serializers.ValidationError({"custom_fields": errors})
+    attrs["custom_values"] = values
+    return attrs
+
+
 class ExpenseLineSerializer(serializers.ModelSerializer):
     # Writable so that nested `lines` on a report update can address existing lines.
     id = serializers.IntegerField(required=False, help_text="Omit for a new line.")
+    custom_fields = custom_fields_field()
     category = serializers.PrimaryKeyRelatedField(queryset=ExpenseCategory.objects.filter(is_active=True))
     currency = serializers.PrimaryKeyRelatedField(queryset=Currency.objects.filter(is_active=True))
     category_name = serializers.CharField(source="category.name", read_only=True)
@@ -161,8 +185,11 @@ class ExpenseLineSerializer(serializers.ModelSerializer):
     class Meta:
         model = ExpenseLine
         fields = ["id", "expense_date", "category", "category_name", "memo", "currency", "currency_symbol",
-                  "amount", "advance_amount", "exchange_rate", "base_amount", "receipt"]
+                  "amount", "advance_amount", "exchange_rate", "base_amount", "receipt", "custom_fields"]
         extra_kwargs = {"memo": {"required": False}}
+
+    def validate(self, attrs):
+        return validate_custom(self, attrs, "line")
 
     @extend_schema_field(ReceiptSerializer(allow_null=True))
     def get_receipt(self, line):
@@ -211,6 +238,7 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         help_text="Employee record (subsidiary) to file under. Required on create when the user has "
                   "more than one; ignored on update.")
     employee_name = serializers.CharField(source="employee.name", read_only=True)
+    custom_fields = custom_fields_field()
     subsidiary = RefSerializer(read_only=True, allow_null=True)
     department = RefSerializer(read_only=True, allow_null=True)
     ns_class = RefSerializer(read_only=True, allow_null=True)
@@ -271,7 +299,7 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
             "sync_status", "sync_status_display", "ns_internal_id", "ns_tran_id", "ns_status",
             "ns_deleted_at", "ns_deleted_by",
             "last_sync_error", "synced_at",
-            "lines", "permissions", "policy", "created_at", "updated_at",
+            "custom_fields", "lines", "permissions", "policy", "created_at", "updated_at",
         ]
         read_only_fields = ["status", "submitted_at", "approved_at", "rejection_reason", "paid_date",
                             "is_settlement", "settles",
@@ -333,6 +361,7 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         }
 
     def validate(self, attrs):
+        validate_custom(self, attrs, "header")
         instance = self.instance
         if instance is not None and instance.is_settlement:
             if "lines" in attrs:
@@ -553,3 +582,24 @@ class HistoryEntrySerializer(serializers.Serializer):
 
     def get_user(self, entry) -> str | None:
         return services.display_name(entry["user"]) if entry["user"] else None
+
+
+class CustomFieldOptionSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    label = serializers.CharField()
+
+
+class CustomFieldDefinitionSerializer(serializers.Serializer):
+    """How the mobile app draws one custom field."""
+
+    key = serializers.CharField()
+    label = serializers.CharField()
+    scope = serializers.ChoiceField(choices=["header", "line"])
+    type = serializers.ChoiceField(choices=["text", "number", "date", "checkbox", "list", "ns_list"])
+    required = serializers.BooleanField(help_text="Checked when the report is submitted.")
+    default = serializers.JSONField(allow_null=True)
+    help_text = serializers.CharField(allow_blank=True)
+    order = serializers.IntegerField()
+    transaction_types = serializers.ListField(child=serializers.IntegerField(),
+                                              help_text="Only for these transaction types; empty = all.")
+    options = CustomFieldOptionSerializer(many=True)

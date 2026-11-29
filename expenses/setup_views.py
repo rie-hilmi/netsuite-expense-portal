@@ -8,7 +8,8 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from .setup import BY_KEY, FAMILIES, ConnectionForm, StepFormSet, family_tabs, has_any_perm, is_account_admin
+from .models import CustomField
+from .setup import OptionFormSet, BY_KEY, FAMILIES, ConnectionForm, StepFormSet, family_tabs, has_any_perm, is_account_admin
 
 
 def _section(key, user, action=None):
@@ -66,18 +67,33 @@ def setup_edit(request, key, pk=None):
     data = request.POST if request.method == "POST" and can_save else None
     form = section.form(data, request.FILES or None, instance=obj, request=request)
     steps = StepFormSet(data, instance=obj or section.model(), prefix="steps") if key == "approval-rules" else None
+    options = OptionFormSet(data, instance=obj or section.model(), prefix="options") \
+        if key == "custom-fields" else None
     if not can_save:
         form.make_read_only()
-        if steps is not None:
-            for f in steps.forms:
+        for formset in (steps, options):
+            for f in (formset.forms if formset is not None else []):
                 for field in f.fields.values():
                     field.disabled = True
-    if data is not None and form.is_valid() and (steps is None or steps.is_valid()):
+    options_valid = True
+    if options is not None and data is not None and form.is_valid():
+        typed_list = form.cleaned_data.get("field_type") == CustomField.Type.LIST
+        options_valid = not typed_list or options.is_valid()
+        if typed_list and options_valid and not any(
+                f.cleaned_data.get("value") and not f.cleaned_data.get("DELETE") for f in options.forms):
+            options_valid = False
+            form.add_error(None, "Add at least one option to the list.")
+    if data is not None and form.is_valid() and (steps is None or steps.is_valid()) and options_valid:
         with transaction.atomic():
             saved = form.save()
             if steps is not None:
                 steps.instance = saved
                 steps.save()
+            if options is not None and saved.field_type == CustomField.Type.LIST:
+                options.instance = saved
+                options.save()
+        if options is not None and saved.field_type == CustomField.Type.NETSUITE_LIST:
+            _refresh_netsuite_options(request, saved)
         if getattr(form, "joined_existing", False):
             messages.success(request, f"{saved.user.email} already had a login (another account); "
                                       "it now has access to this account too, with the same password.")
@@ -89,7 +105,7 @@ def setup_edit(request, key, pk=None):
             return redirect("expenses:approval_rules")
         return redirect(section.list_url())
     return render(request, "expenses/setup/form.html", {
-        "section": section, "obj": obj, "form": form, "steps": steps, "can_save": can_save,
+        "section": section, "obj": obj, "form": form, "steps": steps, "options": options, "can_save": can_save,
         "can_delete": obj is not None and section.allowed(request.user, "delete"),
         "history": _history(obj),
     })
@@ -101,6 +117,10 @@ def setup_delete(request, key, pk):
     section = _section(key, request.user, "delete")
     obj = get_object_or_404(section.get_queryset(), pk=pk)
     name = str(obj)
+    if isinstance(obj, CustomField) and obj.is_used():
+        messages.error(request, f"Reports already have values for “{name}”. Deactivate it instead, so they "
+                                "keep their values.")
+        return redirect("expenses:setup_edit", key=key, pk=pk)
     if getattr(obj, "is_finance", False):
         messages.error(request, f"“{name}” is the Finance group, which approves when nobody else can. "
                                 "Make another group the Finance group first.")
@@ -185,3 +205,15 @@ def _test_connection(request):
         messages.error(request, f"Connection failed: {exc}")
     else:
         messages.success(request, "Connected: NetSuite answered.")
+
+
+def _refresh_netsuite_options(request, field):
+    from netsuite.exceptions import NetSuiteError
+
+    from .custom_fields import refresh_options
+    try:
+        count = refresh_options(field)
+    except NetSuiteError as exc:
+        messages.warning(request, f"Saved, but the options could not be read from NetSuite: {exc}")
+    else:
+        messages.info(request, f"{count} option(s) read from {field.ns_list}.")

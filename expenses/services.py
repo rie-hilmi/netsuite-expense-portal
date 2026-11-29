@@ -460,7 +460,8 @@ def create_settlement(advance: ExpenseReport, user) -> ExpenseReport:
             settlement = ExpenseReport(
                 employee=advance.employee, transaction_type=advance.transaction_type, is_settlement=True,
                 settles=advance, tran_date=timezone.localdate(),
-                purpose=f"Settlement of {advance.reference}: {advance.purpose}"[:999])
+                purpose=f"Settlement of {advance.reference}: {advance.purpose}"[:999],
+                custom_values=dict(advance.custom_values))   # custom fields carry over
             settlement.apply_employee_segments()
             settlement._change_reason = f"Settlement created for {advance.reference}"
             settlement.save()
@@ -468,7 +469,7 @@ def create_settlement(advance: ExpenseReport, user) -> ExpenseReport:
                 settlement.lines.create(
                     advance_line=line, expense_date=line.expense_date, category_id=line.category_id,
                     currency_id=line.currency_id, exchange_rate=line.exchange_rate, memo=line.memo,
-                    amount=line.amount)  # starts at the advance amount; the employee enters the actual
+                    amount=line.amount, custom_values=dict(line.custom_values))  # starts at the advance amount; the employee enters the actual
     except IntegrityError:  # created concurrently (e.g. double click)
         return ExpenseReport.objects.get(settles=advance)
     return settlement

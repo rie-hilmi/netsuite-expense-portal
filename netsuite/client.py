@@ -120,12 +120,48 @@ class NetSuiteClient:
         params = {"fields": ",".join(fields)} if fields else None
         return self._request("GET", url, params=params).json()
 
+    # -- Metadata -----------------------------------------------------------
+    SCHEMA = {"Accept": "application/schema+json"}
+
+    def record_fields(self, record_type="expensereport"):
+        """
+        Custom fields of a record type, from NetSuite's metadata catalog:
+        {"header": [{"id", "label", "type"}], "line": [...]} (line = the expense sublist).
+        """
+        url = f"{self.rest_base}/record/v1/metadata-catalog/{record_type}"
+        schema = self._request("GET", url, headers=self.SCHEMA).json()
+        props = schema.get("properties", {})
+        items = props.get("expense", {}).get("properties", {}).get("items", {}).get("items", {})
+        if "$ref" in items:   # the sublist line is described separately
+            items = self._request("GET", items["$ref"], headers=self.SCHEMA).json()
+        return {"header": _custom_props(props, "custbody"),
+                "line": _custom_props(items.get("properties", {}), "custcol")}
+
     # -- RESTlet ------------------------------------------------------------
     def call_restlet(self, script_id: str, deploy_id: str, payload: dict):
         resp = self._request(
             "POST", self.restlet_base, params={"script": script_id, "deploy": deploy_id}, json=payload
         )
         return resp.json()
+
+
+def _ns_type(prop: dict) -> str:
+    """NetSuite JSON-schema property -> portal custom field type."""
+    kind, fmt = prop.get("type"), prop.get("format", "")
+    if kind == "boolean":
+        return "checkbox"
+    if kind in ("number", "integer"):
+        return "number"
+    if kind == "object" or "$ref" in prop:
+        return "list"
+    if fmt in ("date", "date-time"):
+        return "date"
+    return "text"
+
+
+def _custom_props(props: dict, prefix: str):
+    return sorted(({"id": k, "label": v.get("title") or k, "type": _ns_type(v)}
+                   for k, v in props.items() if k.startswith(prefix)), key=lambda f: f["label"].lower())
 
 
 class MockNetSuiteClient:
@@ -149,6 +185,16 @@ class MockNetSuiteClient:
              "effectivedate": "2026-01-01"},
             {"id": "505", "basecurrency": "3", "transactioncurrency": "2", "exchangerate": "17310",
              "effectivedate": "2026-01-01"},
+        ],
+        "customlist_cost_center": [
+            {"id": "1", "name": "Head Office", "isinactive": "F"},
+            {"id": "2", "name": "Sales East", "isinactive": "F"},
+            {"id": "3", "name": "Sales West", "isinactive": "F"},
+            {"id": "4", "name": "Old Branch", "isinactive": "T"},
+        ],
+        "customrecord_project": [
+            {"id": "11", "name": "PRJ-104 ERP rollout", "isinactive": "F"},
+            {"id": "12", "name": "PRJ-118 Jakarta warehouse", "isinactive": "F"},
         ],
         "customrecord_exp_txn_type": [
             {"id": "1", "name": "Reimbursement", "custrecord_exp_ett_kind": "reimbursement", "isinactive": "F"},
@@ -255,6 +301,24 @@ class MockNetSuiteClient:
         else:
             raise NetSuiteError("Record not found", status_code=404)
         self._log("PATCH", f"{self.BASE}/record/v1/{record_type}/{record_id}", body, None, ns_record_id=str(record_id))
+
+    FIELDS = {
+        "header": [
+            {"id": "custbody_cost_center", "label": "Cost Center", "type": "list"},
+            {"id": "custbody_project_code", "label": "Project Code", "type": "text"},
+            {"id": "custbody_trip_end", "label": "Trip End Date", "type": "date"},
+            {"id": "custbody_billable", "label": "Billable to Customer", "type": "checkbox"},
+        ],
+        "line": [
+            {"id": "custcol_attendees", "label": "Attendees", "type": "number"},
+            {"id": "custcol_cost_center", "label": "Cost Center", "type": "list"},
+            {"id": "custcol_customer_ref", "label": "Customer Reference", "type": "text"},
+        ],
+    }
+
+    def record_fields(self, record_type="expensereport"):
+        self._log("GET", f"{self.BASE}/record/v1/metadata-catalog/{record_type}", None, self.FIELDS)
+        return {k: [dict(f) for f in v] for k, v in self.FIELDS.items()}
 
     def call_restlet(self, script_id, deploy_id, payload):
         file_id = str(next(self._ids))

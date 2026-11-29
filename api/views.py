@@ -140,6 +140,17 @@ class TransactionTypeList(ListAPIView):
 
 
 @extend_schema(tags=["reference data"], summary="Active currencies")
+@extend_schema(tags=["reference data"], summary="The account's custom fields (header and line)",
+               responses=s.CustomFieldDefinitionSerializer(many=True))
+class CustomFieldList(APIView):
+    def get(self, request):
+        from expenses import custom_fields as cf
+        from expenses.models import CustomField
+
+        fields = cf.definitions(CustomField.Scope.HEADER) + cf.definitions(CustomField.Scope.LINE)
+        return Response([cf.schema(f) for f in fields])
+
+
 class CurrencyList(ListAPIView):
     serializer_class = s.CurrencySerializer
     queryset = Currency.objects.filter(is_active=True)

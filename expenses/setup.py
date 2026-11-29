@@ -29,6 +29,7 @@ from tenants.users import account_users
 
 from .forms import StyledFieldsMixin
 from .models import (
+    CustomField, CustomFieldOption,
     AccountingPeriod, ApprovalDelegation, ApprovalGroup, ApprovalRule, ApprovalRuleStep, ApproverType,
     CategoryLimit, Currency, CurrencyRate, Department, Employee, ExpenseCategory, ExpenseTransactionType,
     IntegrationLog, Location, NsClass, Subsidiary,
@@ -394,6 +395,107 @@ class MemberForm(SetupForm):
         return membership
 
 
+def netsuite_field_catalog():
+    """
+    The account's NetSuite custom fields on Expense Report ({"header": [...], "line": [...]}),
+    cached for 10 minutes. Returns (catalog, error text).
+    """
+    from django.core.cache import cache
+
+    from netsuite.client import get_client
+    from tenants.context import require_tenant
+
+    key = f"ns-fields:{require_tenant().pk}:{require_tenant().netsuite.updated_at.timestamp()}"
+    catalog = cache.get(key)
+    if catalog is None:
+        try:
+            catalog = get_client().record_fields("expensereport")
+        except Exception as exc:   # sign-in or permission problems: fall back to typing the ID
+            return {"header": [], "line": []}, str(exc)
+        cache.set(key, catalog, 600)
+    return catalog, ""
+
+
+# Portal type -> NetSuite field types it can be sent to
+COMPATIBLE = {"text": {"text"}, "number": {"number", "text"}, "date": {"date", "text"},
+              "checkbox": {"checkbox"}, "list": {"list"}, "ns_list": {"list"}}
+
+
+class CustomFieldForm(SetupForm):
+    class Meta:
+        model = CustomField
+        fields = ["scope", "label", "key", "field_type", "ns_field", "ns_list", "required", "default",
+                  "help_text", "order", "transaction_types", "is_active"]
+        labels = {"field_type": "Type", "scope": "Where"}
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.fields["key"].required = False
+        self.fields["key"].help_text = "Internal name (letters, digits, _). Filled in from the label if empty."
+        self.fields["transaction_types"].queryset = _active(ExpenseTransactionType)
+        self.catalog, self.catalog_error = netsuite_field_catalog()
+        self.fields["ns_field"].widget.attrs.update(list="ns-field-options", autocomplete="off",
+                                                    placeholder="custbody_… or custcol_…")
+        self.used = bool(self.instance.pk) and self.instance.is_used()
+        if self.instance.pk:
+            self.fields["key"].disabled = True
+        if self.used:   # existing values must keep meaning the same thing
+            for name in ("scope", "field_type"):
+                self.fields[name].disabled = True
+                self.fields[name].help_text = "Cannot change: reports already have values for this field."
+
+    def clean_key(self):
+        from django.utils.text import slugify
+
+        key = self.cleaned_data.get("key") or slugify(self.data.get(self.add_prefix("label"), "")).replace("-", "_")
+        key = key.replace("-", "_")[:50]
+        if not key:
+            raise forms.ValidationError("Enter a key.")
+        return key
+
+    def clean(self):
+        data = super().clean()
+        scope, kind, ns_field = data.get("scope"), data.get("field_type"), data.get("ns_field", "")
+        if data.get("key") and CustomField.objects.filter(scope=scope, key=data["key"]).exclude(
+                pk=self.instance.pk).exists():
+            self.add_error("key", "This account already has a field with this key here.")
+        if ns_field:
+            prefix = "custbody" if scope == CustomField.Scope.HEADER else "custcol"
+            if not ns_field.startswith(prefix):
+                self.add_error("ns_field", f"A {'header' if prefix == 'custbody' else 'line'} field goes to a "
+                                           f"{prefix}_… field in NetSuite.")
+            known = {f["id"]: f for f in self.catalog.get("header" if prefix == "custbody" else "line", [])}
+            if ns_field in known and kind and known[ns_field]["type"] not in COMPATIBLE.get(kind, set()):
+                self.add_error("ns_field", f"{ns_field} is a {known[ns_field]['type']} field in NetSuite; "
+                                           f"it cannot take a {CustomField.Type(kind).label.lower()} value.")
+        if kind == CustomField.Type.NETSUITE_LIST and not data.get("ns_list"):
+            self.add_error("ns_list", "Enter the NetSuite custom list or record the options come from.")
+        if kind != CustomField.Type.NETSUITE_LIST:
+            data["ns_list"] = ""
+        if data.get("default") and kind and kind not in CustomField.LIST_TYPES:
+            from . import custom_fields as cf
+            probe = CustomField(field_type=kind, label="Default value")
+            try:
+                cf.form_field(probe, required=False).clean(data["default"])
+            except forms.ValidationError:
+                self.add_error("default", "This default does not fit the type.")
+        return data
+
+
+class CustomFieldOptionForm(StyledFieldsMixin, forms.ModelForm):
+    class Meta:
+        model = CustomFieldOption
+        fields = ["value", "label", "order", "is_active"]
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._style()
+
+
+OptionFormSet = forms.inlineformset_factory(
+    CustomField, CustomFieldOption, form=CustomFieldOptionForm, extra=1, can_delete=True)
+
+
 class AccountForm(SetupForm):
     """Platform → Accounts: a client account and, when created, its first administrator."""
 
@@ -623,6 +725,16 @@ SECTIONS = [
                                                "delegate__username", "delegate__first_name", "reason"),
             queryset=lambda: ApprovalDelegation.objects.select_related("delegator", "delegate").order_by(
                 "-start_date")),
+    Section("custom-fields", "Custom fields", "custom field", "input-cursor-text", CustomField,
+            [col("Label", "label"), col("Where", lambda f: "Header" if f.scope == "header" else "Line"),
+             col("Type", "field_type"), col("NetSuite field", lambda f: f.ns_field or "–", "font-mono text-xs"),
+             col("Applies to", lambda f: ", ".join(t.name for t in f.transaction_types.all()) or "All types"),
+             col("Required", "required"), col("Active", "is_active")],
+            form=CustomFieldForm, search=("label", "key", "ns_field"),
+            queryset=lambda: CustomField.objects.prefetch_related("transaction_types"),
+            help="Fields this account adds to its expense reports (header) or expense lines (a sublist "
+                 "column), each sent to a NetSuite custom field. Fields with values cannot be deleted: "
+                 "deactivate them instead."),
     Section("users", "Users", "user", "person-badge", Membership,
             [col("E-mail", lambda m: m.user.email or m.user.username), col("Name", lambda m: m.user.get_full_name()),
              col("Roles", lambda m: ", ".join(r.name for r in m.roles.all()) or "–"),

@@ -8,6 +8,7 @@
   <td>{{ line.amount }}{% if line.amount.errors %}<div class="cell-err">{{ line.amount.errors|striptags }}</div>{% endif %}</td>
   <td>{{ line.exchange_rate }}<div class="rate-hint" data-rate-hint></div>{% if line.exchange_rate.errors %}<div class="cell-err">{{ line.exchange_rate.errors|striptags }}</div>{% endif %}</td>
   <td class="num" data-base>0.00</td>
+  {% for bf, types in line.custom_bound %}<td data-types="{{ types }}">{{ bf }}{% if bf.errors %}<div class="cell-err">{{ bf.errors|striptags }}</div>{% endif %}</td>{% endfor %}
   <td class="receipt-cell">
     <input type="file" name="{{ line.receipt.html_name }}" id="{{ line.receipt.id_for_label }}" accept="image/*,.pdf,.heic,.heif" class="sr-only" data-file>
     <label for="{{ line.receipt.id_for_label }}" class="sublist-btn attach" title="Attach receipt"><i class="bi bi-paperclip"></i></label>
@@ -19,4 +20,4 @@
     <button type="button" class="btn-remove" data-remove title="Remove line"><i class="bi bi-x-lg"></i></button>
   </td>
 </tr>
-{% if line.non_field_errors %}<tr class="row-err"><td></td><td colspan="9">{{ line.non_field_errors|striptags }}</td></tr>{% endif %}
+{% if line.non_field_errors %}<tr class="row-err"><td></td><td colspan="{{ line.custom|length|add:9 }}">{{ line.non_field_errors|striptags }}</td></tr>{% endif %}

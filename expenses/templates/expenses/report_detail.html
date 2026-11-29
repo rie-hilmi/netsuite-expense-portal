@@ -7,6 +7,7 @@
   <div>
     <div class="text-sm text-slate-600"><i class="bi bi-building"></i> {{ report.subsidiary|default:report.employee.subsidiary }} · {{ report.tran_date }} · {{ report.purpose }}</div>
     <div class="text-xs text-slate-500">Department: {{ report.department|default:"–" }} · Class: {{ report.ns_class|default:"–" }} · Location: {{ report.location|default:"–" }}</div>
+    {% if header_custom %}<dl class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">{% for label, value in header_custom %}<div><dt class="inline text-slate-500">{{ label }}:</dt> <dd class="inline font-medium text-slate-800">{{ value|default:"–" }}</dd></div>{% endfor %}</dl>{% endif %}
   </div>
   <div class="flex flex-wrap gap-2">
     {% if report.is_editable and is_own_active %}
@@ -107,7 +108,7 @@
 
 <div class="card mb-4 overflow-x-auto">
 <table class="table">
-  <thead><tr><th>Date</th><th>Category</th><th>Memo</th>{% if report.is_settlement %}<th class="text-right">Advance</th>{% endif %}<th class="text-right">{% if report.is_settlement %}Actual{% else %}Foreign amount{% endif %}</th><th class="text-right">Rate</th><th class="text-right">Amount ({{ report.currency|default:"base" }})</th><th>Receipt</th></tr></thead>
+  <thead><tr><th>Date</th><th>Category</th><th>Memo</th>{% if report.is_settlement %}<th class="text-right">Advance</th>{% endif %}<th class="text-right">{% if report.is_settlement %}Actual{% else %}Foreign amount{% endif %}</th><th class="text-right">Rate</th><th class="text-right">Amount ({{ report.currency|default:"base" }})</th>{% for f in line_fields %}<th>{{ f.label }}</th>{% endfor %}<th>Receipt</th></tr></thead>
   <tbody>
   {% for line in lines %}
   <tr>
@@ -116,9 +117,10 @@
     <td class="text-right whitespace-nowrap tabular-nums">{{ line.amount|intcomma }} {{ line.currency }}</td>
     <td class="text-right tabular-nums">{{ line.exchange_rate|floatformat:"-6" }}</td>
     <td class="text-right tabular-nums">{{ line.base_amount|intcomma }}</td>
+    {% for value in line.custom_cells %}<td>{{ value|default:"–" }}</td>{% endfor %}
     <td>{% if line.receipt %}<a href="{% url 'expenses:receipt_download' line.pk %}"><i class="bi bi-paperclip"></i> {{ line.receipt_filename|truncatechars:28 }}</a>{% else %}<span class="text-slate-400">–</span>{% endif %}</td>
   </tr>
-  {% empty %}<tr><td colspan="8" class="py-6 text-center text-slate-500">No lines.</td></tr>
+  {% empty %}<tr><td colspan="{{ line_fields|length|add:8 }}" class="py-6 text-center text-slate-500">No lines.</td></tr>
   {% endfor %}
   </tbody>
 </table>

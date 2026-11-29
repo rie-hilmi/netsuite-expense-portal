@@ -29,6 +29,8 @@
   </div>
   {% endif %}
 
+  {% if section.key == "custom-fields" %}{% include "expenses/setup/_custom_field_extra.html" %}{% endif %}
+
   {% if steps %}
   <div>
     <h2 class="section-title">Approval steps</h2>
@@ -76,6 +78,29 @@
 {% endif %}
 {% endblock %}
 {% block scripts %}
+{% if section.key == "custom-fields" %}
+<script>
+  (() => {
+    const type = document.getElementById('id_field_type');
+    const scope = document.getElementById('id_scope');
+    const nsList = document.querySelector('[data-field="ns_list"]');
+    const sync = () => {
+      if (nsList) nsList.classList.toggle('hidden', type.value !== 'ns_list');
+      document.querySelectorAll('[data-show-for]').forEach((el) => el.classList.toggle('hidden', el.dataset.showFor !== type.value));
+      document.querySelectorAll('#ns-field-options option').forEach((o) => { o.disabled = scope && o.dataset.scope !== scope.value; });
+    };
+    if (type) { type.addEventListener('change', sync); if (scope) scope.addEventListener('change', sync); sync(); }
+    const add = document.querySelector('[data-add-option]');
+    const total = document.getElementById('id_options-TOTAL_FORMS');
+    if (add) add.addEventListener('click', () => {
+      const n = parseInt(total.value, 10);
+      document.querySelector('#options-table tbody').insertAdjacentHTML('beforeend',
+        document.getElementById('option-template').innerHTML.replace(/__prefix__/g, n));
+      total.value = n + 1;
+    });
+  })();
+</script>
+{% endif %}
 {% if steps %}
 <script>
   (() => {

@@ -1,4 +1,4 @@
-<div class="{{ wide|yesno:'sm:col-span-2,' }}">
+<div class="{{ wide|yesno:'sm:col-span-2,' }}" data-field="{{ field.name }}">
   {% if field.field.widget.input_type == "checkbox" and not field.field.widget.allow_multiple_selected %}
     <label class="flex items-start gap-2 text-sm"><span class="pt-0.5">{{ field }}</span>
       <span><span class="font-medium text-slate-800">{{ field.label }}</span>

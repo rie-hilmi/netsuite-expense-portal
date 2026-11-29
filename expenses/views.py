@@ -115,10 +115,17 @@ def report_edit(request, pk=None):
     if report.is_settlement:
         return _settlement_edit(request, report)
 
+    from . import custom_fields as cf
+    from .models import CustomField, ExpenseTransactionType
+
     form = ExpenseReportForm(request.POST or None, instance=report)
+    line_fields = cf.definitions(CustomField.Scope.LINE)
+    posted_type = request.POST.get("transaction_type") if request.method == "POST" else None
+    type_id = int(posted_type) if posted_type and posted_type.isdigit() else (
+        report.transaction_type_id or getattr(ExpenseTransactionType.default(), "pk", None))
     formset = ExpenseLineFormSet(
         request.POST or None, request.FILES or None, instance=report,
-        form_kwargs={"default_currency": emp.currency},
+        form_kwargs={"default_currency": emp.currency, "custom_fields": line_fields, "transaction_type_id": type_id},
     )
     if request.method == "POST" and form.is_valid() and formset.is_valid():
         with transaction.atomic():
@@ -138,7 +145,10 @@ def report_edit(request, pk=None):
             messages.success(request, f"{report.reference} saved as draft.")
         return redirect("expenses:report_detail", pk=report.pk)
 
-    return render(request, "expenses/report_form.html", {"form": form, "formset": formset, "report": report})
+    return render(request, "expenses/report_form.html", {
+        "form": form, "formset": formset, "report": report,
+        "line_fields": [(f, ",".join(str(i) for i in sorted(f.type_ids))) for f in line_fields],
+    })
 
 
 def _settlement_edit(request, report):
@@ -198,11 +208,24 @@ def report_detail(request, pk):
     )
     is_own = report.employee.user_id == request.user.id
     is_active = request.employee is not None and report.employee_id == request.employee.pk
+    from . import custom_fields as cf
+    from .models import CustomField
+
+    lines = list(report.lines.select_related("category", "currency", "advance_line"))
+    line_fields = [f for f in cf.definitions(CustomField.Scope.LINE, active_only=False)
+                   if (f.is_active and f.applies_to(report.transaction_type_id))
+                   or any(f.key in line.custom_values for line in lines)]
+    for line in lines:
+        line.custom_cells = [cf.display(f, line.custom_values.get(f.key)) for f in line_fields]
+    header_fields = [f for f in cf.definitions(CustomField.Scope.HEADER, active_only=False)
+                     if f.is_active or f.key in report.custom_values]
     return render(request, "expenses/report_detail.html", {
         "report": report,
         "is_own_active": is_own and is_active,
         "is_own_other_subsidiary": is_own and not is_active,
-        "lines": report.lines.select_related("category", "currency", "advance_line"),
+        "lines": lines,
+        "line_fields": line_fields,
+        "header_custom": cf.rows(header_fields, report.custom_values, report.transaction_type_id),
         "can_approve": report.status == ExpenseReport.Status.PENDING_APPROVAL
                        and services.can_approve(request.user, report),
         "my_role": services.approval_role(request.user, report)

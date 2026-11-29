@@ -828,6 +828,43 @@ one item does. On the page:
   linked at the bottom of the menu for `is_staff` logins. It shows the account you are
   working in.
 
+## Custom fields
+Each account can add its own fields to expense reports, without code changes:
+**Setup → Custom fields → New custom field** (permission: custom fields).
+
+| Setting | Meaning |
+|---|---|
+| Where | **Header** (once per report) or **Line** (a column in the expense sublist) |
+| Label / key | What people see / the internal name (from the label; cannot change later) |
+| Type | Text, Number, Date, Checkbox, **List** (options typed on the same page) or **List from NetSuite** |
+| NetSuite field | Where the value goes: `custbody_…` (header) or `custcol_…` (line). Empty = portal only |
+| NetSuite list or record | For *List from NetSuite*: the `customlist_…` / `customrecord_…` the options come from |
+| Required, default, help text, order | As they say. Tick *Required* when the field is mandatory in NetSuite |
+| Transaction types | Only for these types (e.g. only Cash Advance); empty = all |
+| Active | Untick to hide the field; values already entered are kept |
+
+* **Picking the NetSuite field:** the box suggests the account's custom fields on Expense
+  Report, read from NetSuite's REST metadata catalog (cached 10 minutes), with their
+  type. The portal refuses a mapping whose types do not fit (e.g. a checkbox to a text
+  field) and a header field mapped to a `custcol_` field. If NetSuite cannot be reached,
+  type the ID from NetSuite's Records Browser.
+* **NetSuite lists:** the options (internal ID + name) are read when the field is saved and
+  with every reference-data refresh. Options made inactive or removed in NetSuite are
+  hidden but kept, so old reports still read correctly (each list value is stored with
+  its label).
+* **Where they appear:** the report form (header fields under the segments, line fields as
+  sublist columns, shown only for the transaction types they apply to), the report page,
+  the API (`custom_fields` on reports and lines, definitions at `GET /custom-fields/`), and
+  the NetSuite record on approval. A Cash Advance settlement copies the advance's values.
+* **Checks:** the web form checks types, list options and required fields on save; the API
+  checks types and options on save; **required fields are always checked on submit**, for
+  every report and line the field applies to.
+* **Guardrails:** once reports hold values, a field's key, where and type cannot change,
+  and it cannot be deleted (deactivate it instead). Each account's fields are its own.
+* **Verify in your account:** the metadata catalog is read from
+  `GET /record/v1/metadata-catalog/expensereport` with `Accept: application/schema+json`;
+  sublist fields come from the `expense` sublist's item schema.
+
 ## Searching reports
 *My reports*, *Approvals* and *Team reports* have a search bar:
 
@@ -899,7 +936,8 @@ call the same `expenses/services.py`.
 | `GET /me/` | User, employee records (subsidiary, currency, department, class, location), `is_finance`, `has_team`, `approval_count` |
 | `GET /expense-categories/`, `GET /currencies/` | Active reference data for pickers |
 | `GET /reports/?scope=mine\|team\|approvals&status=&employee=&number=&date_from=&date_to=` | Paginated lists: own reports, everyone below you in the hierarchy (drafts excluded), or reports waiting for your approval |
-| `POST /reports/` | Create a draft, optionally with `lines` in the same request |
+| `GET /custom-fields/` | The account's custom fields (key, type, options, which types they apply to) |
+| `POST /reports/` | Create a draft, optionally with `lines` in the same request (both accept `custom_fields`) |
 | `GET/PATCH/PUT/DELETE /reports/{id}/` | Read; edit (drafts and rejected reports, author only); delete (drafts only). A `lines` list on update replaces the lines: with `id` = update, without = create, missing = delete. |
 | `POST /reports/{id}/submit/` · `approve/` · `reject/` (`reason`) · `sync/` | Workflow actions. `sync` is Finance only. |
 | `GET/POST/PATCH/DELETE /reports/{id}/lines/[{line_id}/]` | Manage single lines |

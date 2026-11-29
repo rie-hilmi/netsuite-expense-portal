@@ -42,6 +42,7 @@ class Command(BaseCommand):
             pull_reference_data(client=MockNetSuiteClient(), stdout=self.stdout)
             demo.load(stdout=self.stdout)
             _demo_limits()
+            _demo_custom_fields()
 
         # --- Account 2: a second client, to show separation and switching ---------------
         second, _ = Tenant.objects.get_or_create(slug="second", defaults={"name": "Second Company"})
@@ -95,3 +96,27 @@ def _demo_limits():
             max_amount=amount, defaults={"blocking": blocking})
         limit.departments.set(Department.objects.filter(name__in=deps))
         limit.locations.set(Location.objects.filter(name__in=locs))
+
+
+DEMO_FIELDS = [
+    # scope, key, label, type, NetSuite field, NetSuite list, required, only for types (kinds), help
+    ("header", "cost_center", "Cost center", "ns_list", "custbody_cost_center", "customlist_cost_center", True, [],
+     "From the NetSuite list 'Cost Center'."),
+    ("header", "project_code", "Project code", "text", "custbody_project_code", "", False, [],
+     "e.g. PRJ-104, when the trip is for a customer project."),
+    ("line", "attendees", "Attendees", "number", "custcol_attendees", "", False, ["reimbursement"],
+     "Meals and entertainment: number of people."),
+    ("line", "customer_ref", "Customer ref.", "text", "custcol_customer_ref", "", False, [], ""),
+]
+
+
+def _demo_custom_fields():
+    from expenses.custom_fields import refresh_options
+    from expenses.models import CustomField, ExpenseTransactionType
+
+    for order, (scope, key, label, kind, ns_field, ns_list, required, kinds, help_text) in enumerate(DEMO_FIELDS):
+        field, _ = CustomField.objects.update_or_create(scope=scope, key=key, defaults={
+            "label": label, "field_type": kind, "ns_field": ns_field, "ns_list": ns_list, "required": required,
+            "help_text": help_text, "order": (order + 1) * 10})
+        field.transaction_types.set(ExpenseTransactionType.objects.filter(kind__in=kinds))
+        refresh_options(field)

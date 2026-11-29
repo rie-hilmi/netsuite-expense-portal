@@ -20,6 +20,7 @@ urlpatterns = [
     path("me/", views.MeView.as_view(), name="me"),
     path("expense-categories/", views.ExpenseCategoryList.as_view(), name="expense-categories"),
     path("currencies/", views.CurrencyList.as_view(), name="currencies"),
+    path("custom-fields/", views.CustomFieldList.as_view(), name="custom-fields"),
     path("transaction-types/", views.TransactionTypeList.as_view(), name="transaction-types"),
     path("exchange-rates/", views.ExchangeRateView.as_view(), name="exchange-rates"),
     path("integration/refresh-reference-data/", views.RefreshReferenceDataView.as_view(), name="refresh-reference"),

@@ -2,9 +2,28 @@ from django import forms
 from django.conf import settings
 from django.forms import inlineformset_factory
 
+from . import custom_fields as cf
 from .models import (
-    ApprovalDelegation, Currency, ExpenseCategory, ExpenseLine, ExpenseReport, ExpenseTransactionType,
+    ApprovalDelegation, Currency, CustomField, ExpenseCategory, ExpenseLine, ExpenseReport, ExpenseTransactionType,
 )
+
+
+class CustomFieldsMixin:
+    """Adds the account's custom fields (cf_<key>) to a model form; values go to instance.custom_values."""
+
+    custom_scope = None
+
+    def _add_custom_fields(self, fields=None):
+        self.custom = cf.definitions(self.custom_scope) if fields is None else fields
+        cf.add_fields(self, self.custom, stored=self.instance.custom_values)
+
+    @property
+    def custom_bound(self):
+        """[(bound field, transaction type ids it applies to)] for the templates."""
+        return [(self[cf.PREFIX + f.key], ",".join(str(i) for i in sorted(f.type_ids))) for f in self.custom]
+
+    def _save_custom(self):
+        self.instance.custom_values = cf.collect(self.cleaned_data, self.custom, self.instance.custom_values)
 
 
 class StyledFieldsMixin:
@@ -25,7 +44,9 @@ def _active(model):
     return model.objects.filter(is_active=True)
 
 
-class ExpenseReportForm(StyledFieldsMixin, forms.ModelForm):
+class ExpenseReportForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
+    custom_scope = CustomField.Scope.HEADER
+
     class Meta:
         model = ExpenseReport
         fields = ["transaction_type", "tran_date", "purpose"]
@@ -48,12 +69,25 @@ class ExpenseReportForm(StyledFieldsMixin, forms.ModelForm):
         else:  # NetSuite has no transaction types (custom record not set up yet)
             del self.fields["transaction_type"]
         self._style()
+        self._add_custom_fields()
 
     def clean_transaction_type(self):
         return self.cleaned_data.get("transaction_type") or ExpenseTransactionType.default()
 
+    def clean(self):
+        data = super().clean()
+        tt = data.get("transaction_type") or self.instance.transaction_type or ExpenseTransactionType.default()
+        cf.check_required(self, self.custom, tt.pk if tt else None)
+        return data
 
-class ExpenseLineForm(StyledFieldsMixin, forms.ModelForm):
+    def save(self, commit=True):
+        self._save_custom()
+        return super().save(commit)
+
+
+class ExpenseLineForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
+    custom_scope = CustomField.Scope.LINE
+
     class Meta:
         model = ExpenseLine
         fields = ["expense_date", "category", "memo", "currency", "amount", "exchange_rate", "receipt"]
@@ -64,8 +98,9 @@ class ExpenseLineForm(StyledFieldsMixin, forms.ModelForm):
             "receipt": forms.ClearableFileInput(attrs={"accept": "image/*,.pdf,.heic,.heif"}),
         }
 
-    def __init__(self, *args, default_currency=None, **kwargs):
+    def __init__(self, *args, default_currency=None, custom_fields=None, transaction_type_id=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.transaction_type_id = transaction_type_id
         self.fields["category"].queryset = _active(ExpenseCategory)
         self.fields["currency"].queryset = _active(Currency)
         if default_currency and not self.instance.pk:
@@ -73,6 +108,16 @@ class ExpenseLineForm(StyledFieldsMixin, forms.ModelForm):
         if self.instance.pk:  # show 1.08 rather than 1.08000000
             self.initial["exchange_rate"] = format(self.instance.exchange_rate.normalize(), "f")
         self._style()
+        self._add_custom_fields(custom_fields)
+
+    def clean(self):
+        data = super().clean()
+        cf.check_required(self, self.custom, self.transaction_type_id)
+        return data
+
+    def save(self, commit=True):
+        self._save_custom()
+        return super().save(commit)
 
     def clean_amount(self):
         amount = self.cleaned_data.get("amount")

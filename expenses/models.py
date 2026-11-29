@@ -2,7 +2,7 @@ import uuid
 from decimal import Decimal
 
 from django.conf import settings
-from django.core.validators import FileExtensionValidator, MinValueValidator
+from django.core.validators import FileExtensionValidator, MinValueValidator, RegexValidator
 from django.db import models
 from django.db.models import F, Sum
 from django.utils import timezone
@@ -229,6 +229,9 @@ class ExpenseReport(TenantOwned):
     ns_deleted_at = models.DateTimeField("deleted in NetSuite at", null=True, blank=True)
     ns_deleted_by = models.CharField("deleted in NetSuite by", max_length=150, blank=True)
 
+    custom_values = models.JSONField(default=dict, blank=True,
+                                     help_text="Values of the account's custom header fields, by key.")
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -368,6 +371,8 @@ class ExpenseLine(TenantScoped):
     advance_line = models.OneToOneField(
         "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="settlement_line",
         help_text="On a settlement: the Cash Advance line this line reports the actual spending for.")
+    custom_values = models.JSONField(default=dict, blank=True,
+                                     help_text="Values of the account's custom line fields, by key.")
 
     history = audit_trail()
 
@@ -771,3 +776,100 @@ class ReportApprovalStep(TenantScoped):
     @property
     def label(self):
         return step_label(self)
+
+
+# ---------------------------------------------------------------------------
+# Custom fields: defined per account, mapped to the account's NetSuite fields
+# ---------------------------------------------------------------------------
+class CustomField(TenantOwned):
+    """
+    A field an account adds to its expense reports (header) or expense lines (a
+    sublist column), sent to a NetSuite custom field it chooses (custbody_… / custcol_…).
+    Values live in ExpenseReport.custom_values / ExpenseLine.custom_values, keyed by `key`.
+    """
+
+    class Scope(models.TextChoices):
+        HEADER = "header", "Header (once per report)"
+        LINE = "line", "Line (a column in the expense sublist)"
+
+    class Type(models.TextChoices):
+        TEXT = "text", "Text"
+        NUMBER = "number", "Number"
+        DATE = "date", "Date"
+        CHECKBOX = "checkbox", "Checkbox"
+        LIST = "list", "List (options typed here)"
+        NETSUITE_LIST = "ns_list", "List from NetSuite (custom list or record)"
+
+    LIST_TYPES = {Type.LIST, Type.NETSUITE_LIST}
+
+    scope = models.CharField(max_length=6, choices=Scope.choices, default=Scope.HEADER)
+    label = models.CharField(max_length=100)
+    key = models.SlugField(max_length=50, help_text="Internal name, e.g. project_code. Cannot change later.")
+    field_type = models.CharField("type", max_length=10, choices=Type.choices, default=Type.TEXT)
+    ns_field = models.CharField(
+        "NetSuite field", max_length=100, blank=True,
+        validators=[RegexValidator(r"^(custbody|custcol)[a-z0-9_]*$",
+                                   "A NetSuite custom field ID: custbody_… (header) or custcol_… (line).")],
+        help_text="Where the value goes in NetSuite. Empty: kept in the portal only.")
+    ns_list = models.CharField(
+        "NetSuite list or record", max_length=100, blank=True,
+        validators=[RegexValidator(r"^(customlist|customrecord)[a-z0-9_]*$",
+                                   "A custom list (customlist_…) or custom record (customrecord_…) ID.")],
+        help_text="For 'List from NetSuite': where the options come from (refreshed with the reference data).")
+    required = models.BooleanField(default=False, help_text="Tick when the field is mandatory in NetSuite.")
+    default = models.CharField("default value", max_length=255, blank=True)
+    help_text = models.CharField(max_length=255, blank=True)
+    order = models.PositiveSmallIntegerField(default=10)
+    transaction_types = models.ManyToManyField(
+        ExpenseTransactionType, blank=True, related_name="+",
+        help_text="Only for these transaction types. Empty: all of them.")
+    is_active = models.BooleanField(default=True, help_text="Inactive fields are hidden; existing values are kept.")
+
+    history = audit_trail(m2m_fields=["transaction_types"])
+
+    class Meta:
+        ordering = ["scope", "order", "label"]
+        constraints = [models.UniqueConstraint(fields=["tenant", "scope", "key"], name="unique_custom_field_key")]
+
+    def __str__(self):
+        return self.label
+
+    @property
+    def is_list(self) -> bool:
+        return self.field_type in self.LIST_TYPES
+
+    def applies_to(self, transaction_type_id) -> bool:
+        ids = self.type_ids
+        return not ids or transaction_type_id in ids
+
+    @property
+    def type_ids(self) -> set:
+        cache = getattr(self, "_prefetched_objects_cache", {})
+        if "transaction_types" in cache:
+            return {t.pk for t in cache["transaction_types"]}
+        return set(self.transaction_types.values_list("pk", flat=True))
+
+    def is_used(self) -> bool:
+        lookup = {f"custom_values__has_key": self.key}
+        if self.scope == self.Scope.HEADER:
+            return ExpenseReport.objects.filter(**lookup).exists()
+        return ExpenseLine.objects.filter(**lookup).exists()
+
+
+class CustomFieldOption(TenantScoped):
+    """A choice of a list field: typed in the portal, or pulled from a NetSuite custom list/record."""
+
+    TENANT_PATH = "field__tenant"
+
+    field = models.ForeignKey(CustomField, on_delete=models.CASCADE, related_name="options")
+    value = models.CharField(max_length=100, help_text="Sent to NetSuite (the internal ID for NetSuite lists).")
+    label = models.CharField(max_length=255)
+    is_active = models.BooleanField(default=True)
+    order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["order", "label"]
+        constraints = [models.UniqueConstraint(fields=["field", "value"], name="unique_custom_field_option")]
+
+    def __str__(self):
+        return self.label
