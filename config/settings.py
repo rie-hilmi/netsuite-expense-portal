@@ -5,6 +5,7 @@ All secrets and environment-specific values are read from environment
 variables (see .env.example). Nothing sensitive should be committed.
 """
 import os
+import re
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -19,7 +20,14 @@ def _load_dotenv(path: Path) -> None:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
-        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+        key, value = key.strip(), value.strip()
+        if key.startswith("export "):
+            key = key[len("export "):].strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]                      # quoted: taken as is (may contain #)
+        else:
+            value = re.split(r"\s+#", value, maxsplit=1)[0].strip()   # "value   # comment"
+        os.environ.setdefault(key, value)
 
 
 _load_dotenv(BASE_DIR / ".env")
