@@ -35,6 +35,7 @@ class OrgChart:
     delegates: dict = field(default_factory=dict)          # delegator user id -> [delegate user ids]
     delegators: dict = field(default_factory=dict)         # delegate user id -> [delegator user ids]
     group_members: dict = field(default_factory=dict)      # approval group id -> [user ids]
+    member_ids: set = field(default_factory=set)           # active members of the company
 
     @classmethod
     def build(cls):
@@ -49,12 +50,20 @@ class OrgChart:
             if emp.user_id:
                 chart.by_user.setdefault(emp.user_id, []).append(emp.id)
 
+        from tenants.context import require_tenant
+
+        tenant = require_tenant()
         User = get_user_model()
-        finance = User.objects.filter(is_active=True, approval_groups__is_finance=True).distinct()
+        # Only active members of this company count as people (approvers, delegates, Finance).
+        chart.member_ids = set(User.objects.filter(
+            is_active=True, memberships__tenant=tenant, memberships__is_active=True).values_list("pk", flat=True))
+        finance = User.objects.filter(pk__in=chart.member_ids, approval_groups__is_finance=True,
+                                      approval_groups__tenant=tenant).distinct()
         today = timezone.localdate()
         delegations = list(ApprovalDelegation.objects.filter(start_date__lte=today, end_date__gte=today)
                            .values_list("delegator_id", "delegate_id"))
-        for group_id, user_id in ApprovalGroup.members.through.objects.values_list("approvalgroup_id", "user_id"):
+        for group_id, user_id in ApprovalGroup.members.through.objects.filter(
+                approvalgroup__tenant=tenant).values_list("approvalgroup_id", "user_id"):
             chart.group_members.setdefault(group_id, []).append(user_id)
         from .models import ApprovalRuleStep, ReportApprovalStep
         named = set(ApprovalRuleStep.objects.exclude(user=None).values_list("user_id", flat=True)) \
@@ -72,8 +81,9 @@ class OrgChart:
 
     # --- people ----------------------------------------------------------------
     def user_active(self, user_id) -> bool:
+        """Can log in and is an active member of this company."""
         user = self.users.get(user_id)
-        return bool(user and user.is_active)
+        return bool(user and user.is_active and user_id in self.member_ids)
 
     def name(self, user) -> str:
         """NetSuite employee name (active record first), else full name, else username."""
@@ -140,9 +150,12 @@ class OrgChartMiddleware:
 
 
 def get_chart() -> OrgChart:
+    from tenants.context import require_tenant
+
+    key = ("chart", require_tenant().pk)   # one chart per company (a request can switch company)
     scope = _request_scope.get()
     if scope is None:
         return OrgChart.build()
-    if "chart" not in scope:
-        scope["chart"] = OrgChart.build()
-    return scope["chart"]
+    if key not in scope:
+        scope[key] = OrgChart.build()
+    return scope[key]

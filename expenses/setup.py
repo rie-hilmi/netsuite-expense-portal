@@ -19,10 +19,13 @@ from typing import Callable
 
 from django import forms
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group, Permission
+from django.contrib.auth.models import Permission
 from django.contrib.auth.password_validation import validate_password
 from django.db.models import Count, Q
 from django.urls import reverse
+
+from tenants.models import Membership, NetSuiteConnection, Tenant, TenantRole
+from tenants.users import company_users
 
 from .forms import StyledFieldsMixin
 from .models import (
@@ -96,7 +99,7 @@ class ApprovalGroupForm(SetupForm):
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
         members = self.fields["members"]
-        members.queryset = User.objects.filter(is_active=True).order_by("first_name", "last_name", "username")
+        members.queryset = company_users().order_by("first_name", "last_name", "email")
         members.label_from_instance = _user_label
 
 
@@ -116,7 +119,7 @@ class EmployeeForm(SetupForm):
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
-        self.fields["user"].queryset = User.objects.order_by("username")
+        self.fields["user"].queryset = company_users(active_only=False).order_by("email")
         self.fields["user"].label_from_instance = _user_label
 
 
@@ -130,7 +133,7 @@ class DelegationAdminForm(SetupForm):
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
-        users = User.objects.filter(is_active=True).order_by("first_name", "last_name", "username")
+        users = company_users().order_by("first_name", "last_name", "email")
         for name in ("delegator", "delegate"):
             self.fields[name].queryset = users
             self.fields[name].label_from_instance = _user_label
@@ -181,7 +184,7 @@ class ApprovalRuleStepForm(SetupForm):
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
-        self.fields["user"].queryset = User.objects.filter(is_active=True).order_by("first_name", "username")
+        self.fields["user"].queryset = company_users().order_by("first_name", "email")
         self.fields["user"].label_from_instance = _user_label
         self.fields["group"].queryset = ApprovalGroup.objects.all()
         self.fields["approver_type"].widget.attrs["data-approver-type"] = ""
@@ -196,31 +199,38 @@ StepFormSet = forms.inlineformset_factory(
     can_delete=True)
 
 
-# --- users and roles --------------------------------------------------------
-MANAGED_PERMISSION_APPS = ("expenses", "auth")
-HIDDEN_MODELS = {"historical", "idempotencykey", "reportapprovalstep", "syncloghistorical", "permission"}
+# --- users and roles (per company) -------------------------------------------
+MANAGED_PERMISSION_APPS = ("expenses", "tenants")
+HIDDEN_MODELS = {"historical", "idempotencykey", "reportapprovalstep", "tenant"}
 
 
 def managed_permissions():
+    """Permissions that make sense inside one company (shown in the role editor)."""
     qs = Permission.objects.filter(content_type__app_label__in=MANAGED_PERMISSION_APPS).select_related("content_type")
     return [p for p in qs.order_by("content_type__app_label", "content_type__model", "codename")
             if not any(p.content_type.model.startswith(h) for h in HIDDEN_MODELS)]
 
 
 def grantable(user, permissions):
-    """Permissions the user may hand out: their own (a superuser: all). Stops privilege escalation."""
+    """Permissions the user may hand out: those of their active role (administrators: all). No escalation."""
     if user.is_superuser:
         return list(permissions)
     own = user.get_all_permissions()
     return [p for p in permissions if f"{p.content_type.app_label}.{p.codename}" in own]
 
 
+def is_company_admin(user):
+    from tenants.context import get_current_role
+
+    return user.is_superuser or get_current_role(user) == "admin"
+
+
 class RoleForm(SetupForm):
-    """A role is a Django group: a name plus a set of permissions."""
+    """A role is a named set of permissions within this company."""
 
     class Meta:
-        model = Group
-        fields = ["name", "permissions"]
+        model = TenantRole
+        fields = ["name", "description", "permissions"]
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
@@ -229,6 +239,12 @@ class RoleForm(SetupForm):
         self.fields["permissions"].queryset = Permission.objects.filter(pk__in=self.allowed_ids)
         self.fields["permissions"].required = False
         self.permission_grid = _permission_grid(allowed)
+
+    def clean_name(self):
+        name = self.cleaned_data["name"].strip()
+        if TenantRole.objects.filter(name__iexact=name).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("This company already has a role with this name.")
+        return name
 
     def selected_ids(self):
         if self.is_bound:
@@ -263,67 +279,219 @@ def _permission_grid(permissions):
     return sorted(rows.values(), key=lambda r: r["label"])
 
 
-class UserForm(SetupForm):
+class MemberForm(SetupForm):
+    """
+    A person's access to this company: their login (by e-mail, shared with any other
+    companies they belong to) plus this company's roles.
+
+    Name, e-mail and password belong to the login. They can be set here only while
+    the login is used by this company alone; a person who works for several
+    companies manages them themselves, so one company cannot lock them out of another.
+    """
+
+    email = forms.EmailField(label="E-mail (login)")
+    first_name = forms.CharField(max_length=150, required=False)
+    last_name = forms.CharField(max_length=150, required=False)
     password1 = forms.CharField(label="Password", required=False, widget=forms.PasswordInput(render_value=False),
-                                help_text="Leave empty to keep the current password. A new user without a "
-                                          "password cannot log in until one is set.")
+                                help_text="For a new login. Leave empty to keep the current password; a new login "
+                                          "without a password cannot sign in until one is set.")
     password2 = forms.CharField(label="Repeat password", required=False, widget=forms.PasswordInput)
 
     class Meta:
-        model = User
-        fields = ["username", "first_name", "last_name", "email", "is_active", "groups", "is_staff", "is_superuser"]
-        labels = {"groups": "Roles", "is_active": "Active (can log in)",
-                  "is_staff": "Django admin access", "is_superuser": "Administrator (all permissions)"}
-        help_texts = {"is_staff": "Only needed for the fallback Django admin at /admin/.", "username": ""}
+        model = Membership
+        fields = ["email", "first_name", "last_name", "password1", "password2", "is_active", "is_admin", "roles"]
+        labels = {"is_active": "Active (can open this company)", "roles": "Roles"}
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
         editor = self.request.user if self.request else None
-        roles = Group.objects.order_by("name").prefetch_related("permissions__content_type")
-        if editor and not editor.is_superuser:
-            own = editor.get_all_permissions()
-            roles = [g for g in roles
-                     if all(f"{p.content_type.app_label}.{p.codename}" in own for p in g.permissions.all())]
-            self.fields["groups"].queryset = Group.objects.filter(pk__in=[g.pk for g in roles])
-            del self.fields["is_superuser"]   # only administrators make administrators
+        login = self.instance.user if self.instance.pk else None
+        self.login = login
+        if login is not None:
+            self.initial.update(email=login.email, first_name=login.first_name, last_name=login.last_name)
+            self.shared = Membership.all_tenants.filter(user=login).exclude(pk=self.instance.pk).exists() \
+                or login.is_superuser
+            if self.shared:
+                for name in ("email", "first_name", "last_name", "password1", "password2"):
+                    self.fields[name].disabled = True
+                self.fields["email"].help_text = ("This login is also used for other companies, so its name, "
+                                                  "e-mail and password are managed by the person.")
         else:
-            self.fields["groups"].queryset = Group.objects.order_by("name")
-        self.fields["groups"].required = False
+            self.shared = False
+        roles = TenantRole.objects.prefetch_related("permissions__content_type").order_by("name")
+        if editor and not is_company_admin(editor):
+            own = editor.get_all_permissions()
+            allowed = [r for r in roles
+                       if all(f"{p.content_type.app_label}.{p.codename}" in own for p in r.permissions.all())]
+            self.fields["roles"].queryset = TenantRole.objects.filter(pk__in=[r.pk for r in allowed])
+            self.fields["is_admin"].disabled = True     # only administrators make administrators
+        else:
+            self.fields["roles"].queryset = TenantRole.objects.order_by("name")
+        self.fields["roles"].required = False
+
+    def clean_email(self):
+        email = self.cleaned_data["email"].strip().lower()
+        other = User.objects.filter(email__iexact=email)
+        if self.login is not None:
+            other = other.exclude(pk=self.login.pk)
+        if self.login is not None and other.exists():
+            raise forms.ValidationError("Another login already uses this e-mail address.")
+        if self.login is None and Membership.objects.filter(user__email__iexact=email).exists():
+            raise forms.ValidationError("This person already has access to this company.")
+        return email
 
     def clean(self):
         data = super().clean()
         p1, p2 = data.get("password1"), data.get("password2")
-        if p1 or p2:
+        if (p1 or p2) and not self.shared:
             if p1 != p2:
                 self.add_error("password2", "The passwords do not match.")
             else:
                 try:
-                    validate_password(p1, self.instance)
+                    validate_password(p1, self.login)
                 except forms.ValidationError as exc:
                     self.add_error("password1", exc)
         editor = self.request.user if self.request else None
-        if editor and self.instance.pk == editor.pk:
+        if editor and self.login is not None and self.login.pk == editor.pk:
             if data.get("is_active") is False:
-                self.add_error("is_active", "You cannot deactivate your own account.")
-            if editor.is_superuser and "is_superuser" in self.fields and not data.get("is_superuser"):
-                self.add_error("is_superuser", "You cannot remove your own administrator rights.")
-        if editor and not editor.is_superuser:
-            # Roles the editor cannot grant stay as they are.
-            hidden = set(self.instance.groups.exclude(pk__in=self.fields["groups"].queryset).values_list(
-                "pk", flat=True)) if self.instance.pk else set()
-            self._hidden_groups = hidden
+                self.add_error("is_active", "You cannot remove your own access.")
+            if self.instance.is_admin and not data.get("is_admin"):
+                self.add_error("is_admin", "You cannot remove your own administrator rights.")
+        if editor and self.instance.pk and not is_company_admin(editor):
+            self._hidden_roles = set(self.instance.roles.exclude(
+                pk__in=self.fields["roles"].queryset).values_list("pk", flat=True))
         return data
 
     def save(self, commit=True):
-        user = super().save(commit=False)
-        if self.cleaned_data.get("password1"):
-            user.set_password(self.cleaned_data["password1"])
-        elif not user.pk:
-            user.set_unusable_password()
-        user.save()
-        groups = {g.pk for g in self.cleaned_data["groups"]} | getattr(self, "_hidden_groups", set())
-        user.groups.set(groups)
-        return user
+        data = self.cleaned_data
+        login = self.login
+        if login is None:   # existing login (another company) or a new one
+            login = User.objects.filter(email__iexact=data["email"]).first()
+            self.joined_existing = login is not None
+            if login is None:
+                login = User(username=data["email"], email=data["email"],
+                             first_name=data.get("first_name", ""), last_name=data.get("last_name", ""))
+                if data.get("password1"):
+                    login.set_password(data["password1"])
+                else:
+                    login.set_unusable_password()
+                login.save()
+        elif not self.shared:
+            login.email = login.username = data["email"]
+            login.first_name, login.last_name = data.get("first_name", ""), data.get("last_name", "")
+            if data.get("password1"):
+                login.set_password(data["password1"])
+            login.save()
+        membership = self.instance
+        if membership.pk is None:   # already a member (e.g. added meanwhile): update that membership
+            membership = Membership.objects.filter(user=login).first() or membership
+        membership.user = login
+        membership.is_active = data.get("is_active", True)
+        if not self.fields["is_admin"].disabled:
+            membership.is_admin = data.get("is_admin", False)
+        membership.save()
+        membership.roles.set({r.pk for r in data["roles"]} | getattr(self, "_hidden_roles", set()))
+        return membership
+
+
+class CompanyForm(SetupForm):
+    """Platform → Companies: a client company and, when created, its first administrator."""
+
+    admin_email = forms.EmailField(label="First administrator's e-mail", required=False,
+                                   help_text="Their login is created if it does not exist yet; they then set up "
+                                             "users, roles and the NetSuite connection themselves.")
+    admin_password = forms.CharField(label="Password for a new login", required=False,
+                                     widget=forms.PasswordInput(render_value=False))
+
+    class Meta:
+        model = Tenant
+        fields = ["name", "slug", "is_active", "admin_email", "admin_password"]
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        if self.instance.pk:
+            del self.fields["admin_email"], self.fields["admin_password"]
+            self.fields["slug"].disabled = True     # used by the API and commands
+        else:
+            self.fields["admin_email"].required = True
+
+    def clean_admin_password(self):
+        value = self.cleaned_data.get("admin_password")
+        if value:
+            validate_password(value)
+        return value
+
+    def save(self, commit=True):
+        from tenants.context import tenant_context
+
+        company = super().save()
+        email = self.cleaned_data.get("admin_email")
+        if email:
+            email = email.strip().lower()
+            login = User.objects.filter(email__iexact=email).first()
+            if login is None:
+                login = User(username=email, email=email)
+                if self.cleaned_data.get("admin_password"):
+                    login.set_password(self.cleaned_data["admin_password"])
+                else:
+                    login.set_unusable_password()
+                login.save()
+            with tenant_context(company):
+                Membership.objects.get_or_create(user=login, defaults={"is_admin": True})
+        return company
+
+
+class ConnectionForm(StyledFieldsMixin, forms.ModelForm):
+    """Setup → NetSuite connection. Secrets are write-only: blank keeps the stored value."""
+
+    SECRETS = ("private_key", "consumer_key", "consumer_secret", "token_id", "token_secret")
+    private_key = forms.CharField(
+        label="Private key (PEM)", required=False, strip=False,
+        widget=forms.Textarea(attrs={"rows": 4, "spellcheck": "false"}),
+        help_text="Paste the content of netsuite_private_key.pem. Stored encrypted; never shown again.")
+    private_key_file = forms.FileField(label="…or upload the key file", required=False)
+
+    class Meta:
+        model = NetSuiteConnection
+        fields = ["auth_mode", "account_id", "client_id", "certificate_id", "private_key", "jwt_algorithm",
+                  "consumer_key", "consumer_secret", "token_id", "token_secret", "sync_on_approve",
+                  "mark_supervisor_approved", "external_id_prefix", "receipt_restlet_script_id",
+                  "receipt_restlet_deploy_id", "timeout"]
+        widgets = {k: forms.PasswordInput(render_value=False)
+                   for k in ("consumer_key", "consumer_secret", "token_id", "token_secret")}
+
+    def __init__(self, *a, **kw):
+        kw.pop("request", None)
+        super().__init__(*a, **kw)
+        for name in self.SECRETS:
+            self.fields[name].required = False
+            self.initial[name] = ""
+            if getattr(self.instance, name):
+                self.fields[name].widget.attrs["placeholder"] = "•••••• stored – leave empty to keep"
+        self._style()
+
+    def clean(self):
+        data = super().clean()
+        upload = data.get("private_key_file")
+        if upload:
+            text = upload.read(64 * 1024).decode("utf-8", "replace")
+            if "PRIVATE KEY" not in text:
+                self.add_error("private_key_file", "This is not a PEM private key (the certificate goes to NetSuite).")
+            data["private_key"] = text
+        key = data.get("private_key", "")
+        if key and "PRIVATE KEY" not in key:
+            self.add_error("private_key", "Paste the private key (-----BEGIN PRIVATE KEY----- …), not the certificate.")
+        for name in self.SECRETS:   # blank: keep what is stored
+            if not data.get(name):
+                data[name] = getattr(NetSuiteConnection.objects.get(pk=self.instance.pk), name) \
+                    if self.instance.pk else ""
+        mode = data.get("auth_mode")
+        need = {"oauth2": ("account_id", "client_id", "certificate_id", "private_key"),
+                "tba": ("account_id", "consumer_key", "consumer_secret", "token_id", "token_secret")}.get(mode, ())
+        for name in need:
+            if not data.get(name):
+                self.add_error(name if name in self.fields else None, "Required for this sign-in mode.")
+        return data
 
 
 # ---------------------------------------------------------------------------
@@ -371,6 +539,7 @@ class Section:
     search: tuple = ("name",)
     queryset: Callable | None = None
     family: str = ""                  # sections shown as tabs on one page (e.g. NetSuite data)
+    menu_group: str = "setup"         # "setup" (per company) or "platform" (superusers: all companies)
     help: str = ""
     filters: list = field(default_factory=list)   # [(param, label, {value: Q})]
 
@@ -448,23 +617,28 @@ SECTIONS = [
                                                "delegate__username", "delegate__first_name", "reason"),
             queryset=lambda: ApprovalDelegation.objects.select_related("delegator", "delegate").order_by(
                 "-start_date")),
-    Section("users", "Users", "user", "person-badge", User,
-            [col("Username", "username"), col("Name", lambda u: u.get_full_name()), col("E-mail", "email"),
-             col("Roles", lambda u: ", ".join(g.name for g in u.groups.all()) or "–"),
-             col("Administrator", "is_superuser"), col("Active", "is_active")],
-            form=UserForm, can_delete=False, search=("username", "first_name", "last_name", "email"),
-            queryset=lambda: User.objects.prefetch_related("groups").order_by("username"),
-            help="Deactivate users rather than deleting them, so their history stays.",
+    Section("users", "Users", "user", "person-badge", Membership,
+            [col("E-mail", lambda m: m.user.email or m.user.username), col("Name", lambda m: m.user.get_full_name()),
+             col("Roles", lambda m: ", ".join(r.name for r in m.roles.all()) or "–"),
+             col("Administrator", "is_admin"), col("Active", "is_active")],
+            form=MemberForm, can_delete=False, search=("user__email", "user__first_name", "user__last_name"),
+            queryset=lambda: Membership.objects.select_related("user").prefetch_related("roles").order_by(
+                "user__email"),
+            help="People with access to this company. One login per e-mail address: someone who works for "
+                 "several companies uses the same login and switches between them. Remove access by "
+                 "unticking Active, so their history stays.",
             filters=[("active", "Status", {"1": Q(is_active=True), "0": Q(is_active=False)},
                       {"1": "Active", "0": "Inactive"})]),
-    Section("roles", "Roles", "role", "shield-lock", Group,
-            [col("Name", "name"), col("Users", lambda g: g.user_count, "tabular-nums"),
-             col("Permissions", lambda g: g.perm_count, "tabular-nums")],
+    Section("roles", "Roles", "role", "shield-lock", TenantRole,
+            [col("Name", "name"), col("Description", "description", "text-slate-500"),
+             col("Users", lambda r: r.user_count, "tabular-nums"),
+             col("Permissions", lambda r: r.perm_count, "tabular-nums")],
             form=RoleForm,
-            queryset=lambda: Group.objects.annotate(user_count=Count("user", distinct=True),
-                                                    perm_count=Count("permissions", distinct=True)).order_by("name"),
-            help="A role is a set of permissions. Give users roles on the Users page. You can only grant "
-                 "permissions you hold yourself."),
+            queryset=lambda: TenantRole.objects.annotate(
+                user_count=Count("memberships", distinct=True),
+                perm_count=Count("permissions", distinct=True)).order_by("name"),
+            help="A role is a set of permissions. People work in one role at a time and can switch, like "
+                 "NetSuite. You can only grant permissions you hold yourself."),
     Section("employees", "Employees", "employee", "person-vcard", Employee,
             [col("Name", "name"), col("Subsidiary", "subsidiary"), col("Department", "department"),
              col("Supervisor", "supervisor"), col("Portal login", "user"), col("Active", "is_active")],
@@ -472,6 +646,12 @@ SECTIONS = [
             queryset=lambda: Employee.objects.select_related("subsidiary", "department", "supervisor", "user"),
             help="Employees come from NetSuite. Only the portal login can be changed here."),
     # --- NetSuite reference data (read-only, shown as tabs on one page) ---------------
+    Section("companies", "Companies", "company", "buildings", Tenant,
+            [col("Name", "name"), col("Slug", "slug", "font-mono text-xs"), col("Active", "is_active"),
+             col("Created", lambda t: t.created_at.date())],
+            form=CompanyForm, can_delete=False, search=("name", "slug"), menu_group="platform",
+            help="Client companies using the portal. Each has its own users, roles, data and NetSuite account. "
+                 "Deactivate a company to block its logins and syncs."),
     _reference("subsidiaries", "Subsidiaries", "subsidiary", Subsidiary, extra=[col("Currency", "currency")],
                queryset=lambda: Subsidiary.objects.select_related("currency")),
     _reference("departments", "Departments", "department", Department),
@@ -526,9 +706,12 @@ def menu(request, approval_count=0, has_team=False):
         expense.append(item("Team reports", reverse("expenses:team_list"), "people", url_name == "team_list"))
     expense.append(item("Out of office", reverse("expenses:delegations"), "calendar-x", url_name == "delegations"))
 
-    setup = []
+    setup, platform = [], []
     for s in SECTIONS:
         if s.family or not s.allowed(user):
+            continue
+        if s.menu_group == "platform":
+            platform.append(item(s.label, s.list_url(), s.icon, current is s))
             continue
         active = current is s or (s.key == "approval-rules" and url_name == "approval_rules")
         url = reverse("expenses:approval_rules") if s.key == "approval-rules" else s.list_url()
@@ -537,6 +720,9 @@ def menu(request, approval_count=0, has_team=False):
     if netsuite_tabs:
         setup.append(item(FAMILIES["netsuite"], netsuite_tabs[0].list_url(), "database",
                           bool(current and current.family == "netsuite")))
+    if has_any_perm(user, NetSuiteConnection):
+        setup.append(item("NetSuite connection", reverse("expenses:netsuite_connection"), "plug",
+                          url_name == "netsuite_connection"))
     if user.has_perm("expenses.sync_expensereport"):
         setup.append(item("NetSuite integration", reverse("expenses:integration"), "arrow-left-right",
                           url_name == "integration"))
@@ -547,6 +733,8 @@ def menu(request, approval_count=0, has_team=False):
     groups = [{"label": "Expense", "items": expense}]
     if setup:
         groups.append({"label": "Setup", "items": setup})
+    if platform:
+        groups.append({"label": "Platform", "items": platform})
     return groups
 
 

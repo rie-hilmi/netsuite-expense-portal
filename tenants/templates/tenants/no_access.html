@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}No access · Expense Portal{% endblock %}
+{% block content %}
+<div class="mx-auto mt-8 max-w-lg card card-body">
+  <h1 class="page-title mb-2">No company access</h1>
+  <p class="text-sm text-slate-600">Your login ({{ user.email|default:user.username }}) is not a member of any active company. Ask your company's administrator to give you access.</p>
+  <form method="post" action="{% url 'logout' %}" class="mt-4">{% csrf_token %}<button class="btn btn-secondary">Log out</button></form>
+</div>
+{% endblock %}

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Change role · Expense Portal{% endblock %}
+{% block content %}
+<div class="page-header"><div>
+  <h1 class="page-title">Choose a company and role</h1>
+  <p class="page-lead">Your login ({{ user.email|default:user.username }}) has access to the roles below. You can switch at any time from the menu.</p>
+</div></div>
+<form method="post" class="card max-w-3xl overflow-hidden">{% csrf_token %}
+  <table class="table">
+    <thead><tr><th>Company</th><th>Role</th><th></th></tr></thead>
+    <tbody>
+    {% for c in choices %}
+    <tr class="{% if c.key == current %}bg-brand-50{% endif %}">
+      <td class="font-medium">{{ c.tenant.name }}</td>
+      <td>{{ c.role_name }}</td>
+      <td class="text-right">{% if c.key == current %}<span class="badge badge-approved">Current</span>
+        {% else %}<button name="choice" value="{{ c.key }}" class="btn btn-sm btn-secondary">Switch</button>{% endif %}</td>
+    </tr>
+    {% empty %}
+    <tr><td colspan="3" class="py-8 text-center text-slate-500">No company has given this login access yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</form>
+{% endblock %}

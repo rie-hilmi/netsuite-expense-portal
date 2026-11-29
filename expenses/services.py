@@ -294,7 +294,9 @@ def approve(report: ExpenseReport, user):
     report.save()
     notify("approved", report)
 
-    if settings.NETSUITE["SYNC_ON_APPROVE"]:
+    from tenants.netsuite import ns_config
+
+    if ns_config()["SYNC_ON_APPROVE"]:
         # In the background: the approver never waits for NetSuite. Failures are
         # recorded on the report and retried every 15 minutes.
         from .tasks import enqueue

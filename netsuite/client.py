@@ -1,7 +1,7 @@
 """
 Thin client over NetSuite REST Web Services (record + SuiteQL) and RESTlets.
 
-Use `get_client()` to obtain the client configured in settings.NETSUITE.
+Use `get_client()` to obtain the active company's client (its NetSuite connection).
 With AUTH_MODE="mock" a self-contained in-memory fake is returned so the
 portal can be developed and demoed without a NetSuite account.
 """
@@ -264,26 +264,38 @@ class MockNetSuiteClient:
         return {"fileId": file_id}
 
 
-_mock_singleton = None
+# Per company: mock clients keep their simulated records, real clients keep their OAuth token.
+_clients = {}
+
+
+def reset_clients():
+    """Forget cached clients (tests; after a company's NetSuite settings change they are rebuilt anyway)."""
+    _clients.clear()
 
 
 def get_client():
-    cfg = settings.NETSUITE
+    """The NetSuite client for the active company, built from its NetSuite connection."""
+    from tenants.netsuite import ns_config
+
+    cfg = ns_config()
     mode = cfg["AUTH_MODE"].lower()
+    key = (mode, cfg["CACHE_KEY"]) if mode != "mock" else ("mock", cfg["CACHE_KEY"][0])
+    if key in _clients:
+        return _clients[key]
     if mode == "mock":
-        global _mock_singleton
-        if _mock_singleton is None:
-            _mock_singleton = MockNetSuiteClient()
-        return _mock_singleton
-    if mode == "oauth2":
+        client = MockNetSuiteClient()
+    elif mode == "oauth2":
         auth = OAuth2ClientCredentials(
-            cfg["ACCOUNT_ID"], cfg["CLIENT_ID"], cfg["CERTIFICATE_ID"], cfg["PRIVATE_KEY_PATH"],
-            algorithm=cfg["JWT_ALGORITHM"], timeout=cfg["TIMEOUT"],
+            cfg["ACCOUNT_ID"], cfg["CLIENT_ID"], cfg["CERTIFICATE_ID"], cfg.get("PRIVATE_KEY_PATH", ""),
+            algorithm=cfg["JWT_ALGORITHM"], timeout=cfg["TIMEOUT"], private_key=cfg.get("PRIVATE_KEY", ""),
         )
+        client = NetSuiteClient(cfg["ACCOUNT_ID"], auth, timeout=cfg["TIMEOUT"])
     elif mode == "tba":
         auth = token_based_auth(
             cfg["ACCOUNT_ID"], cfg["CONSUMER_KEY"], cfg["CONSUMER_SECRET"], cfg["TOKEN_ID"], cfg["TOKEN_SECRET"]
         )
+        client = NetSuiteClient(cfg["ACCOUNT_ID"], auth, timeout=cfg["TIMEOUT"])
     else:
-        raise NetSuiteError(f"Unknown NETSUITE_AUTH_MODE '{mode}' (expected mock, oauth2 or tba)")
-    return NetSuiteClient(cfg["ACCOUNT_ID"], auth, timeout=cfg["TIMEOUT"])
+        raise NetSuiteError(f"Unknown NetSuite sign-in mode '{mode}' (expected mock, oauth2 or tba)")
+    _clients[key] = client
+    return client

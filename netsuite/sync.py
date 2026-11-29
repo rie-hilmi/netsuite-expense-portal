@@ -14,6 +14,8 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
+from tenants.netsuite import ns_config
+
 from expenses.models import (
     AccountingPeriod, Currency, ExpenseTransactionType, CurrencyRate, Department, Employee, ExpenseCategory, ExpenseReport, Location, NsClass, Subsidiary,
     SyncLog,
@@ -108,7 +110,7 @@ def pull_reference_data(client=None, stdout=None) -> dict:
         except NetSuiteError as exc:
             log(f"Skipping currency rates ({exc}).")
             rates = None
-        cfg = settings.NETSUITE
+        cfg = ns_config()
         try:  # custom record 'Expense Transaction Type'
             types = _fetch(client, "transaction types",
                            f"SELECT id, name, isinactive, {cfg['TXN_TYPE_KIND_FIELD']} AS kind "
@@ -155,7 +157,7 @@ def pull_reference_data(client=None, stdout=None) -> dict:
         if types is not None:
             kinds = {k.value for k in ExpenseTransactionType.Kind}
             for row in types:
-                kind = str(row.get("kind") or row.get(settings.NETSUITE["TXN_TYPE_KIND_FIELD"]) or "").strip().lower()
+                kind = str(row.get("kind") or row.get(ns_config()["TXN_TYPE_KIND_FIELD"]) or "").strip().lower()
                 if kind not in kinds:  # fall back to the name, e.g. "Cash Advance" -> cash_advance
                     kind = str(row.get("name") or "").strip().lower().replace(" ", "_")
                 _upsert(ExpenseTransactionType, row,
@@ -198,13 +200,17 @@ def link_users_to_employees() -> int:
     Attach portal logins to NetSuite employees with the same email address.
 
     Several employee records (one per subsidiary) may share an email; they are
-    all linked to the same login. Records with a different email can be
-    linked manually in the admin.
+    all linked to the same login. Only members of the active company are linked.
+    Records with a different email can be linked in Setup → Employees.
     """
+    from tenants.context import require_tenant
+
     User = get_user_model()
+    tenant = require_tenant()
+    members = User.objects.filter(memberships__tenant=tenant, memberships__is_active=True)  # never another company's
     linked = 0
     for emp in Employee.objects.filter(user__isnull=True).exclude(email=""):
-        user = User.objects.filter(email__iexact=emp.email).order_by("pk").first()
+        user = members.filter(email__iexact=emp.email).order_by("pk").first()
         if user:
             emp.user = user
             emp.save(update_fields=["user"])
@@ -236,11 +242,11 @@ def build_expense_report_payload(report: ExpenseReport) -> dict:
         "location": _ref(report.location),
         "expense": {"items": []},
     }
-    if settings.NETSUITE["MARK_SUPERVISOR_APPROVED"]:
+    if ns_config()["MARK_SUPERVISOR_APPROVED"]:
         body["supervisorApproval"] = True
 
     # Transaction type and Cash Advance (custom body fields, see NETSUITE["FIELDS"])
-    f = settings.NETSUITE["FIELDS"]
+    f = ns_config()["FIELDS"]
     if report.transaction_type_id:
         body[f["transaction_type"]] = _ref(report.transaction_type)
     body[f["is_settlement"]] = report.is_settlement
@@ -275,7 +281,7 @@ def build_expense_report_payload(report: ExpenseReport) -> dict:
 
 
 def _upload_receipts(client, report: ExpenseReport):
-    cfg = settings.NETSUITE
+    cfg = ns_config()
     if not (cfg["RECEIPT_RESTLET_SCRIPT_ID"] and cfg["RECEIPT_RESTLET_DEPLOY_ID"]):
         return 0
     uploaded = 0
@@ -317,7 +323,7 @@ def _link_settlement_on_advance(client, settlement: ExpenseReport):
     advance = settlement.settles
     if not (advance and advance.ns_internal_id and settlement.ns_internal_id):
         return
-    field = settings.NETSUITE["FIELDS"]["settlement"]
+    field = ns_config()["FIELDS"]["settlement"]
     try:
         with activity("Link settlement on cash advance", record_type="expense report", record_id=advance.pk,
                       ns_record_id=advance.ns_internal_id, report=advance):

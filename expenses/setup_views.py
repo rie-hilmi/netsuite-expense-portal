@@ -8,7 +8,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from .setup import BY_KEY, FAMILIES, StepFormSet, family_tabs
+from .setup import BY_KEY, FAMILIES, ConnectionForm, StepFormSet, family_tabs, has_any_perm, is_company_admin
 
 
 def _section(key, user, action=None):
@@ -54,7 +54,8 @@ def setup_list(request, key):
 def setup_edit(request, key, pk=None):
     section = _section(key, request.user, "view" if pk else "add")
     obj = get_object_or_404(section.get_queryset(), pk=pk) if pk else None
-    if obj is not None and section.model.__name__ == "User" and obj.is_superuser and not request.user.is_superuser:
+    if obj is not None and getattr(obj, "is_admin", False) and section.key == "users" \
+            and not is_company_admin(request.user):
         raise PermissionDenied   # only administrators edit administrators
     can_save = section.allowed(request.user, "change" if pk else "add")
     if section.read_only:
@@ -77,7 +78,11 @@ def setup_edit(request, key, pk=None):
             if steps is not None:
                 steps.instance = saved
                 steps.save()
-        messages.success(request, f"{section.singular.capitalize()} “{saved}” saved.")
+        if getattr(form, "joined_existing", False):
+            messages.success(request, f"{saved.user.email} already had a login (another company); "
+                                      "it now has access to this company too, with the same password.")
+        else:
+            messages.success(request, f"{section.singular.capitalize()} “{saved}” saved.")
         if "save_add" in request.POST:
             return redirect("expenses:setup_add", key=key)
         if key == "approval-rules":
@@ -127,3 +132,56 @@ def _history(obj, limit=15):
     return [{"when": h.history_date, "what": kinds.get(h.history_type, ""),
              "who": (h.history_user.get_full_name() or h.history_user.username) if h.history_user else "System"}
             for h in history.select_related("history_user")[:limit]]
+
+
+@login_required
+def netsuite_connection(request):
+    """Setup → NetSuite connection: how this company's portal signs in to its NetSuite account."""
+    from tenants.models import NetSuiteConnection
+
+    if not has_any_perm(request.user, NetSuiteConnection):
+        raise PermissionDenied
+    connection = request.tenant.netsuite
+    can_change = request.user.has_perm("tenants.change_netsuiteconnection")
+    new_token = None
+    if request.method == "POST" and can_change:
+        action = request.POST.get("action", "save")
+        if action == "new_key":
+            new_token = connection.new_inbound_token()
+            messages.warning(request, "New inbound key created. Copy it now: it is shown only once. "
+                                      "The previous key stops working immediately.")
+            form = ConnectionForm(instance=connection)
+        elif action == "test":
+            form = ConnectionForm(instance=connection)
+            _test_connection(request)
+        else:
+            form = ConnectionForm(request.POST, request.FILES, instance=connection)
+            if form.is_valid():
+                form.save()
+                messages.success(request, "NetSuite connection saved.")
+                return redirect("expenses:netsuite_connection")
+    else:
+        form = ConnectionForm(instance=connection)
+    if not can_change:
+        for f in form.fields.values():
+            f.disabled = True
+    inbound = request.build_absolute_uri("/api/v1/netsuite/")
+    return render(request, "expenses/setup/netsuite_connection.html", {
+        "form": form, "connection": connection, "can_change": can_change, "new_token": new_token,
+        "status_url": inbound + "expense-report-status/", "deleted_url": inbound + "expense-report-deleted/",
+    })
+
+
+def _test_connection(request):
+    """Sign in and run one small read; the full exchange is in the integration log."""
+    from netsuite.client import get_client
+    from netsuite.exceptions import NetSuiteError
+
+    try:
+        next(iter(get_client().suiteql("SELECT id, name FROM currency")), None)
+    except NetSuiteError as exc:
+        messages.error(request, f"Connection failed: {exc}")
+    except Exception as exc:   # e.g. a key that cannot be read
+        messages.error(request, f"Connection failed: {exc}")
+    else:
+        messages.success(request, "Connected: NetSuite answered.")

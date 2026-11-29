@@ -37,15 +37,17 @@ def _reset_on_login(sender, request, user, **kwargs):
 class ActiveEmployeeMiddleware:
     """Sets request.employee / request.employee_choices and enforces a subsidiary choice."""
 
-    EXEMPT_URL_NAMES = ("expenses:select_employee", "logout", "login")
+    EXEMPT_URL_NAMES = ("expenses:select_employee", "logout", "login", "tenants:switch_role", "tenants:no_access")
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
+        from tenants.context import get_current_tenant
+
         request.employee = None
         request.employee_choices = []
-        if request.user.is_authenticated:
+        if request.user.is_authenticated and get_current_tenant() is not None:   # employees belong to a company
             choices = list(employees_for(request.user))
             request.employee_choices = choices
             selected = request.session.get(SESSION_KEY)

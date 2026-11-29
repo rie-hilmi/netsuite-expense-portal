@@ -17,6 +17,8 @@ from netsuite.client import MockNetSuiteClient
 from netsuite.sync import pull_reference_data
 
 from . import routing, services
+from tenants.testing import TenantTestCase, grant_permissions  # noqa: F401
+
 from .models import (
     ApprovalDelegation, ApprovalGroup, ApprovalRule, ApprovalRuleStep, ApproverType, Currency, Department, Employee,
     ExpenseCategory, ExpenseReport, ExpenseTransactionType,
@@ -26,14 +28,14 @@ User = get_user_model()
 
 
 @override_settings(EXPENSE_MAX_AGE_DAYS=0)
-class RulesBase(TestCase):
+class RulesBase(TenantTestCase):
     """
     Hierarchy from the mock: alex (manager) <- sam <- rina. Sam and Rina are in Sales ("Department A").
     p1 / p2 are named approvers outside the hierarchy (no employee record).
     """
 
     def setUp(self):
-        ns_client._mock_singleton = None
+        ns_client.reset_clients()
         self.alex = User.objects.create_user("alex", "manager@example.com", "pw")
         self.sam_u = User.objects.create_user("sam", "employee@example.com", "pw")
         self.rina_u = User.objects.create_user("rina", "staff@example.com", "pw")
@@ -157,7 +159,7 @@ class ExampleRulesTests(RulesBase):
         step = report.approval_steps.get(sequence=1)
         self.assertEqual((step.acted_by, step.acted_on_behalf_of), (self.alex, self.p1))
         fin = User.objects.create_user("fin", "fin@example.com", "pw")
-        __import__("expenses.models").models.ApprovalGroup.finance().members.add(fin)
+        ApprovalGroup.finance().members.add(fin)
         fin = User.objects.get(pk=fin.pk)
         # Step 2 names P2: Finance cannot step in while P2 is available (no override).
         self.assertEqual(services.approval_role(fin, self.fresh(report)), "")
@@ -168,7 +170,7 @@ class ExampleRulesTests(RulesBase):
         self.p1.save()
         report = self.submit()
         fin = User.objects.create_user("fin", "fin@example.com", "pw")
-        __import__("expenses.models").models.ApprovalGroup.finance().members.add(fin)
+        ApprovalGroup.finance().members.add(fin)
         fin = User.objects.get(pk=fin.pk)
         self.assertEqual(services.pending_with(report), ["Finance"])
         self.assertEqual(services.approval_role(fin, report), "Finance: no approver available (step 1 of 2)")
@@ -261,7 +263,7 @@ class AdminToolsTests(RulesBase):
     def setUp(self):
         super().setUp()
         self.admin = User.objects.create_user("fin", "fin@example.com", "pw", is_staff=True)
-        self.admin.user_permissions.add(*Permission.objects.filter(
+        grant_permissions(self.admin, *Permission.objects.filter(
             content_type__app_label="expenses", content_type__model__in=["approvalrule", "approvalrulestep",
                                                                          "approvalgroup"]))
 

@@ -33,6 +33,28 @@ GROUPS = {
 }
 
 
+# Short names used in the definitions below -> login e-mail
+EMAILS = {u: e for u, _, _, e in APPROVERS} | {"finance": "finance@example.com", "engineer": "engineer@example.com"}
+
+
+def demo_login(email, first="", last="", roles=(), is_admin=False):
+    """A demo login (password demo1234), member of the active company with the given roles."""
+    from tenants.models import Membership, TenantRole
+
+    User = get_user_model()
+    user, created = User.objects.get_or_create(email=email, defaults={
+        "username": email, "first_name": first, "last_name": last})
+    if created:
+        user.set_password(PASSWORD)
+        user.save()
+    membership, _ = Membership.objects.get_or_create(user=user, defaults={"is_admin": is_admin})
+    if is_admin and not membership.is_admin:
+        membership.is_admin = True
+        membership.save(update_fields=["is_admin"])
+    membership.roles.add(*TenantRole.objects.filter(name__in=roles))
+    return user
+
+
 def _s(kind, **kw):
     return {"approver_type": kind, **kw}
 
@@ -103,17 +125,10 @@ def load(stdout=None):
     say = stdout.write if stdout else (lambda *_: None)
 
     for username, first, last, email in APPROVERS:
-        user, created = User.objects.get_or_create(username=username, defaults={
-            "first_name": first, "last_name": last, "email": email})
-        if created:
-            user.set_password(PASSWORD)
-            user.save()
+        demo_login(email, first, last)
 
     # An Engineering employee (portal-only demo record; the mock NetSuite has none).
-    engineer, created = User.objects.get_or_create(username="engineer", defaults={"email": "engineer@example.com"})
-    if created:
-        engineer.set_password(PASSWORD)
-        engineer.save()
+    engineer = demo_login("engineer@example.com", "Eko", "Engineer")
     parent = Subsidiary.objects.get(name="Parent Company")
     Employee.objects.update_or_create(ns_id="9021", defaults={
         "name": "Eko Engineer", "entity_id": "Eko Engineer", "email": "engineer@example.com", "user": engineer,
@@ -123,12 +138,12 @@ def load(stdout=None):
 
     # The Finance approval group: Finance steps and the fallback when no approver is available.
     finance = ApprovalGroup.finance() or ApprovalGroup.objects.create(name="Finance", is_finance=True)
-    finance.members.add(*User.objects.filter(username="finance"))
+    finance.members.add(*User.objects.filter(email="finance@example.com"))
 
     groups = {}
     for name, (description, members) in GROUPS.items():
         group, _ = ApprovalGroup.objects.update_or_create(name=name, defaults={"description": description})
-        group.members.set(User.objects.filter(username__in=members))
+        group.members.set(User.objects.filter(email__in=[EMAILS.get(m, m) for m in members]))
         groups[name] = group
 
     types = {t.kind: t for t in ExpenseTransactionType.objects.all()}
@@ -145,7 +160,7 @@ def load(stdout=None):
         for n, step in enumerate(steps, start=1):
             ApprovalRuleStep.objects.create(
                 rule=rule, sequence=n, approver_type=step["approver_type"],
-                user=User.objects.get(username=step["user"]) if step.get("user") else None,
+                user=User.objects.get(email=EMAILS.get(step["user"], step["user"])) if step.get("user") else None,
                 group=groups[step["group"]] if step.get("group") else None,
                 min_amount=step.get("min_amount"))
     say(f"  approval rules: {len(rule_definitions())} (+ default), groups: {len(GROUPS)}, "

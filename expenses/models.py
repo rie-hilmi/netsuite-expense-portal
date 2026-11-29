@@ -8,6 +8,8 @@ from django.db.models import F, Sum
 from django.utils import timezone
 from simple_history.models import HistoricalRecords
 
+from tenants.scoping import TenantManager, TenantOwned, TenantQuerySet, TenantScoped
+
 
 def history_user(instance=None, request=None, **kwargs):
     """The portal user behind a change; None for NetSuite, background jobs and API keys."""
@@ -24,15 +26,18 @@ def audit_trail(**kwargs):
 # ---------------------------------------------------------------------------
 # Reference data mirrored from NetSuite (read-only in the portal)
 # ---------------------------------------------------------------------------
-class NetSuiteRecord(models.Model):
-    ns_id = models.CharField("NetSuite internal ID", max_length=32, unique=True)
+class NetSuiteRecord(TenantOwned):
+    """A record mirrored from the company's NetSuite account (IDs are unique per company)."""
+
+    ns_id = models.CharField("NetSuite internal ID", max_length=32)
     name = models.CharField(max_length=255)
     is_active = models.BooleanField(default=True)
     last_synced = models.DateTimeField(null=True, blank=True)
 
-    class Meta:
+    class Meta(TenantOwned.Meta):
         abstract = True
         ordering = ["name"]
+        constraints = [models.UniqueConstraint(fields=["tenant", "ns_id"], name="%(app_label)s_%(class)s_ns_id")]
 
     def __str__(self):
         return self.name
@@ -133,7 +138,7 @@ class Employee(NetSuiteRecord):
 # ---------------------------------------------------------------------------
 # Transactions entered in the portal
 # ---------------------------------------------------------------------------
-class ExpenseReportQuerySet(models.QuerySet):
+class ExpenseReportQuerySet(TenantQuerySet):
     def for_lists(self):
         """Everything list pages, the API and policy checks read, loaded in a fixed number of queries."""
         return self.select_related(
@@ -149,8 +154,9 @@ class ExpenseReportQuerySet(models.QuerySet):
         )
 
 
-class ExpenseReport(models.Model):
-    objects = ExpenseReportQuerySet.as_manager()
+class ExpenseReport(TenantOwned):
+    objects = TenantManager.from_queryset(ExpenseReportQuerySet)()
+    all_tenants = models.Manager.from_queryset(ExpenseReportQuerySet)()
 
     class Status(models.TextChoices):
         """Document status, as shown to users (mirrors the NetSuite lifecycle)."""
@@ -256,7 +262,9 @@ class ExpenseReport(models.Model):
 
     @property
     def netsuite_external_id(self):
-        return f"{settings.NETSUITE['EXTERNAL_ID_PREFIX']}{self.external_id}"
+        from tenants.netsuite import ns_config
+
+        return f"{ns_config()['EXTERNAL_ID_PREFIX']}{self.external_id}"
 
     @property
     def is_editable(self):
@@ -334,7 +342,9 @@ def receipt_upload_to(instance, filename):
     return f"receipts/{instance.report.external_id}/{uuid.uuid4().hex[:8]}_{filename}"
 
 
-class ExpenseLine(models.Model):
+class ExpenseLine(TenantScoped):
+    TENANT_PATH = "report__tenant"
+
     report = models.ForeignKey(ExpenseReport, on_delete=models.CASCADE, related_name="lines")
     expense_date = models.DateField(default=timezone.localdate)
     category = models.ForeignKey(ExpenseCategory, on_delete=models.PROTECT)
@@ -379,7 +389,7 @@ class ExpenseLine(models.Model):
         return (self.amount * self.exchange_rate).quantize(Decimal("0.01"))
 
 
-class SyncLog(models.Model):
+class SyncLog(TenantOwned):
     class Kind(models.TextChoices):
         PUSH_REPORT = "push_report", "Push expense report"
         PULL_REFERENCE = "pull_reference", "Pull reference data"
@@ -399,12 +409,18 @@ class SyncLog(models.Model):
         return f"{self.get_kind_display()} {'OK' if self.success else 'FAILED'} {self.created_at:%Y-%m-%d %H:%M}"
 
 
-class IntegrationLog(models.Model):
+class IntegrationLog(TenantOwned):
     """
     One row per HTTP call between the portal and NetSuite, in either direction:
     when, which activity, which endpoint, which record, what was sent and what
     came back. Written outside business transactions so failures are kept too.
+    Calls that could not be tied to a company (e.g. a wrong inbound key) have no
+    tenant and are only visible to platform operators.
     """
+
+    TENANT_REQUIRED = False
+    tenant = models.ForeignKey("tenants.Tenant", null=True, blank=True, on_delete=models.CASCADE,
+                               related_name="+", editable=False)
 
     class Direction(models.TextChoices):
         OUTBOUND = "outbound", "Portal → NetSuite"
@@ -435,7 +451,7 @@ class IntegrationLog(models.Model):
         return f"{self.created_at:%Y-%m-%d %H:%M:%S} {self.get_direction_display()} {self.activity}"
 
 
-class ApprovalDelegation(models.Model):
+class ApprovalDelegation(TenantOwned):
     """While `delegator` is away, `delegate` may approve the reports waiting for them."""
 
     delegator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="delegations_given")
@@ -464,10 +480,10 @@ class ApprovalDelegation(models.Model):
         return self.start_date <= timezone.localdate() <= self.end_date
 
 
-class CurrencyRate(models.Model):
+class CurrencyRate(TenantOwned):
     """NetSuite currency exchange rate: 1 `currency` = `rate` `base_currency`, from `effective_date`."""
 
-    ns_id = models.CharField("NetSuite internal ID", max_length=32, unique=True)
+    ns_id = models.CharField("NetSuite internal ID", max_length=32)
     base_currency = models.ForeignKey(Currency, on_delete=models.CASCADE, related_name="+")
     currency = models.ForeignKey(Currency, on_delete=models.CASCADE, related_name="+")
     rate = models.DecimalField(max_digits=24, decimal_places=12)
@@ -477,12 +493,13 @@ class CurrencyRate(models.Model):
     class Meta:
         ordering = ["-effective_date"]
         indexes = [models.Index(fields=["base_currency", "currency", "-effective_date"])]
+        constraints = [models.UniqueConstraint(fields=["tenant", "ns_id"], name="expenses_currencyrate_ns_id")]
 
     def __str__(self):
         return f"1 {self.currency} = {self.rate} {self.base_currency} ({self.effective_date})"
 
 
-class CategoryLimit(models.Model):
+class CategoryLimit(TenantOwned):
     """
     Portal policy: maximum per expense line for a category, in a subsidiary currency.
 
@@ -558,10 +575,10 @@ class IdempotencyKey(models.Model):
 # ---------------------------------------------------------------------------
 # Configurable approval routing (managed by admins in the portal)
 # ---------------------------------------------------------------------------
-class ApprovalGroup(models.Model):
+class ApprovalGroup(TenantOwned):
     """A pool of approvers: any one active member can approve a group step."""
 
-    name = models.CharField(max_length=100, unique=True)
+    name = models.CharField(max_length=100)
     description = models.CharField(max_length=255, blank=True)
     members = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="approval_groups")
     is_finance = models.BooleanField(
@@ -573,6 +590,7 @@ class ApprovalGroup(models.Model):
 
     class Meta:
         ordering = ["name"]
+        constraints = [models.UniqueConstraint(fields=["tenant", "name"], name="unique_approval_group_name")]
 
     def __str__(self):
         return self.name
@@ -594,7 +612,7 @@ class ApproverType(models.TextChoices):
     FINANCE = "finance", "Finance group"
 
 
-class ApprovalRule(models.Model):
+class ApprovalRule(TenantOwned):
     """
     Who approves which reports. Rules are tried in priority order (lowest number
     first) and the first one whose conditions all match is used. Empty conditions
@@ -664,7 +682,9 @@ class ApprovalRule(models.Model):
         return True
 
 
-class ApprovalRuleStep(models.Model):
+class ApprovalRuleStep(TenantScoped):
+    TENANT_PATH = "rule__tenant"
+
     rule = models.ForeignKey(ApprovalRule, on_delete=models.CASCADE, related_name="steps")
     sequence = models.PositiveSmallIntegerField(default=1)
     approver_type = models.CharField(max_length=10, choices=ApproverType.choices, default=ApproverType.SUPERVISOR)
@@ -708,7 +728,7 @@ def step_label(step) -> str:
     return "Finance"
 
 
-class ReportApprovalStep(models.Model):
+class ReportApprovalStep(TenantScoped):
     """
     The approval chain of one submitted report, copied from the matching rule when
     it is submitted. Later rule changes do not affect it. Who exactly approves a
@@ -719,6 +739,8 @@ class ReportApprovalStep(models.Model):
         PENDING = "pending", "Waiting"
         APPROVED = "approved", "Approved"
         SKIPPED = "skipped", "Skipped"
+
+    TENANT_PATH = "report__tenant"
 
     report = models.ForeignKey(ExpenseReport, on_delete=models.CASCADE, related_name="approval_steps")
     sequence = models.PositiveSmallIntegerField()

@@ -7,7 +7,7 @@
     <p class="mb-4 text-sm text-slate-500">Enter your expenses without a NetSuite licence. Approved reports are posted to NetSuite automatically.</p>
     {% if form.errors %}<div class="alert alert-error">Invalid username or password.</div>{% endif %}
     <form method="post" class="space-y-4">{% csrf_token %}
-      <div><label class="label" for="username">Username</label><input id="username" name="username" class="input" autofocus required></div>
+      <div><label class="label" for="username">E-mail</label><input id="username" name="username" class="input" autocomplete="username" inputmode="email" autofocus required></div>
       <div><label class="label" for="password">Password</label><input id="password" name="password" type="password" class="input" required></div>
       <input type="hidden" name="next" value="{{ next }}">
       <button class="btn btn-primary w-full">Sign in</button>

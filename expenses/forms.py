@@ -185,8 +185,13 @@ class DelegationForm(StyledFieldsMixin, forms.ModelForm):
         from django.contrib.auth import get_user_model
 
         self.delegator = delegator
-        users = get_user_model().objects.filter(is_active=True, employees__is_active=True).exclude(pk=delegator.pk)
-        self.fields["delegate"].queryset = users.distinct().order_by("first_name", "last_name", "username")
+        from tenants.users import company_users
+
+        from .models import Employee
+
+        users = company_users().filter(pk__in=Employee.objects.filter(is_active=True).values("user_id")) \
+            .exclude(pk=delegator.pk)
+        self.fields["delegate"].queryset = users.order_by("first_name", "last_name", "email")
         from .services import display_name
 
         self.fields["delegate"].label_from_instance = lambda u: (

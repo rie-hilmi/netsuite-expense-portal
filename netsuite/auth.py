@@ -35,18 +35,20 @@ class OAuth2ClientCredentials(requests.auth.AuthBase):
 
     SCOPES = ["rest_webservices", "restlets"]
 
-    def __init__(self, account_id, client_id, certificate_id, private_key_path, algorithm="PS256", timeout=60):
-        if not all([account_id, client_id, certificate_id, private_key_path]):
+    def __init__(self, account_id, client_id, certificate_id, private_key_path="", algorithm="PS256", timeout=60,
+                 private_key=""):
+        if not all([account_id, client_id, certificate_id]) or not (private_key or private_key_path):
             raise NetSuiteAuthError(
-                "OAuth 2.0 requires NETSUITE_ACCOUNT_ID, NETSUITE_CLIENT_ID, "
-                "NETSUITE_CERTIFICATE_ID and NETSUITE_PRIVATE_KEY_PATH."
+                "OAuth 2.0 needs the account ID, client ID, certificate ID and private key "
+                "(Setup → NetSuite connection)."
             )
         self.token_url = (
             f"https://{account_host(account_id)}.suitetalk.api.netsuite.com/services/rest/auth/oauth2/v1/token"
         )
         self.client_id = client_id
         self.certificate_id = certificate_id
-        self.private_key_path = Path(private_key_path)
+        self.private_key_path = Path(private_key_path) if private_key_path else None
+        self.private_key = private_key.encode() if private_key else None
         self.algorithm = algorithm
         self.timeout = timeout
         self._token = None
@@ -65,7 +67,7 @@ class OAuth2ClientCredentials(requests.auth.AuthBase):
             "exp": now + 300,
             "jti": uuid.uuid4().hex,
         }
-        key = self.private_key_path.read_bytes()
+        key = self.private_key or self.private_key_path.read_bytes()
         return jwt.encode(payload, key, algorithm=self.algorithm, headers={"kid": self.certificate_id, "typ": "JWT"})
 
     def get_token(self) -> str:

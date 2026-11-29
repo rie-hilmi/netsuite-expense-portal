@@ -16,6 +16,7 @@ from netsuite.sync import build_expense_report_payload, pull_reference_data, pus
 from . import services
 from .models import Currency, Employee, ExpenseCategory, ExpenseReport, ExpenseTransactionType
 from .policy import check
+from tenants.testing import TenantTestCase, grant_permissions, with_netsuite  # noqa: F401
 
 User = get_user_model()
 FIELDS = {"type": "custbody_exp_txn_type", "is_settlement": "custbody_exp_is_settlement",
@@ -25,9 +26,9 @@ FIELDS = {"type": "custbody_exp_txn_type", "is_settlement": "custbody_exp_is_set
 
 
 @override_settings(EXPENSE_MAX_AGE_DAYS=0)
-class CashAdvanceBase(TestCase):
+class CashAdvanceBase(TenantTestCase):
     def setUp(self):
-        ns_client._mock_singleton = None
+        ns_client.reset_clients()
         self.mgr = User.objects.create_user("alex", "manager@example.com", "pw")
         self.emp = User.objects.create_user("sam", "employee@example.com", "pw")
         self.client_ns = MockNetSuiteClient()
@@ -198,8 +199,7 @@ class CashAdvanceTests(CashAdvanceBase):
         records = ns_client.get_client().records
         return next(r for r in records.values() if r["id"] == report.ns_internal_id)
 
-    @override_settings(NETSUITE={**__import__("django.conf").conf.settings.NETSUITE,
-                                 "RECEIPT_RESTLET_SCRIPT_ID": "10", "RECEIPT_RESTLET_DEPLOY_ID": "1"})
+    @with_netsuite(receipt_restlet_script_id="10", receipt_restlet_deploy_id="1")
     def test_actual_lower_employee_returns_the_difference(self):
         ca = self.paid_advance()                                           # 400 advance
         services.create_settlement(ca, self.emp)

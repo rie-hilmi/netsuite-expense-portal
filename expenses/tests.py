@@ -15,14 +15,17 @@ from netsuite.sync import build_expense_report_payload, pull_reference_data, pus
 
 from . import services
 from .models import Currency, Employee, ExpenseCategory, ExpenseReport, SyncLog
+from tenants.testing import TenantTestCase, grant_permissions, with_netsuite  # noqa: F401
+
+from .models import ApprovalGroup  # noqa: E402
 
 User = get_user_model()
 
 
 @override_settings(EXPENSE_MAX_AGE_DAYS=0)  # tests use fixed dates; the age rule has its own tests
-class BaseCase(TestCase):
+class BaseCase(TenantTestCase):
     def setUp(self):
-        ns_client._mock_singleton = None
+        ns_client.reset_clients()
         self.emp_user = User.objects.create_user("sam", "employee@example.com", "pw")
         self.mgr_user = User.objects.create_user("alex", "manager@example.com", "pw")
         self.other_user = User.objects.create_user("eve", "eve@example.com", "pw")
@@ -70,7 +73,7 @@ class WorkflowTests(BaseCase):
         with self.assertRaisesMessage(ValidationError, "receipt is required"):
             services.submit(empty, self.emp_user)
 
-    @override_settings(NETSUITE={**__import__("django.conf").conf.settings.NETSUITE, "SYNC_ON_APPROVE": False})
+    @with_netsuite(sync_on_approve=False)
     def test_only_supervisor_can_approve_and_not_self(self):
         report = self.make_report()
         services.submit(report, self.emp_user)
@@ -85,7 +88,7 @@ class WorkflowTests(BaseCase):
         """Approving follows the rules: Finance only steps in when nobody else is available."""
         from .models import ApprovalGroup
         ApprovalGroup.finance().members.add(self.other_user)
-        self.other_user.user_permissions.add(Permission.objects.get(codename="view_all_expensereport"))
+        grant_permissions(self.other_user, Permission.objects.get(codename="view_all_expensereport"))
         self.other_user = User.objects.get(pk=self.other_user.pk)
         report = self.make_report()
         services.submit(report, self.emp_user)
@@ -164,8 +167,7 @@ class PushTests(BaseCase):
         with self.assertRaises(ValueError):
             push_expense_report(self.make_report(), client=MockNetSuiteClient())
 
-    @override_settings(NETSUITE={**__import__("django.conf").conf.settings.NETSUITE,
-                                 "RECEIPT_RESTLET_SCRIPT_ID": "100", "RECEIPT_RESTLET_DEPLOY_ID": "1"})
+    @with_netsuite(receipt_restlet_script_id="100", receipt_restlet_deploy_id="1")
     def test_receipts_uploaded_via_restlet(self):
         report = self.approved()
         line = report.lines.first()
@@ -346,7 +348,7 @@ class HierarchyVisibilityTests(BaseCase):
         self.assertFalse(services.visible_reports(self.other_user).exists())
 
     def test_finance_sees_everything_submitted(self):
-        self.other_user.user_permissions.add(Permission.objects.get(codename="sync_expensereport"))
+        grant_permissions(self.other_user, Permission.objects.get(codename="sync_expensereport"))
         finance = User.objects.get(pk=self.other_user.pk)
         report = self.submitted_report(self.staff_emp, self.staff_user)
         self.assertIn(report, services.team_reports(finance))
@@ -493,8 +495,10 @@ class BackgroundJobTests(BaseCase):
         services.submit(report, self.emp_user)
         with mock.patch("django_q.tasks.async_task") as queued:
             services.approve(report, self.mgr_user)
-        queued.assert_any_call("expenses.tasks.push_report", report.pk)
-        queued.assert_any_call("expenses.notifications.send", "approved", report.pk, None)
+        # jobs run later for the same company
+        queued.assert_any_call("tenants.jobs.run_in_tenant", self.tenant.pk, "expenses.tasks.push_report", report.pk)
+        queued.assert_any_call("tenants.jobs.run_in_tenant", self.tenant.pk, "expenses.notifications.send",
+                               "approved", report.pk, None)
         report.refresh_from_db()
         self.assertEqual((report.status, report.sync_status), ("approved", "not_sent"))
 
@@ -572,7 +576,7 @@ class EmailNotificationTests(BaseCase):
 
     def test_no_supervisor_goes_to_finance(self):
         finance = User.objects.create_user("fin", "finance@example.com", "pw")
-        __import__("expenses.models").models.ApprovalGroup.finance().members.add(finance)
+        ApprovalGroup.finance().members.add(finance)
         self.employee.supervisor = None
         self.employee.save()
         services.submit(self.make_report(), self.emp_user)
@@ -633,7 +637,7 @@ class ApproverRoutingTests(BaseCase):
 
     def test_finance_when_nobody_in_chain(self):
         finance = User.objects.create_user("fin", "fin@example.com", "pw")
-        __import__("expenses.models").models.ApprovalGroup.finance().members.add(finance)
+        ApprovalGroup.finance().members.add(finance)
         finance = User.objects.get(pk=finance.pk)
         self.employee.supervisor = None
         self.employee.save()

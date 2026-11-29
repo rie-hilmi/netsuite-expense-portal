@@ -2,7 +2,6 @@
 Endpoint NetSuite calls to report payment status (Approved -> Paid, and back
 when a payment is voided). Authenticated with a shared API key, not a user.
 """
-import hmac
 import json
 import time
 import uuid
@@ -41,7 +40,11 @@ class NetSuiteService:
 
 
 class NetSuiteApiKeyAuthentication(BaseAuthentication):
-    """`Authorization: Api-Key <NETSUITE_INBOUND_TOKEN>`, compared in constant time."""
+    """
+    `Authorization: Api-Key <key>`. Each company has its own key (Setup → NetSuite
+    connection); the key identifies the company, which is then activated for the call.
+    Only a hash of each key is stored.
+    """
 
     def authenticate(self, request):
         auth = get_authorization_header(request).split()
@@ -49,11 +52,17 @@ class NetSuiteApiKeyAuthentication(BaseAuthentication):
             return None
         if len(auth) != 2:
             raise exceptions.AuthenticationFailed("Invalid Api-Key header.")
-        expected = settings.NETSUITE.get("INBOUND_TOKEN", "")
-        if not expected:
-            raise exceptions.AuthenticationFailed("Inbound NetSuite integration is not configured.")
-        if not hmac.compare_digest(auth[1], expected.encode()):
+        from tenants.context import activate
+        from tenants.models import NetSuiteConnection
+
+        try:
+            token = auth[1].decode()
+        except UnicodeDecodeError:
             raise exceptions.AuthenticationFailed("Invalid API key.")
+        connection = NetSuiteConnection.for_inbound_token(token)   # looked up by hash (no timing leak on the key)
+        if connection is None:
+            raise exceptions.AuthenticationFailed("Invalid API key.")
+        activate(connection.tenant)   # reset by TenantMiddleware at the end of the request
         return NetSuiteService(), None
 
     def authenticate_header(self, request):
@@ -66,7 +75,7 @@ class NetSuiteApiKeyScheme(OpenApiAuthenticationExtension):
 
     def get_security_definition(self, auto_schema):
         return {"type": "apiKey", "in": "header", "name": "Authorization",
-                "description": "Api-Key <NETSUITE_INBOUND_TOKEN>"}
+                "description": "Api-Key <the company's inbound key, from Setup → NetSuite connection>"}
 
 
 class IsNetSuite(BasePermission):
@@ -79,7 +88,11 @@ def find_report(ns_internal_id: str, external_id: str):
         report = ExpenseReport.objects.filter(ns_internal_id=ns_internal_id).first()
         if report:
             return report
-    prefix = settings.NETSUITE["EXTERNAL_ID_PREFIX"]
+    from tenants.context import require_tenant
+    from tenants.netsuite import ns_config
+
+    prefix = ns_config()["EXTERNAL_ID_PREFIX"]
+    history = ExpenseReport.history.filter(tenant=require_tenant())   # history is not scoped automatically
     if external_id and external_id.startswith(prefix):
         try:
             ext = uuid.UUID(external_id[len(prefix):])
@@ -87,11 +100,11 @@ def find_report(ns_internal_id: str, external_id: str):
             return None
         report = ExpenseReport.objects.filter(external_id=ext).first()
         if report is None:  # the external ID may have been rotated after an earlier deletion
-            past = ExpenseReport.history.filter(external_id=ext).order_by("-history_date").first()
+            past = history.filter(external_id=ext).order_by("-history_date").first()
             report = ExpenseReport.objects.filter(pk=past.id).first() if past else None
         return report
     if ns_internal_id:  # matched a NetSuite record that is no longer linked (e.g. already deleted)
-        past = ExpenseReport.history.filter(ns_internal_id=ns_internal_id).order_by("-history_date").first()
+        past = history.filter(ns_internal_id=ns_internal_id).order_by("-history_date").first()
         return ExpenseReport.objects.filter(pk=past.id).first() if past else None
     return None
 

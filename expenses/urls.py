@@ -24,6 +24,7 @@ urlpatterns = [
     path("integration/", views.integration, name="integration"),
     path("receipts/<int:line_id>/", views.receipt_download, name="receipt_download"),
     path("exchange-rate/", views.exchange_rate, name="exchange_rate"),
+    path("setup/netsuite-connection/", setup_views.netsuite_connection, name="netsuite_connection"),
     path("setup/<slug:key>/", setup_views.setup_list, name="setup_list"),
     path("setup/<slug:key>/new/", setup_views.setup_edit, name="setup_add"),
     path("setup/<slug:key>/<int:pk>/", setup_views.setup_edit, name="setup_edit"),

@@ -17,19 +17,20 @@ from netsuite.client import MockNetSuiteClient
 from netsuite.sync import pull_reference_data
 
 from .models import CategoryLimit, Currency, Employee, ExpenseCategory, ExpenseReport
+from tenants.testing import TenantTestCase, grant_permissions  # noqa: F401
 
 User = get_user_model()
 
 
 @override_settings(EXPENSE_MAX_AGE_DAYS=0, EMAIL_NOTIFICATIONS=False)
-class QueryCountTests(TestCase):
+class QueryCountTests(TenantTestCase):
     def setUp(self):
-        ns_client._mock_singleton = None
+        ns_client.reset_clients()
         self.mgr = User.objects.create_user("alex", "manager@example.com", "pw")
         self.emp = User.objects.create_user("sam", "employee@example.com", "pw")
         self.staff = User.objects.create_user("rina", "staff@example.com", "pw")
         self.fin = User.objects.create_user("fin", "fin@example.com", "pw")
-        self.fin.user_permissions.add(Permission.objects.get(codename="view_all_expensereport"),
+        grant_permissions(self.fin, Permission.objects.get(codename="view_all_expensereport"),
                                       Permission.objects.get(codename="sync_expensereport"))
         pull_reference_data(client=MockNetSuiteClient())
         self.sam = Employee.objects.get(user=self.emp, subsidiary__ns_id="1")

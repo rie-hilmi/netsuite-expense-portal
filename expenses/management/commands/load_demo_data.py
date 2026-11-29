@@ -1,53 +1,73 @@
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Group, Permission
+from django.contrib.auth.models import Permission
 from django.core.management.base import BaseCommand
 
 from netsuite.client import MockNetSuiteClient
 from netsuite.sync import pull_reference_data
+from tenants.context import tenant_context
+from tenants.models import Tenant, TenantRole
+
+PASSWORD = "demo1234"
+
+FINANCE_MODELS = ["approvalrule", "approvalrulestep", "approvalgroup", "categorylimit"]
 
 
 class Command(BaseCommand):
-    help = "Create demo users and load mock NetSuite reference data (for local development only)."
+    help = ("Create two demo companies (simulated NetSuite) with users, roles, approval rules and limits. "
+            "For local development only. Password for every demo login: demo1234.")
 
     def handle(self, *args, **options):
+        from expenses import demo
+
         User = get_user_model()
-        finance, _ = Group.objects.get_or_create(name="Finance")
-        finance.permissions.add(
-            *Permission.objects.filter(codename__in=["view_all_expensereport", "sync_expensereport"]),
-            # Finance manages approval routing in the portal admin
-            *Permission.objects.filter(content_type__app_label="expenses", content_type__model__in=[
-                "approvalrule", "approvalrulestep", "approvalgroup", "categorylimit"]),
-            # ...and the expense policy limits (categories themselves come from NetSuite: view only)
-            *Permission.objects.filter(codename="view_expensecategory"),
-        )
-        demo = [
-            ("staff", "staff@example.com", False, []),
-            ("employee", "employee@example.com", False, []),
-            ("manager", "manager@example.com", False, []),
-            ("finance", "finance@example.com", True, [finance]),
-        ]
-        for username, email, staff, groups in demo:
-            user, created = User.objects.get_or_create(username=username, defaults={"email": email, "is_staff": staff})
-            if created:
-                user.set_password("demo1234")
-                user.save()
-            user.groups.add(*groups)
-        # Administrator: does everything in the portal (Setup menu); the Django admin stays as a fallback.
-        admin, created = User.objects.get_or_create(username="admin", defaults={
-            "email": "admin@example.com", "first_name": "Ada", "last_name": "Admin",
+        platform, created = User.objects.get_or_create(email="platform@example.com", defaults={
+            "username": "platform@example.com", "first_name": "Pat", "last_name": "Platform",
             "is_staff": True, "is_superuser": True})
         if created:
-            admin.set_password("demo1234")
-            admin.save()
-        pull_reference_data(client=MockNetSuiteClient(), stdout=self.stdout)
-        from expenses import demo
-        demo.load(stdout=self.stdout)
-        _demo_limits()
+            platform.set_password(PASSWORD)
+            platform.save()
+
+        # --- Company 1: the full demo (hierarchy, approval rules, limits) -----------------
+        first, _ = Tenant.objects.get_or_create(slug="demo", defaults={"name": "Demo Company"})
+        with tenant_context(first):
+            finance_role(first)
+            demo.demo_login("admin@example.com", "Ada", "Admin", is_admin=True)
+            for email in ("staff@example.com", "employee@example.com", "manager@example.com"):
+                demo.demo_login(email)
+            demo.demo_login("finance@example.com", "Fiona", "Finance", roles=["Finance"])
+            pull_reference_data(client=MockNetSuiteClient(), stdout=self.stdout)
+            demo.load(stdout=self.stdout)
+            _demo_limits()
+
+        # --- Company 2: a second client, to show separation and switching ---------------
+        second, _ = Tenant.objects.get_or_create(slug="second", defaults={"name": "Second Company"})
+        with tenant_context(second):
+            finance_role(second)
+            demo.demo_login("admin@second.example.com", "Sid", "Second", is_admin=True)
+            demo.demo_login("admin@example.com", is_admin=True)            # one login, two companies
+            demo.demo_login("manager@example.com", roles=["Finance"])      # a different role here
+            demo.demo_login("employee@example.com")
+            pull_reference_data(client=MockNetSuiteClient(), stdout=self.stdout)
+
         self.stdout.write(self.style.SUCCESS(
-            "Demo users (password demo1234): admin (administrator); staff -> employee -> manager hierarchy, "
-            "finance, engineer; "
-            "approvers cfo, sales_director, eng_lead, treasury, country_manager"
-        ))
+            "Demo companies: 'Demo Company' and 'Second Company'. Log in by e-mail, password demo1234:\n"
+            "  admin@example.com      administrator of both companies (switch with 'Change role')\n"
+            "  manager@example.com    employee in Demo Company, Finance role in Second Company\n"
+            "  staff@ / employee@ / finance@example.com, approvers cfo@, sales.director@, eng.lead@, "
+            "treasury@, country.manager@, engineer@example.com\n"
+            "  admin@second.example.com   administrator of Second Company only\n"
+            "  platform@example.com   platform operator (Platform → Companies)"))
+
+
+def finance_role(tenant):
+    role, _ = TenantRole.objects.get_or_create(
+        name="Finance", defaults={"description": "Sees every report, re-sends to NetSuite, manages routing and limits."})
+    role.permissions.add(
+        *Permission.objects.filter(codename__in=["view_all_expensereport", "sync_expensereport",
+                                                 "view_expensecategory"]),
+        *Permission.objects.filter(content_type__app_label="expenses", content_type__model__in=FINANCE_MODELS),
+    )
+    return role
 
 
 DEMO_LIMITS = [

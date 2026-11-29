@@ -8,13 +8,36 @@ from netsuite import client as ns_client
 
 from . import routing
 from .admin import shadowed_by
+from tenants.context import _current
+from tenants.models import Tenant
+
 from .models import ApprovalRule, Department, Employee, ExpenseTransactionType, Subsidiary
 
 
 class DemoApprovalRulesTests(TestCase):
+    """load_demo_data builds two companies; these tests look at the main one ('demo')."""
+
     def setUp(self):
-        ns_client._mock_singleton = None
+        ns_client.reset_clients()
         call_command("load_demo_data", stdout=StringIO())
+        token = _current.set(Tenant.objects.get(slug="demo"))
+        self.addCleanup(_current.reset, token)
+
+    def test_two_separate_companies(self):
+        from django.contrib.auth import get_user_model
+
+        from tenants import roles
+        from tenants.context import tenant_context
+        second = Tenant.objects.get(slug="second")
+        with tenant_context(second):
+            self.assertFalse(ApprovalRule.objects.exists())           # rules belong to the demo company
+            self.assertEqual(Employee.objects.count(), 4)               # its own copy of the NetSuite data
+        admin = get_user_model().objects.get(email="admin@example.com")
+        self.assertEqual({(c.tenant.slug, c.role_name) for c in roles.choices_for(admin)},
+                         {("demo", "Administrator"), ("second", "Administrator")})
+        manager = get_user_model().objects.get(email="manager@example.com")
+        self.assertEqual({(c.tenant.slug, c.role_name) for c in roles.choices_for(manager)},
+                         {("demo", "Employee"), ("second", "Finance")})
 
     def test_rules_cover_every_type_department_and_subsidiary(self):
         rules = ApprovalRule.objects.filter(is_active=True)

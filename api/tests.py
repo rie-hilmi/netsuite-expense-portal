@@ -11,18 +11,20 @@ from expenses.models import Currency, Employee, ExpenseCategory, ExpenseLine, Ex
 from netsuite import client as ns_client
 from netsuite.client import MockNetSuiteClient
 from netsuite.sync import pull_reference_data
+from expenses.models import ApprovalGroup  # noqa: E402
+from tenants.testing import TenantTestCase, grant_permissions  # noqa: F401
 
 User = get_user_model()
 API = "/api/v1"
 
 
 @__import__("django.test").test.override_settings(EXPENSE_MAX_AGE_DAYS=0)  # fixed dates in payloads
-class APIBase(TestCase):
+class APIBase(TenantTestCase):
     """Hierarchy: alex (manager) <- sam (2 subsidiaries) <- rina (staff); eve is outside."""
 
     def setUp(self):
         cache.clear()  # reset throttling counters
-        ns_client._mock_singleton = None
+        ns_client.reset_clients()
         self.alex = User.objects.create_user("alex", "manager@example.com", "pw")
         self.sam = User.objects.create_user("sam", "employee@example.com", "pw")
         self.rina = User.objects.create_user("rina", "staff@example.com", "pw")
@@ -68,7 +70,7 @@ class AuthTests(APIBase):
         tokens = c.post(f"{API}/auth/token/", {"username": "sam", "password": "pw"}).data
         c.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
         me = c.get(f"{API}/me/").data
-        self.assertEqual(me["username"], "sam")
+        self.assertEqual(me["email"], "employee@example.com")
         self.assertEqual({e["subsidiary"]["name"] for e in me["employees"]}, {"Parent Company", "Indonesia Operations"})
         self.assertTrue(me["has_team"])
 
@@ -235,7 +237,7 @@ class VisibilityTests(APIBase):
     def test_finance_endpoints(self):
         c = self.client_for(self.eve)
         self.assertEqual(c.get(f"{API}/integration/sync-logs/").status_code, 403)
-        self.eve.user_permissions.add(Permission.objects.get(codename="sync_expensereport"))
+        grant_permissions(self.eve, Permission.objects.get(codename="sync_expensereport"))
         c = self.client_for(User.objects.get(pk=self.eve.pk))
         self.assertEqual(c.get(f"{API}/integration/sync-logs/").status_code, 200)
         self.assertIn("employees", c.post(f"{API}/integration/refresh-reference-data/").data["counts"])
@@ -245,7 +247,7 @@ class VisibilityTests(APIBase):
         self.assertEqual(c.post(f"{API}/reports/{report}/sync/").data["sync_status"], "sent")
 
 
-class DocsTests(TestCase):
+class DocsTests(TenantTestCase):
     def test_schema_and_docs_available(self):
         c = APIClient()
         self.assertEqual(c.get(f"{API}/schema/").status_code, 200)
@@ -255,11 +257,11 @@ class DocsTests(TestCase):
 from django.test import override_settings  # noqa: E402
 
 TOKEN = "test-inbound-token-0123456789"
-NS_SETTINGS = {**__import__("django.conf").conf.settings.NETSUITE, "INBOUND_TOKEN": TOKEN}
 
 
-@override_settings(NETSUITE=NS_SETTINGS)
 class NetSuiteInboundTests(APIBase):
+    netsuite = {"inbound_token": TOKEN}
+
     URL = f"{API}/netsuite/expense-report-status/"
 
     def approved_report(self):
@@ -282,8 +284,8 @@ class NetSuiteInboundTests(APIBase):
         self.assertEqual(self.client_for(self.alex).post(self.URL, body, format="json").status_code, 403)
         # the API key does not open any other endpoint
         self.assertEqual(self.ns().get(f"{API}/reports/").status_code, 401)
-        with override_settings(NETSUITE={**NS_SETTINGS, "INBOUND_TOKEN": ""}):
-            self.assertEqual(self.ns().post(self.URL, body, format="json").status_code, 401)
+        self.set_netsuite(inbound_token="")          # no key configured: everything refused
+        self.assertEqual(self.ns().post(self.URL, body, format="json").status_code, 401)
 
     def test_paid_then_reversed_idempotent(self):
         report = self.approved_report()
@@ -342,7 +344,7 @@ class NetSuiteInboundTests(APIBase):
         self.assertFalse(any(perms.values()))
         self.assertEqual(sam.patch(f"{API}/reports/{report.pk}/", {"purpose": "x"}, format="json").status_code, 403)
         finance = User.objects.create_user("fin", "fin@example.com", "pw")
-        finance.user_permissions.add(Permission.objects.get(codename="sync_expensereport"))
+        grant_permissions(finance, Permission.objects.get(codename="sync_expensereport"))
         resp = self.client_for(User.objects.get(pk=finance.pk)).post(f"{API}/reports/{report.pk}/sync/")
         self.assertEqual(resp.status_code, 400)  # paid reports are not re-sent
 
@@ -350,8 +352,8 @@ class NetSuiteInboundTests(APIBase):
 from expenses.models import IntegrationLog  # noqa: E402
 
 
-@override_settings(NETSUITE={**NS_SETTINGS, "RECEIPT_RESTLET_SCRIPT_ID": "10", "RECEIPT_RESTLET_DEPLOY_ID": "1"})
 class IntegrationLogTests(APIBase):
+    netsuite = {"inbound_token": TOKEN, "receipt_restlet_script_id": "10", "receipt_restlet_deploy_id": "1"}
     URL = NetSuiteInboundTests.URL
     approved_report = NetSuiteInboundTests.approved_report
 
@@ -418,8 +420,11 @@ class IntegrationLogTests(APIBase):
         # payment deleted in NetSuite -> back to Approved
         good.post(self.URL, {"ns_internal_id": report.ns_internal_id, "status": "approved",
                              "ns_status": "Approved by Accounting"}, format="json")
-        logs = list(IntegrationLog.objects.filter(direction="inbound").order_by("id"))
+        # a call with a wrong key cannot be tied to a company: logged without one (platform view only)
+        logs = list(IntegrationLog.all_tenants.filter(direction="inbound").order_by("id"))
         self.assertEqual([(l.response_status, l.success) for l in logs], [(401, False), (200, True), (200, True)])
+        self.assertEqual([l.tenant_id for l in logs], [None, self.tenant.pk, self.tenant.pk])
+        self.assertEqual(IntegrationLog.objects.filter(direction="inbound").count(), 2)
         self.assertTrue(all(l.activity == "Payment status from NetSuite" and l.method == "POST" for l in logs))
         self.assertTrue(logs[1].endpoint.endswith("/api/v1/netsuite/expense-report-status/"))
         self.assertEqual((logs[1].record_id, logs[1].ns_record_id), (str(report.pk), report.ns_internal_id))
@@ -433,7 +438,7 @@ class IntegrationLogTests(APIBase):
         self.approved_report()
         self.assertEqual(self.client_for(self.alex).get(f"{API}/integration/logs/").status_code, 403)
         fin = User.objects.create_user("fin2", "fin2@example.com", "pw")
-        fin.user_permissions.add(Permission.objects.get(codename="sync_expensereport"))
+        grant_permissions(fin, Permission.objects.get(codename="sync_expensereport"))
         c = self.client_for(User.objects.get(pk=fin.pk))
         data = c.get(f"{API}/integration/logs/", {"direction": "outbound", "activity": "Push expense report"}).data
         self.assertEqual(data["count"], 1)
@@ -572,8 +577,9 @@ class ReceiptUploadAPITests(APIBase):
         self.assertEqual(resp.status_code, 400)
 
 
-@override_settings(NETSUITE=NS_SETTINGS)
 class AuditTrailTests(APIBase):
+    netsuite = {"inbound_token": TOKEN}
+
     def jwt_client(self, username):
         c = APIClient()
         token = c.post(f"{API}/auth/token/", {"username": username, "password": "pw"}).data["access"]
@@ -692,7 +698,7 @@ class IdempotencyTests(APIBase):
         self.assertEqual((replay.status_code, replay["Idempotent-Replayed"]), (400, "true"))
 
         fin = User.objects.create_user("fin", "fin@example.com", "pw")
-        fin.user_permissions.add(Permission.objects.get(codename="sync_expensereport"))
+        grant_permissions(fin, Permission.objects.get(codename="sync_expensereport"))
         fin_client = self.client_for(User.objects.get(pk=fin.pk))
         rid = self.create_report()["id"]
         ExpenseReport.objects.filter(pk=rid).update(status="approved")
@@ -724,8 +730,9 @@ class IdempotencyTests(APIBase):
         self.assertEqual(sam.post(f"{API}/reports/", self.report_payload(), format="json").status_code, 201)  # header optional
 
 
-@override_settings(NETSUITE=NS_SETTINGS)
 class NetSuiteDeletionTests(APIBase):
+    netsuite = {"inbound_token": TOKEN}
+
     DELETED_URL = f"{API}/netsuite/expense-report-deleted/"
 
     def ns(self):
@@ -847,7 +854,7 @@ class NetSuiteDeletionTests(APIBase):
         self.alex.is_active = False
         self.alex.save()
         fin = User.objects.create_user("fin", "finance@example.com", "pw")
-        __import__("expenses.models").models.ApprovalGroup.finance().members.add(fin)
+        ApprovalGroup.finance().members.add(fin)
         self.assertEqual(services.send_approval_reminders(now=timezone.now() + timedelta(days=3, minutes=1)), 1)
         self.assertEqual(mail.outbox[-1].to, ["finance@example.com"])
 

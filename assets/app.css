@@ -6,6 +6,7 @@
 @import "tailwindcss" source(none);
 @source "../templates";
 @source "../expenses/templates";
+@source "../tenants/templates";
 @source "../expenses/forms.py";
 @source "../expenses/setup.py";
 

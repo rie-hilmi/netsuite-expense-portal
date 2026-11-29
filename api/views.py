@@ -9,6 +9,7 @@ from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, extend_schema_view
+from api.authentication import InCompany
 from rest_framework import exceptions, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import ListAPIView, RetrieveAPIView
@@ -41,9 +42,9 @@ def run_service(fn, *args):
         raise exceptions.PermissionDenied()
 
 
-class CanSync(BasePermission):
+class CanSync(InCompany):
     def has_permission(self, request, view):
-        return request.user.has_perm("expenses.sync_expensereport")
+        return super().has_permission(request, view) and request.user.has_perm("expenses.sync_expensereport")
 
 
 # ---------------------------------------------------------------------------

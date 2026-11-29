@@ -2,7 +2,7 @@
 from datetime import date
 from decimal import Decimal
 
-from django.contrib.auth.models import Group, Permission
+from django.contrib.auth.models import Permission
 from django.urls import reverse
 from rest_framework.test import APIClient
 
@@ -11,9 +11,8 @@ from .setup import BY_KEY, SECTIONS
 from .tests import BaseCase, User
 
 
-def grant(user, *codenames):
-    user.user_permissions.add(*Permission.objects.filter(codename__in=codenames))
-    return User.objects.get(pk=user.pk)   # fresh permission cache
+from tenants.models import Membership, TenantRole
+from tenants.testing import grant, switch
 
 
 def login(client, user):
@@ -152,35 +151,67 @@ class UserAndRoleTests(BaseCase):
     def setUp(self):
         super().setUp()
         self.admin = User.objects.create_superuser("root", "root@example.com", "pw")
-        self.manager = grant(self.mgr_user, "view_user", "add_user", "change_user", "view_group", "add_group",
-                             "change_group", "view_categorylimit", "change_categorylimit")
+        self.manager = grant(self.mgr_user, "view_membership", "add_membership", "change_membership",
+                             "view_tenantrole", "add_tenantrole", "change_tenantrole",
+                             "view_categorylimit", "change_categorylimit")
 
-    def test_admin_creates_user_with_role_and_password(self):
-        role = Group.objects.create(name="Approvers")
+    def membership(self, user):
+        return Membership.objects.get(user=user)
+
+    def test_admin_adds_new_person_with_role_and_password(self):
+        role = TenantRole.objects.create(name="Approvers")
         self.client.force_login(self.admin)
         resp = self.client.post(reverse("expenses:setup_add", args=["users"]), {
-            "username": "newbie", "email": "n@example.com", "is_active": "on", "groups": [role.pk],
+            "email": "Newbie@Example.com", "is_active": "on", "roles": [role.pk],
             "password1": "A-long-pass-123", "password2": "A-long-pass-123"})
-        self.assertEqual(resp.status_code, 302)
-        user = User.objects.get(username="newbie")
+        self.assertEqual(resp.status_code, 302, resp.content[:2000])
+        user = User.objects.get(email="newbie@example.com")
+        self.assertEqual(user.username, "newbie@example.com")
         self.assertTrue(user.check_password("A-long-pass-123"))
-        self.assertEqual(list(user.groups.all()), [role])
+        self.assertEqual(list(self.membership(user).roles.all()), [role])
 
-    def test_cannot_deactivate_yourself(self):
+    def test_existing_login_from_another_company_is_reused(self):
+        other = self.other_company()
+        from tenants.context import tenant_context
+        with tenant_context(other):
+            shared = User.objects.create_user("shared@example.com", "shared@example.com", "their-own-pw")
+            Membership.objects.get_or_create(user=shared)
         self.client.force_login(self.admin)
-        resp = self.client.post(reverse("expenses:setup_edit", args=["users", self.admin.pk]),
-                                {"username": "root", "is_superuser": "on"})
-        self.assertContains(resp, "cannot deactivate your own account")
+        switch(self.client, self.tenant)
+        resp = self.client.post(reverse("expenses:setup_add", args=["users"]),
+                                {"email": "SHARED@example.com", "is_active": "on",
+                                 "password1": "Overwrite-123!", "password2": "Overwrite-123!"}, follow=True)
+        self.assertContains(resp, "already had a login")
+        shared.refresh_from_db()
+        self.assertTrue(shared.check_password("their-own-pw"))        # one company cannot change it
+        self.assertEqual(Membership.all_tenants.filter(user=shared).count(), 2)
+
+    def test_shared_login_details_are_read_only(self):
+        other = self.other_company()
+        Membership.all_tenants.create(tenant=other, user=self.emp_user)
+        self.client.force_login(self.admin)
+        switch(self.client, self.tenant)
+        url = reverse("expenses:setup_edit", args=["users", self.membership(self.emp_user).pk])
+        form = self.client.get(url).context["form"]
+        self.assertTrue(form.fields["email"].disabled and form.fields["password1"].disabled)
+
+    def test_cannot_remove_own_access(self):
+        Membership.objects.filter(user=self.admin).update(is_admin=True)
+        self.client.force_login(self.admin)
+        resp = self.client.post(reverse("expenses:setup_edit", args=["users", self.membership(self.admin).pk]),
+                                {"email": "root@example.com", "is_admin": "on"})
+        self.assertContains(resp, "cannot remove your own access")
 
     def test_non_admin_cannot_touch_administrators(self):
+        Membership.objects.filter(user=self.admin).update(is_admin=True)
         login(self.client, self.manager)
-        self.assertEqual(self.client.get(reverse("expenses:setup_edit", args=["users", self.admin.pk])).status_code,
-                         403)
+        url = reverse("expenses:setup_edit", args=["users", self.membership(self.admin).pk])
+        self.assertEqual(self.client.get(url).status_code, 403)
         form = self.client.get(reverse("expenses:setup_add", args=["users"])).context["form"]
-        self.assertNotIn("is_superuser", form.fields)
+        self.assertTrue(form.fields["is_admin"].disabled)
 
     def test_role_editor_can_only_grant_own_permissions(self):
-        role = Group.objects.create(name="Mixed")
+        role = TenantRole.objects.create(name="Mixed")
         sync = Permission.objects.get(codename="sync_expensereport")
         role.permissions.add(sync)                     # the manager does not hold this one
         mine = Permission.objects.get(codename="view_categorylimit")
@@ -196,13 +227,14 @@ class UserAndRoleTests(BaseCase):
         self.assertEqual(set(role.permissions.all()), {sync, mine})   # kept sync, which they cannot see
 
     def test_role_with_permissions_outside_yours_cannot_be_assigned(self):
-        big = Group.objects.create(name="Big")
+        big = TenantRole.objects.create(name="Big")
         big.permissions.add(Permission.objects.get(codename="sync_expensereport"))
-        small = Group.objects.create(name="Small")
+        small = TenantRole.objects.create(name="Small")
         small.permissions.add(Permission.objects.get(codename="view_categorylimit"))
         login(self.client, self.manager)
         form = self.client.get(reverse("expenses:setup_add", args=["users"])).context["form"]
-        self.assertEqual(list(form.fields["groups"].queryset), [small])
+        self.assertIn(small, form.fields["roles"].queryset)
+        self.assertNotIn(big, form.fields["roles"].queryset)
 
 
 class ReportSearchTests(BaseCase):

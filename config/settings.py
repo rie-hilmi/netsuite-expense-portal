@@ -5,6 +5,7 @@ All secrets and environment-specific values are read from environment
 variables (see .env.example). Nothing sensitive should be committed.
 """
 import os
+import sys
 import re
 from pathlib import Path
 
@@ -60,10 +61,19 @@ INSTALLED_APPS = [
     "rest_framework_simplejwt.token_blacklist",
     "drf_spectacular",
     "drf_spectacular_sidecar",
+    "tenants",
     "expenses",
     "netsuite",
     "api",
 ]
+
+# Login by email (unique per person); permissions from the active company role only.
+AUTHENTICATION_BACKENDS = ["tenants.backends.EmailBackend"]
+
+# Encryption of stored NetSuite secrets (comma-separated Fernet keys, newest first).
+# python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+FIELD_ENCRYPTION_KEYS = [k for k in os.environ.get("FIELD_ENCRYPTION_KEYS", "").split(",") if k.strip()]
+TESTING = sys.argv[1:2] == ["test"]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
@@ -72,6 +82,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "tenants.middleware.TenantMiddleware",  # active company + role (must come before anything that queries data)
     "expenses.org.OrgChartMiddleware",  # org chart cached per request (approval routing)
     "expenses.employee_context.ActiveEmployeeMiddleware",
     "simple_history.middleware.HistoryRequestMiddleware",  # records who made each change
@@ -250,10 +261,10 @@ from datetime import timedelta  # noqa: E402
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         # Mobile app: JWT bearer tokens. Browser (docs "Try it out", browsable API): session.
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "api.authentication.TenantJWTAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
-    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    "DEFAULT_PERMISSION_CLASSES": ["api.authentication.InCompany"],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 25,
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
