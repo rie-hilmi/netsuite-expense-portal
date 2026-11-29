@@ -178,7 +178,7 @@ API), and the approver decides.
 | Expense date or report date in the future | error |
 | Expense older than `EXPENSE_MAX_AGE_DAYS` (default 90, `0` = no limit) | error |
 | Report date in a NetSuite accounting period that is closed, A/P-locked or fully locked | error |
-| Line over the category limit for the subsidiary's currency (*Admin → Expense categories → limits*) | warning |
+| Line over the category limit that applies (see *Category limits* below) | warning, or error if the limit has **Block submission** ticked |
 | Exchange rate more than `EXPENSE_RATE_TOLERANCE` (default 5%) away from NetSuite's | warning |
 | Possible duplicate: same person, category, date, amount and currency in any report | warning |
 
@@ -187,6 +187,22 @@ API), and the approver decides.
 * **Verify in your account:** the SuiteQL query uses the standard `accountingperiod`
   fields (`periodname`, `startdate`, `enddate`, `closed`, `aplocked`, `alllocked`,
   `isyear`, `isquarter`).
+
+### Category limits
+Limits are maintained in **Admin → Category limits**; administrators also see them under *Admin → Expense
+categories*. The demo Finance group can manage them there (categories themselves stay view-only, as they come from NetSuite).
+
+* **Per line**, in the **subsidiary currency** (the line's converted amount is compared).
+* **Departments, classes, locations:** multi-select. Leave a field empty to apply to all.
+  A report matches when its department, class and location (from the employee record) are
+  each in the limit's selection, or that selection is empty.
+* **Several limits can match** the same category and currency. The **most specific** one
+  applies (the one restricted on the most of department / class / location). On a tie,
+  the **lowest** maximum applies. Example: Meals 100 USD for everyone, 150 USD for Sales.
+* **Block submission:** unticked, an over-limit line is a warning and the approver
+  decides. Ticked, the employee cannot submit until the amount is reduced (web and API).
+* The demo data loads examples: Meals (warning; higher for Sales) and Lodging (blocking;
+  lower for the Jakarta Office in IDR).
 
 ### Exchange rates
 The portal uses **NetSuite's currency exchange rates**, so expense amounts match what

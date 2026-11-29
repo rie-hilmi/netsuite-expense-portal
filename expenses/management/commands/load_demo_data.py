@@ -16,7 +16,9 @@ class Command(BaseCommand):
             *Permission.objects.filter(codename__in=["approve_any_expensereport", "sync_expensereport"]),
             # Finance manages approval routing in the portal admin
             *Permission.objects.filter(content_type__app_label="expenses", content_type__model__in=[
-                "approvalrule", "approvalrulestep", "approvalgroup"]),
+                "approvalrule", "approvalrulestep", "approvalgroup", "categorylimit"]),
+            # ...and the expense policy limits (categories themselves come from NetSuite: view only)
+            *Permission.objects.filter(codename="view_expensecategory"),
         )
         demo = [
             ("staff", "staff@example.com", False, []),
@@ -33,12 +35,31 @@ class Command(BaseCommand):
         pull_reference_data(client=MockNetSuiteClient(), stdout=self.stdout)
         from expenses import demo
         demo.load(stdout=self.stdout)
-        from expenses.models import CategoryLimit, Currency, ExpenseCategory
-        meals = ExpenseCategory.objects.get(name="Meals")
-        for symbol, amount in (("USD", 100), ("IDR", 1_500_000)):
-            CategoryLimit.objects.get_or_create(category=meals, currency=Currency.objects.get(symbol=symbol),
-                                                defaults={"max_amount": amount})
+        _demo_limits()
         self.stdout.write(self.style.SUCCESS(
             "Demo users (password demo1234): staff -> employee -> manager hierarchy, finance, engineer; "
             "approvers cfo, sales_director, eng_lead, treasury, country_manager"
         ))
+
+
+DEMO_LIMITS = [
+    # category, currency, max, blocking, departments, locations
+    ("Meals", "USD", 100, False, [], []),
+    ("Meals", "IDR", 1_500_000, False, [], []),
+    ("Meals", "USD", 150, False, ["Sales"], []),            # Sales entertains customers
+    ("Meals", "IDR", 2_500_000, False, ["Sales"], []),
+    ("Lodging", "USD", 400, True, [], []),                  # hard cap per night
+    ("Lodging", "IDR", 3_000_000, True, [], []),
+    ("Lodging", "IDR", 1_500_000, True, [], ["Jakarta Office"]),  # staying in your own city
+]
+
+
+def _demo_limits():
+    from expenses.models import CategoryLimit, Currency, Department, ExpenseCategory, Location
+
+    for category, symbol, amount, blocking, deps, locs in DEMO_LIMITS:
+        limit, _ = CategoryLimit.objects.get_or_create(
+            category=ExpenseCategory.objects.get(name=category), currency=Currency.objects.get(symbol=symbol),
+            max_amount=amount, defaults={"blocking": blocking})
+        limit.departments.set(Department.objects.filter(name__in=deps))
+        limit.locations.set(Location.objects.filter(name__in=locs))

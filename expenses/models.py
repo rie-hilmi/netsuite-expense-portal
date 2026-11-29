@@ -483,17 +483,32 @@ class CurrencyRate(models.Model):
 
 
 class CategoryLimit(models.Model):
-    """Portal policy: maximum per expense line for a category, in a subsidiary currency."""
+    """
+    Portal policy: maximum per expense line for a category, in a subsidiary currency.
+
+    A limit can be narrowed to departments, classes and locations (empty = all).
+    When several limits match a line, the most specific one wins (restricted on
+    the most of department / class / location); on a tie the lowest maximum applies.
+    """
 
     category = models.ForeignKey(ExpenseCategory, on_delete=models.CASCADE, related_name="limits")
     currency = models.ForeignKey(Currency, on_delete=models.CASCADE, related_name="+",
                                  help_text="Applies to subsidiaries whose currency this is.")
     max_amount = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+    departments = models.ManyToManyField(Department, blank=True, related_name="+",
+                                         help_text="Leave empty for all departments.")
+    classes = models.ManyToManyField(NsClass, blank=True, related_name="+",
+                                     help_text="Leave empty for all classes.")
+    locations = models.ManyToManyField(Location, blank=True, related_name="+",
+                                       help_text="Leave empty for all locations.")
+    blocking = models.BooleanField("block submission", default=False,
+                                   help_text="Ticked: a line over the limit stops the report from being "
+                                             "submitted. Unticked: warning only, the approver decides.")
 
-    history = audit_trail()
+    history = audit_trail(m2m_fields=["departments", "classes", "locations"])
 
     class Meta:
-        unique_together = [("category", "currency")]
+        ordering = ["category__name", "currency__symbol", "max_amount"]
 
     def __str__(self):
         return f"{self.category}: max {self.max_amount} {self.currency}"

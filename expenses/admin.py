@@ -20,10 +20,42 @@ class CurrencyAdmin(ReferenceAdmin):
     list_display = ("symbol", "name", "ns_id", "is_active")
 
 
-class CategoryLimitInline(admin.TabularInline):
+def limit_scope(obj):
+    parts = [", ".join(o.name for o in objs.all()) or f"all {label}"
+             for objs, label in ((obj.departments, "departments"), (obj.classes, "classes"),
+                                 (obj.locations, "locations"))]
+    return " · ".join(parts)
+
+
+limit_scope.short_description = "applies to"
+
+
+class CategoryLimitInline(admin.StackedInline):
     model = CategoryLimit
-    extra = 1
-    verbose_name_plural = "limits per line (by subsidiary currency)"
+    extra = 0
+    fields = (("currency", "max_amount", "blocking"), "departments", "classes", "locations")
+    filter_horizontal = ("departments", "classes", "locations")
+    verbose_name_plural = (
+        "limits per line (by subsidiary currency). Empty department/class/location = all. "
+        "When several match, the most specific wins; on a tie, the lowest")
+
+
+@admin.register(CategoryLimit)
+class CategoryLimitAdmin(SimpleHistoryAdmin):
+    list_display = ("category", "currency", "max_amount", "blocking", "scope")
+    list_filter = ("blocking", "category", "currency", "departments", "classes", "locations")
+    list_editable = ("max_amount", "blocking")
+    fields = ("category", ("currency", "max_amount", "blocking"), "departments", "classes", "locations")
+    filter_horizontal = ("departments", "classes", "locations")
+    search_fields = ("category__name",)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("category", "currency").prefetch_related(
+            "departments", "classes", "locations")
+
+    @admin.display(description="applies to")
+    def scope(self, obj):
+        return limit_scope(obj)
 
 
 @admin.register(ExpenseCategory)

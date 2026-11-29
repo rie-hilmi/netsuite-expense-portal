@@ -42,7 +42,7 @@ class _Context:
 
     def __init__(self, reports):
         self.today = timezone.localdate()
-        self.limits = {(l.category_id, l.currency_id): l.max_amount for l in CategoryLimit.objects.all()}
+        self.limits = _load_limits()
         self.periods = list(AccountingPeriod.objects.all())
         self._rates = {}
         self.lines = {r.pk: _lines(r) for r in reports}
@@ -56,6 +56,48 @@ class _Context:
         if key not in self._rates:
             self._rates[key] = lookup(currency, base, day)
         return self._rates[key]
+
+
+@dataclass
+class _Limit:
+    max_amount: Decimal
+    blocking: bool
+    departments: frozenset
+    classes: frozenset
+    locations: frozenset
+    scope: str
+
+    @property
+    def specificity(self) -> int:
+        return sum(1 for ids in (self.departments, self.classes, self.locations) if ids)
+
+    def matches(self, report) -> bool:
+        return all(not ids or value in ids for ids, value in (
+            (self.departments, report.department_id),
+            (self.classes, report.ns_class_id),
+            (self.locations, report.location_id),
+        ))
+
+
+def _load_limits():
+    """{(category_id, currency_id): [_Limit, ...]} in three queries, whatever the number of limits."""
+    limits = {}
+    qs = CategoryLimit.objects.prefetch_related("departments", "classes", "locations")
+    for l in qs:
+        deps, classes, locs = list(l.departments.all()), list(l.classes.all()), list(l.locations.all())
+        scope = "; ".join(", ".join(o.name for o in objs) for objs in (deps, classes, locs) if objs)
+        limits.setdefault((l.category_id, l.currency_id), []).append(_Limit(
+            l.max_amount, l.blocking, frozenset(o.pk for o in deps), frozenset(o.pk for o in classes),
+            frozenset(o.pk for o in locs), scope))
+    return limits
+
+
+def applicable_limit(candidates, report):
+    """The most specific matching limit; on a tie, the lowest maximum."""
+    matching = [l for l in candidates if l.matches(report)]
+    if not matching:
+        return None
+    return min(matching, key=lambda l: (-l.specificity, l.max_amount))
 
 
 def _lines(report):
@@ -132,11 +174,15 @@ def _check(report: ExpenseReport, ctx: _Context) -> PolicyResult:
                 and not report.is_cash_advance:  # receipts come with the settlement, not the advance
             result.errors.append(f"{label}: a receipt is required.")
 
-        limit = ctx.limits.get((line.category_id, base.pk if base else None))
-        if limit is not None and line.base_amount > limit:
-            result.warnings.append(
-                f"{label}: {_money(line.base_amount, base)} is over the {line.category} limit of "
-                f"{_money(limit, base)}.")
+        limit = applicable_limit(ctx.limits.get((line.category_id, base.pk if base else None), ()), report)
+        if limit is not None and line.base_amount > limit.max_amount:
+            scope = f" ({limit.scope})" if limit.scope else ""
+            message = (f"{label}: {_money(line.base_amount, base)} is over the {line.category} limit{scope} of "
+                       f"{_money(limit.max_amount, base)}.")
+            if limit.blocking:
+                result.errors.append(message + " Reduce the amount to submit.")
+            else:
+                result.warnings.append(message)
 
         if base and line.currency_id != base.pk:
             ns = ctx.rate(line.currency, base, line.expense_date)
