@@ -8,6 +8,11 @@ updates:
     groups:
       django-stack:
         patterns: ["django*", "djangorestframework*", "drf-*"]
+    ignore:
+      # Stay on the Django 5.2 LTS line (security fixes until April 2028); patch releases still
+      # come through. Move to the next LTS (6.2) deliberately, not via an automatic PR.
+      - dependency-name: "django"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: npm          # Tailwind CSS build tooling
     directory: /
     schedule: {interval: monthly}

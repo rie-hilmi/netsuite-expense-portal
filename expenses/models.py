@@ -115,7 +115,19 @@ class Employee(NetSuiteRecord):
 # ---------------------------------------------------------------------------
 # Transactions entered in the portal
 # ---------------------------------------------------------------------------
+class ExpenseReportQuerySet(models.QuerySet):
+    def for_lists(self):
+        """Everything list pages, the API and policy checks read, loaded in a fixed number of queries."""
+        return self.select_related(
+            "employee__user", "employee__supervisor", "employee__subsidiary__currency", "subsidiary__currency",
+            "department", "ns_class", "location", "approved_by", "approved_on_behalf_of",
+        ).prefetch_related(models.Prefetch(
+            "lines", queryset=ExpenseLine.objects.select_related("category", "currency").order_by("expense_date", "id")))
+
+
 class ExpenseReport(models.Model):
+    objects = ExpenseReportQuerySet.as_manager()
+
     class Status(models.TextChoices):
         """Document status, as shown to users (mirrors the NetSuite lifecycle)."""
 
@@ -218,7 +230,12 @@ class ExpenseReport(models.Model):
 
     @property
     def total(self) -> Decimal:
-        result = self.lines.aggregate(t=Sum(F("amount") * F("exchange_rate")))["t"]
+        """Sum of the lines in the subsidiary currency. Uses prefetched lines when available (lists)."""
+        cache = getattr(self, "_prefetched_objects_cache", {})
+        if "lines" in cache:
+            result = sum((line.amount * line.exchange_rate for line in cache["lines"]), Decimal("0"))
+        else:
+            result = self.lines.aggregate(t=Sum(F("amount") * F("exchange_rate")))["t"]
         return (result or Decimal("0")).quantize(Decimal("0.01"))
 
     @property

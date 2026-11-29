@@ -9,6 +9,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import AccountingPeriod, CategoryLimit, ExpenseLine, ExpenseReport
@@ -36,16 +37,81 @@ def period_for(day):
     return AccountingPeriod.objects.filter(start_date__lte=day, end_date__gte=day).first()
 
 
+class _Context:
+    """Reference data loaded once for a whole batch of reports."""
+
+    def __init__(self, reports):
+        self.today = timezone.localdate()
+        self.limits = {(l.category_id, l.currency_id): l.max_amount for l in CategoryLimit.objects.all()}
+        self.periods = list(AccountingPeriod.objects.all())
+        self._rates = {}
+        self.lines = {r.pk: _lines(r) for r in reports}
+        self.duplicates = _duplicate_index(reports, self.lines)
+
+    def period(self, day):
+        return next((p for p in self.periods if p.start_date <= day <= p.end_date), None)
+
+    def rate(self, currency, base, day):
+        key = (currency.pk, base.pk, day)
+        if key not in self._rates:
+            self._rates[key] = lookup(currency, base, day)
+        return self._rates[key]
+
+
+def _lines(report):
+    """Use lines prefetched by the caller (prefetch_related('lines__category', ...)) when available."""
+    cache = getattr(report, "_prefetched_objects_cache", {})
+    if "lines" in cache:
+        return list(cache["lines"])
+    return list(report.lines.select_related("category", "currency"))
+
+
+def _person_key(report):
+    return ("user", report.employee.user_id) if report.employee.user_id else ("employee", report.employee_id)
+
+
+def _duplicate_index(reports, lines_by_report):
+    """One query for all candidate duplicates of all lines in the batch."""
+    keys = {(l.category_id, l.expense_date, l.amount, l.currency_id) for ls in lines_by_report.values() for l in ls}
+    if not keys:
+        return {}
+    user_ids = {r.employee.user_id for r in reports if r.employee.user_id}
+    employee_ids = {r.employee_id for r in reports if not r.employee.user_id}
+    who = Q(report__employee__user_id__in=user_ids) | Q(report__employee_id__in=employee_ids)
+    candidates = ExpenseLine.objects.filter(who).filter(
+        expense_date__in={k[1] for k in keys}, category_id__in={k[0] for k in keys}
+    ).select_related("report__employee").only(
+        "id", "category_id", "expense_date", "amount", "currency_id", "report_id", "report__ns_tran_id",
+        "report__employee__user_id", "report__employee_id")
+    index = {}
+    for c in candidates:
+        r = c.report
+        person = ("user", r.employee.user_id) if r.employee.user_id else ("employee", r.employee_id)
+        index.setdefault((person, c.category_id, c.expense_date, c.amount, c.currency_id), []).append(c)
+    return index
+
+
 def check(report: ExpenseReport) -> PolicyResult:
+    return check_many([report])[report.pk]
+
+
+def check_many(reports) -> dict:
+    """Policy results for several reports with a fixed number of queries (no per-report queries)."""
+    reports = list(reports)
+    ctx = _Context(reports)
+    return {report.pk: _check(report, ctx) for report in reports}
+
+
+def _check(report: ExpenseReport, ctx: _Context) -> PolicyResult:
     result = PolicyResult()
-    today = timezone.localdate()
+    today = ctx.today
     base = base_currency_for(report)
-    lines = list(report.lines.select_related("category", "currency"))
+    lines = ctx.lines[report.pk]
 
     # --- report date ---------------------------------------------------------
     if report.tran_date > today:
         result.errors.append(f"The report date {report.tran_date:%d %b %Y} is in the future.")
-    period = period_for(report.tran_date)
+    period = ctx.period(report.tran_date)
     if period and not period.accepts_expense_reports:
         result.errors.append(
             f"The report date falls in {period.name}, which is closed for expense reports in NetSuite. "
@@ -53,7 +119,6 @@ def check(report: ExpenseReport) -> PolicyResult:
 
     # --- lines -------------------------------------------------------------------
     max_age = settings.EXPENSE_MAX_AGE_DAYS
-    limits = {(l.category_id, l.currency_id): l.max_amount for l in CategoryLimit.objects.all()}
     for n, line in enumerate(lines, start=1):
         label = f"Line {n} ({line.category}, {line.expense_date:%d %b %Y})"
         if line.expense_date > today:
@@ -63,29 +128,26 @@ def check(report: ExpenseReport) -> PolicyResult:
         if line.category.requires_receipt and not line.receipt:
             result.errors.append(f"{label}: a receipt is required.")
 
-        limit = limits.get((line.category_id, base.pk if base else None))
+        limit = ctx.limits.get((line.category_id, base.pk if base else None))
         if limit is not None and line.base_amount > limit:
             result.warnings.append(
                 f"{label}: {_money(line.base_amount, base)} is over the {line.category} limit of "
                 f"{_money(limit, base)}.")
 
         if base and line.currency_id != base.pk:
-            ns = lookup(line.currency, base, line.expense_date)
+            ns = ctx.rate(line.currency, base, line.expense_date)
             if ns.rate and abs(line.exchange_rate - ns.rate) / ns.rate > Decimal(str(settings.EXPENSE_RATE_TOLERANCE)):
                 result.warnings.append(
                     f"{label}: exchange rate {line.exchange_rate.normalize():f} differs from NetSuite's "
                     f"{ns.rate.normalize():f} by more than {settings.EXPENSE_RATE_TOLERANCE:.0%}.")
 
     # --- possible duplicates -----------------------------------------------------
+    person = _person_key(report)
     for n, line in enumerate(lines, start=1):
-        same = ExpenseLine.objects.filter(
-            report__employee__user=report.employee.user_id, category_id=line.category_id,
-            expense_date=line.expense_date, amount=line.amount, currency_id=line.currency_id,
-        ).exclude(pk=line.pk).select_related("report")
-        if report.employee.user_id is None:
-            same = same.filter(report__employee=report.employee)
-        other = same.first()
-        if other is not None:
+        same = [c for c in ctx.duplicates.get(
+            (person, line.category_id, line.expense_date, line.amount, line.currency_id), []) if c.pk != line.pk]
+        if same:
+            other = min(same, key=lambda c: c.pk)
             where = "this report" if other.report_id == report.pk else other.report.reference
             result.warnings.append(
                 f"Line {n}: possible duplicate – the same {line.category} amount on "

@@ -533,6 +533,28 @@ npm run build:css      # or: npm run watch:css while developing
 Commit the updated `static/css/app.css`. Tailwind only generates classes it finds in
 `templates/`, `expenses/templates/` and `expenses/forms.py`.
 
+## Performance
+List pages and the API load what they show in a **fixed number of queries**, however
+many reports there are:
+* **Org chart:** employees, supervisors, logins, Finance users and delegations are
+  loaded once per request (`expenses/org.py`). Approval routing, visibility and names
+  then work from memory.
+* **Policy checks:** run in batches. Limits, periods and rates are loaded once, and
+  duplicate detection is a single query (`expenses/policy.py: check_many`).
+* **Report totals:** computed from lines that are already loaded
+  (`ExpenseReport.objects.for_lists()`).
+* **Pagination:** list pages show 50 reports per page.
+
+`expenses/test_performance.py` keeps it that way: it fails if a page's query count
+grows with the number of reports.
+
+Measured on PostgreSQL with 1,000 pending reports (3 lines each):
+
+| Page | Before | After |
+|---|---|---|
+| Approval queue | 17 s, over 9,000 queries | 0.2 s, 22 queries |
+| Team reports | 2.4 s, 2,015 queries | 0.08 s, 16 queries |
+
 ## Dependencies and CI
 * **Python:** `requirements.in` lists the direct dependencies. `requirements.txt` is
   the generated **lock file**, with exact versions and SHA-256 hashes for all 44

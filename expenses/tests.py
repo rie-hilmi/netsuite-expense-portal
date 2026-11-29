@@ -366,7 +366,7 @@ class HierarchyVisibilityTests(BaseCase):
         self.assertEqual(self.client.get(detail).status_code, 404)
         self.assertEqual(self.client.get(receipt).status_code, 404)
         self.assertEqual(self.client.post(approve).status_code, 404)
-        self.assertFalse(self.client.get(reverse("expenses:team_list")).context["reports"].exists())
+        self.assertFalse(self.client.get(reverse("expenses:team_list")).context["reports"].paginator.count)
         self.assertEqual(self.client.get(line.receipt.url).status_code, 404)  # media is never served directly
         line.receipt.delete()
 

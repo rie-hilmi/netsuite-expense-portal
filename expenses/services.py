@@ -6,7 +6,8 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import Employee, ExpenseReport
+from .models import ExpenseReport
+from .org import get_chart
 from .notifications import notify
 
 logger = logging.getLogger("expenses")
@@ -29,29 +30,14 @@ PRIVATE_DRAFT = Q(status=S.DRAFT, rejection_reason="")
 # ---------------------------------------------------------------------------
 def display_name(user) -> str:
     """How a person is shown: NetSuite employee name, else full name, else username."""
-    if user is None:
-        return ""
-    employee = user.employees.filter(is_active=True).order_by("pk").first() or user.employees.order_by("pk").first()
-    return (employee.name if employee else "") or user.get_full_name() or user.get_username()
+    return get_chart().name(user)
 
 
-def _available(employee, author_user_id) -> bool:
-    user = employee.user
-    return bool(employee.is_active and user and user.is_active and user.pk != author_user_id)
-
-
-def responsible_approver(report: ExpenseReport):
+def responsible_approver(report: ExpenseReport, chart=None):
     """(user, escalated) for the first available supervisor up the chain, or (None, False)."""
-    seen = set()
-    supervisor = report.employee.supervisor
-    escalated = False
-    while supervisor is not None and supervisor.pk not in seen:
-        seen.add(supervisor.pk)
-        if _available(supervisor, report.employee.user_id):
-            return supervisor.user, escalated
-        escalated = True
-        supervisor = supervisor.supervisor
-    return None, False
+    chart = chart or get_chart()
+    user_id, escalated = chart.responsible_approver(report.employee_id)
+    return (chart.users.get(user_id), escalated) if user_id else (None, False)
 
 
 def active_delegations(delegator=None, delegate=None):
@@ -68,52 +54,51 @@ def active_delegations(delegator=None, delegate=None):
 
 
 def finance_users():
-    from django.contrib.auth import get_user_model
-    from django.contrib.auth.models import Permission
-
-    perm = Permission.objects.get(codename="approve_any_expensereport", content_type__app_label="expenses")
-    User = get_user_model()
-    return User.objects.filter(is_active=True).filter(
-        Q(user_permissions=perm) | Q(groups__permissions=perm) | Q(is_superuser=True)).distinct()
+    chart = get_chart()
+    return [chart.users[i] for i in chart.finance_ids]
 
 
-def approval_recipients(report: ExpenseReport):
+def approval_recipients(report: ExpenseReport, chart=None):
     """Users who may approve `report` right now (and get the emails)."""
-    author = report.employee.user_id
-    approver, _ = responsible_approver(report)
-    if approver is None:
-        return [u for u in finance_users() if u.pk != author]
-    delegates = [d.delegate for d in active_delegations(delegator=approver)
-                 if d.delegate.is_active and d.delegate.pk != author]
-    return [approver, *delegates]
+    chart = chart or get_chart()
+    author = chart.author_of(report.employee_id)
+    approver_id, _ = chart.responsible_approver(report.employee_id)
+    if approver_id is None:
+        return [chart.users[i] for i in chart.finance_ids if i != author]
+    delegates = [d for d in chart.delegates.get(approver_id, []) if chart.user_active(d) and d != author]
+    return [chart.users[i] for i in (approver_id, *delegates)]
 
 
-def approval_role(user, report: ExpenseReport) -> str:
+def approval_role(user, report: ExpenseReport, chart=None) -> str:
     """Why `user` may approve `report`, for display; '' if they may not."""
-    if not user.is_authenticated or report.employee.user_id == user.id:
+    if not user.is_authenticated:
         return ""
-    approver, escalated = responsible_approver(report)
-    if approver is not None and approver.pk == user.pk:
+    chart = chart or get_chart()
+    if chart.author_of(report.employee_id) == user.id:
+        return ""  # nobody approves their own report
+    approver_id, escalated = chart.responsible_approver(report.employee_id)
+    if approver_id == user.pk:
         return "Escalated: supervisor unavailable" if escalated else "Direct supervisor"
-    if approver is not None and any(d.delegate_id == user.pk for d in active_delegations(delegator=approver)):
-        return f"Delegated by {display_name(approver)}"
+    if approver_id is not None and user.pk in chart.delegates.get(approver_id, []):
+        return f"Delegated by {chart.name(chart.users.get(approver_id))}"
     if user.has_perm("expenses.approve_any_expensereport"):
-        return "Finance" if approver is not None else "Finance: no supervisor available"
+        return "Finance" if approver_id is not None else "Finance: no supervisor available"
     return ""
 
 
-def can_approve(user, report: ExpenseReport) -> bool:
-    return bool(approval_role(user, report))
+def can_approve(user, report: ExpenseReport, chart=None) -> bool:
+    return bool(approval_role(user, report, chart))
 
 
-def pending_with(report: ExpenseReport) -> list[str]:
+def pending_with(report: ExpenseReport, chart=None) -> list[str]:
     """Names of the people the report is waiting for (for the employee)."""
     if report.status != S.PENDING_APPROVAL:
         return []
-    approver, _ = responsible_approver(report)
-    if approver is None:
+    chart = chart or get_chart()
+    approver_id, _ = chart.responsible_approver(report.employee_id)
+    if approver_id is None:
         return ["Finance"]
-    return [display_name(u) for u in approval_recipients(report)]
+    return [chart.name(u) for u in approval_recipients(report, chart)]
 
 
 def reports_awaiting(user):
@@ -123,12 +108,13 @@ def reports_awaiting(user):
         return qs.none()
     if user.has_perm("expenses.approve_any_expensereport"):
         return qs
+    chart = get_chart()
     # Only reports below the user, or below someone who delegated to them, can qualify.
-    scope = set(subordinate_employee_ids(user))
-    for delegation in active_delegations(delegate=user):
-        scope |= subordinate_employee_ids(delegation.delegator)
-    candidates = qs.filter(employee_id__in=scope).select_related("employee__supervisor__user")
-    return qs.filter(pk__in=[r.pk for r in candidates if can_approve(user, r)])
+    scope = set(chart.subordinates(user.pk))
+    for delegator in chart.delegators.get(user.pk, []):
+        scope |= chart.subordinates(delegator)
+    candidates = qs.filter(employee_id__in=scope).only("pk", "employee_id")
+    return qs.filter(pk__in=[r.pk for r in candidates if can_approve(user, r, chart)])
 
 
 def is_finance(user) -> bool:
@@ -138,27 +124,14 @@ def is_finance(user) -> bool:
 def subordinate_employee_ids(user) -> frozenset:
     """
     IDs of every employee record below the user in the NetSuite supervisor
-    hierarchy: direct reports, their direct reports, and so on.
-
-    The walk starts from all of the user's employee records (one per
-    subsidiary) and follows the `supervisor` field record by record, exactly
-    as NetSuite defines it. Cycles in the data are tolerated. The result is
-    cached on the user object for the rest of the request.
+    hierarchy: direct reports, their direct reports, and so on. The walk starts
+    from all of the user's employee records (one per subsidiary) and follows the
+    `supervisor` field record by record, exactly as NetSuite defines it. Cycles in
+    the data are tolerated.
     """
-    cached = getattr(user, "_subordinate_ids", None)
-    if cached is not None:
-        return cached
-    own = set(Employee.objects.filter(user=user).values_list("id", flat=True)) if user.is_authenticated else set()
-    seen, frontier = set(own), set(own)
-    while frontier:
-        children = set(
-            Employee.objects.filter(supervisor_id__in=frontier).exclude(id__in=seen).values_list("id", flat=True)
-        )
-        seen |= children
-        frontier = children
-    result = frozenset(seen - own)
-    user._subordinate_ids = result
-    return result
+    if not user.is_authenticated:
+        return frozenset()
+    return get_chart().subordinates(user.pk)
 
 
 def team_reports(user):
