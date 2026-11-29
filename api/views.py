@@ -21,7 +21,9 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from expenses import services
-from expenses.models import Currency, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, SyncLog
+from expenses.models import (
+    Currency, ExpenseCategory, ExpenseLine, ExpenseReport, ExpenseTransactionType, IntegrationLog, SyncLog,
+)
 from netsuite.exceptions import NetSuiteError
 from netsuite.sync import pull_reference_data, push_expense_report
 
@@ -129,6 +131,13 @@ class ExchangeRateView(APIView):
             "effective_date": result.effective_date, "source": result.source}).data)
 
 
+@extend_schema(tags=["reference data"], summary="Expense transaction types (NetSuite custom record)")
+class TransactionTypeList(ListAPIView):
+    serializer_class = s.TransactionTypeSerializer
+    queryset = ExpenseTransactionType.objects.filter(is_active=True).order_by("pk")
+    pagination_class = None
+
+
 @extend_schema(tags=["reference data"], summary="Active currencies")
 class CurrencyList(ListAPIView):
     serializer_class = s.CurrencySerializer
@@ -224,6 +233,44 @@ class ExpenseReportViewSet(IdempotencyMixin, viewsets.ModelViewSet):
         run_service(services.reject, report, request.user, ser.validated_data["reason"])
         return self._respond(report)
 
+    @extend_schema(summary="Create the settlement of a paid Cash Advance (pre-filled draft; idempotent)",
+                   request=None, responses={201: s.ExpenseReportSerializer})
+    @action(detail=True, methods=["post"], url_path="create-settlement")
+    def create_settlement(self, request, pk=None):
+        advance = self.get_object()
+        settlement = run_service(services.create_settlement, advance, request.user)
+        return self._respond(settlement, status.HTTP_201_CREATED)
+
+    @extend_schema(methods=["GET"], summary="Download the proof of the returned advance (settlement)",
+                   responses={(200, "application/octet-stream"): OpenApiTypes.BINARY})
+    @extend_schema(methods=["POST"], summary="Upload the proof of the returned advance (settlement draft; "
+                                             "multipart field `file`)",
+                   request={"multipart/form-data": s.ReceiptUploadSerializer}, responses=s.ExpenseReportSerializer)
+    @extend_schema(methods=["DELETE"], summary="Remove the return proof", request=None, responses={204: None})
+    @action(detail=True, methods=["get", "post", "delete"], url_path="return-proof",
+            parser_classes=[MultiPartParser, FormParser, JSONParser])
+    def return_proof(self, request, pk=None):
+        report = self.get_object()
+        if request.method == "GET":
+            if not report.return_proof:
+                raise Http404
+            return FileResponse(report.return_proof.open("rb"), filename=report.return_proof_filename)
+        if not (report.is_settlement and services.can_edit(request.user, report)):
+            raise exceptions.PermissionDenied("Only the author can change the return proof of a settlement draft.")
+        if request.method == "DELETE":
+            report.return_proof.delete(save=False)
+            report.return_proof = ""
+            report.save()
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        ser = s.ReceiptUploadSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        if report.return_proof:
+            report.return_proof.delete(save=False)
+        report.return_proof = ser.validated_data["file"]
+        report.ns_return_proof_file_id = ""
+        report.save()
+        return self._respond(report)
+
     @extend_schema(summary="Audit trail: who changed what and when", responses=s.HistoryEntrySerializer(many=True))
     @action(detail=True, methods=["get"])
     def history(self, request, pk=None):
@@ -273,19 +320,36 @@ class ExpenseLineViewSet(IdempotencyMixin, viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         self._check_editable()
+        if self.get_report().is_settlement:
+            raise exceptions.PermissionDenied("Settlement lines are fixed: lines cannot be added.")
         serializer.validated_data.pop("id", None)
+        if serializer.validated_data.get("amount", 1) <= 0:
+            raise exceptions.ValidationError({"amount": ["Must be greater than zero."]})
         s.fill_exchange_rate(self.get_report(), serializer.validated_data)
         serializer.save(report=self.get_report())
 
     def perform_update(self, serializer):
         self._check_editable()
-        serializer.validated_data.pop("id", None)
-        if serializer.validated_data.get("exchange_rate", 0) is None:
-            serializer.validated_data.pop("exchange_rate")
+        data = serializer.validated_data
+        data.pop("id", None)
+        if data.get("exchange_rate", 0) is None:
+            data.pop("exchange_rate")
+        if self.get_report().is_settlement:
+            line = serializer.instance
+            changed = [k for k, v in data.items() if k != "amount" and getattr(line, k) != v]
+            if changed:
+                raise exceptions.ValidationError(
+                    {k: ["Fixed on settlement lines; only the actual amount can change."] for k in changed})
+            if data.get("amount", 0) < 0:
+                raise exceptions.ValidationError({"amount": ["Cannot be negative."]})
+        elif "amount" in data and data["amount"] <= 0:
+            raise exceptions.ValidationError({"amount": ["Must be greater than zero."]})
         serializer.save()
 
     def perform_destroy(self, line):
         self._check_editable()
+        if self.get_report().is_settlement:
+            raise exceptions.PermissionDenied("Settlement lines are fixed: enter 0 instead of removing a line.")
         line.receipt.delete(save=False)
         line.delete()
 

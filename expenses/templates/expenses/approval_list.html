@@ -25,19 +25,19 @@
 {% endfor %}
 <div class="card overflow-x-auto">
 <table class="table">
-  <thead><tr><th>Reference</th><th>Employee</th><th>Subsidiary</th><th>Date</th><th>Purpose</th><th class="text-right">Total</th><th>Waiting</th><th>Policy</th><th>Your role</th><th></th></tr></thead>
+  <thead><tr><th>Reference</th><th>Employee</th><th>Subsidiary</th><th>Date</th><th>Type</th><th>Purpose</th><th class="text-right">Total</th><th>Waiting</th><th>Policy</th><th>Your role</th><th></th></tr></thead>
   <tbody>
   {% for report in reports %}
   <tr>
     <td class="font-semibold">{{ report.reference }}</td><td>{{ report.employee.name }}</td><td>{{ report.subsidiary|default:report.employee.subsidiary }}</td>
     <td class="whitespace-nowrap">{{ report.tran_date }}</td>
-    <td>{{ report.purpose|truncatechars:50 }}</td><td class="text-right whitespace-nowrap tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</td>
+    <td>{% include "expenses/_type.html" %}</td><td>{{ report.purpose|truncatechars:50 }}</td><td class="text-right whitespace-nowrap tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</td>
     <td class="whitespace-nowrap {% if report.overdue %}font-semibold text-amber-700{% else %}text-slate-500{% endif %}">{{ report.submitted_at|timesince }}{% if report.overdue %} <i class="bi bi-exclamation-circle" title="Waiting longer than {{ reminder_days }} days"></i>{% endif %}</td>
     <td class="whitespace-nowrap">{% if report.policy.warnings %}<span class="badge bg-amber-100 text-amber-800" title="{{ report.policy.warnings|join:' | ' }}"><i class="bi bi-exclamation-triangle mr-1"></i>{{ report.policy.warnings|length }}</span>{% else %}<span class="text-xs text-emerald-700"><i class="bi bi-check-circle"></i> OK</span>{% endif %}</td>
     <td class="text-xs text-slate-600">{{ report.my_role }}</td>
     <td class="text-right"><a href="{% url 'expenses:report_detail' report.pk %}" class="btn btn-sm btn-primary">Review</a></td>
   </tr>
-  {% empty %}<tr><td colspan="10" class="py-8 text-center text-slate-500">Nothing to approve.</td></tr>
+  {% empty %}<tr><td colspan="11" class="py-8 text-center text-slate-500">Nothing to approve.</td></tr>
   {% endfor %}
   </tbody>
 </table>

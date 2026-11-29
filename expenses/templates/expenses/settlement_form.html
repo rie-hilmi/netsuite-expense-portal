@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% load humanize %}
+{% block content %}
+{% include "expenses/_record_header.html" %}
+{% if report.is_returned %}<div class="alert alert-warning"><div><strong>Returned by approver:</strong> {{ report.rejection_reason }}</div></div>{% endif %}
+<form method="post" enctype="multipart/form-data" novalidate>{% csrf_token %}
+  <div class="card card-body mb-5">
+    {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
+    <div class="grid gap-4 md:grid-cols-12">
+      <div class="md:col-span-3 lg:col-span-2"><label class="label">Transaction type</label><input class="input" value="{{ report.transaction_type|default:'Cash Advance' }}" disabled>
+        <label class="mt-1.5 flex items-center gap-1.5 text-xs text-slate-600"><input type="checkbox" class="size-4 rounded border-slate-300" checked disabled> Cash Advance Settlement</label></div>
+      <div class="md:col-span-3 lg:col-span-2"><label class="label">Cash Advance</label>
+        <a class="input block truncate" href="{% url 'expenses:report_detail' advance.pk %}">{{ advance.reference }}</a></div>
+      <div class="md:col-span-3 lg:col-span-2"><label class="label" for="{{ form.tran_date.id_for_label }}">Date <span class="text-red-600">*</span></label>{{ form.tran_date }}{% if form.tran_date.errors %}<div class="field-error">{{ form.tran_date.errors|striptags }}</div>{% endif %}</div>
+      <div class="md:col-span-9 lg:col-span-6"><label class="label" for="{{ form.purpose.id_for_label }}">Purpose <span class="text-red-600">*</span></label>{{ form.purpose }}{% if form.purpose.errors %}<div class="field-error">{{ form.purpose.errors|striptags }}</div>{% endif %}</div>
+    </div>
+    <p class="mt-3 text-xs text-slate-500"><i class="bi bi-lock"></i> Lines come from {{ advance.reference }} and cannot be added or removed. Enter what you actually spent on each (0 if nothing) and attach the receipts.</p>
+  </div>
+
+  {{ formset.management_form }}
+  {% if formset.non_form_errors %}<div class="alert alert-error">{{ formset.non_form_errors }}</div>{% endif %}
+  <div class="mb-5 min-w-0">
+    <span class="sublist-tab">Expenses <span class="font-normal text-slate-500">({{ formset.forms|length }})</span></span>
+    <div class="sublist-body">
+      <div class="sublist-scroll">
+        <table class="sublist-table">
+          <thead><tr>
+            <th class="ln">#</th><th class="w-[110px]">Date</th><th class="w-[150px]">Category</th><th class="min-w-36">Memo</th>
+            <th class="w-[70px]">Currency</th><th class="num w-[110px]">Advance</th><th class="num w-[120px]">Actual <span class="req">*</span></th>
+            <th class="num w-[75px]">Rate</th><th class="num w-[110px]">Actual ({{ report.currency }})</th><th class="w-[165px]">Receipt</th>
+          </tr></thead>
+          <tbody id="lines">
+          {% for line in formset %}{% with l=line.instance %}
+          <tr data-line class="{% if line.errors %}has-error{% endif %}">
+            <td class="ln">{{ line.id }}{{ forloop.counter }}</td>
+            <td class="num text-left">{{ l.expense_date|date:"d M Y" }}</td>
+            <td class="num text-left">{{ l.category }}</td>
+            <td class="num text-left whitespace-normal text-slate-600">{{ l.memo }}</td>
+            <td class="num text-left">{{ l.currency }}</td>
+            <td class="num text-slate-500">{{ l.advance_line.amount|default_if_none:"–"|intcomma }}</td>
+            <td>{{ line.amount }}{% if line.amount.errors %}<div class="cell-err">{{ line.amount.errors|striptags }}</div>{% endif %}</td>
+            <td class="num" data-rate="{{ l.exchange_rate }}">{{ l.exchange_rate|floatformat:"-6" }}</td>
+            <td class="num" data-base>0.00</td>
+            <td class="receipt-cell">
+              <input type="file" name="{{ line.receipt.html_name }}" id="{{ line.receipt.id_for_label }}" accept="image/*,.pdf,.heic,.heif" class="sr-only" data-file>
+              <label for="{{ line.receipt.id_for_label }}" class="sublist-btn attach" title="Attach receipt"><i class="bi bi-paperclip"></i></label>
+              <span class="file-name" data-file-name>{% if l.receipt %}<a href="{% url 'expenses:receipt_download' l.pk %}" target="_blank">{{ l.receipt_filename }}</a>{% else %}<span class="text-slate-400">None</span>{% endif %}</span>
+              {% if line.receipt.errors %}<div class="cell-err">{{ line.receipt.errors|striptags }}</div>{% endif %}
+            </td>
+          </tr>
+          {% endwith %}{% endfor %}
+          </tbody>
+          <tfoot>
+            <tr><td colspan="8" class="text-right">Actual total</td><td class="text-right tabular-nums" id="actual-total">0.00</td><td></td></tr>
+            <tr><td colspan="8" class="text-right">Advance ({{ advance.reference }})</td><td class="text-right tabular-nums" id="advance-total" data-value="{{ advance.total }}">{{ advance.total|intcomma }}</td><td></td></tr>
+            <tr><td colspan="8" class="text-right" id="due-label">Difference</td><td class="text-right tabular-nums" id="due-amount">0.00</td><td></td></tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="card card-body mb-6" id="return-box">
+    <h2 class="mb-1 font-semibold">Returning the unspent advance</h2>
+    <p class="mb-3 text-sm text-slate-600">If you spent less than the advance, transfer the difference back to the company and record it here.</p>
+    <div class="grid gap-4 md:grid-cols-12">
+      <div class="md:col-span-3"><label class="label" for="{{ form.return_payment_date.id_for_label }}">{{ form.return_payment_date.label }}</label>{{ form.return_payment_date }}{% if form.return_payment_date.errors %}<div class="field-error">{{ form.return_payment_date.errors|striptags }}</div>{% endif %}</div>
+      <div class="md:col-span-9"><label class="label" for="{{ form.return_proof.id_for_label }}">{{ form.return_proof.label }}</label>
+        {% if report.return_proof %}<div class="mb-1 text-sm"><a href="{% url 'expenses:return_proof_download' report.pk %}"><i class="bi bi-paperclip"></i> {{ report.return_proof_filename }}</a></div>{% endif %}
+        <input type="file" name="{{ form.return_proof.html_name }}" id="{{ form.return_proof.id_for_label }}" accept="image/*,.pdf,.heic,.heif" class="input">
+        {% if form.return_proof.errors %}<div class="field-error">{{ form.return_proof.errors|striptags }}</div>{% endif %}</div>
+    </div>
+  </div>
+
+  <div class="flex flex-wrap items-center gap-2">
+    <button name="save" class="btn btn-secondary">Save draft</button>
+    <button name="submit" class="btn btn-primary">Save &amp; submit for approval</button>
+    <a href="{% url 'expenses:report_detail' report.pk %}" class="btn btn-link">Cancel</a>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const ccy = "{{ report.currency|default:'' }}";
+  const fmt = (n) => n.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const advance = parseFloat(document.getElementById('advance-total').dataset.value) || 0;
+  function recalc() {
+    let total = 0;
+    document.querySelectorAll('tr[data-line]').forEach((row) => {
+      const amt = parseFloat(row.querySelector('input[name$="-amount"]').value) || 0;
+      const rate = parseFloat(row.querySelector('[data-rate]').dataset.rate) || 0;
+      const base = Math.round(amt * rate * 100) / 100;
+      row.querySelector('[data-base]').textContent = fmt(base);
+      total += base;
+    });
+    const due = Math.round((total - advance) * 100) / 100;
+    document.getElementById('actual-total').textContent = fmt(total);
+    const label = document.getElementById('due-label'), amount = document.getElementById('due-amount');
+    if (due > 0) { label.textContent = 'To be paid to you'; amount.textContent = `${fmt(due)} ${ccy}`; }
+    else if (due < 0) { label.textContent = 'To return to the company'; amount.textContent = `${fmt(-due)} ${ccy}`; }
+    else { label.textContent = 'Nothing to pay either way'; amount.textContent = fmt(0); }
+    document.getElementById('return-box').classList.toggle('hidden', !(due < 0));
+  }
+  document.getElementById('lines').addEventListener('input', recalc);
+  document.getElementById('lines').addEventListener('change', (e) => {
+    if (!e.target.matches('[data-file]')) return;
+    const label = e.target.closest('td').querySelector('[data-file-name]');
+    label.textContent = e.target.files[0]?.name || 'None';
+  });
+  document.getElementById('lines').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+  recalc();
+})();
+</script>
+{% endblock %}

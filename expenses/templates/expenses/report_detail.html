@@ -16,6 +16,11 @@
       <form method="post" action="{% url 'expenses:report_delete' report.pk %}" onsubmit="return confirm('Delete this draft?')">{% csrf_token %}<button class="btn btn-danger" title="Delete draft"><i class="bi bi-trash"></i></button></form>
       {% endif %}
     {% endif %}
+    {% if can_create_settlement %}
+      <form method="post" action="{% url 'expenses:create_settlement' report.pk %}">{% csrf_token %}<button class="btn btn-primary"><i class="bi bi-receipt-cutoff"></i> Create Settlement</button></form>
+    {% elif settlement %}
+      <a href="{% url 'expenses:report_detail' settlement.pk %}" class="btn btn-secondary"><i class="bi bi-arrow-right-circle"></i> Settlement {{ settlement.reference }}</a>
+    {% endif %}
     {% if can_sync_report %}
       <form method="post" action="{% url 'expenses:report_sync' report.pk %}">{% csrf_token %}<button class="btn btn-secondary"><i class="bi bi-cloud-upload"></i> {% if report.sync_status == 'sent' %}Re-send{% else %}Send{% endif %} to NetSuite</button></form>
     {% endif %}
@@ -50,29 +55,53 @@
 {% if report.is_returned %}<div class="alert alert-warning"><div><strong>Returned by approver:</strong> {{ report.rejection_reason }}</div></div>{% endif %}
 {% if report.status == 'approved' and report.sync_status == 'failed' %}<div class="alert alert-error"><div><strong>NetSuite error:</strong> {{ report.last_sync_error }}</div></div>{% endif %}
 
+{% if report.is_cash_advance and report.status == 'paid' %}
+<div class="card card-body mb-4 {% if report.settlement_state == 'settled' %}border-emerald-300{% else %}border-sky-300{% endif %}">
+  <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
+    {% if settlement %}
+      <span>Settlement <a href="{% url 'expenses:report_detail' settlement.pk %}" class="font-semibold">{{ settlement.reference }}</a> · {{ settlement.get_status_display }}
+        · actual {{ settlement.total|intcomma }} {{ report.currency }}
+        {% if settlement.amount_due > 0 %}· {{ settlement.amount_due|intcomma }} to be paid to the employee{% elif settlement.amount_due < 0 %}· {{ settlement.amount_to_return|intcomma }} to be returned{% endif %}</span>
+    {% else %}
+      <span><strong>Not settled yet.</strong> After the trip or task, {% if can_create_settlement %}create the settlement and enter what you actually spent{% else %}the employee creates a settlement with the actual spending{% endif %}.</span>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% if report.is_settlement %}
+<div class="mb-4 grid gap-3 sm:grid-cols-2">
+  <div class="card card-body"><div class="stat-label">Settles Cash Advance</div>
+    <div class="mt-1 text-sm">{% if report.settles %}<a href="{% url 'expenses:report_detail' report.settles.pk %}" class="font-semibold">{{ report.settles.reference }}</a> · advance {{ report.advance_total|intcomma }} {{ report.currency }} · actual {{ report.total|intcomma }} {{ report.currency }}{% endif %}</div></div>
+  <div class="card card-body {% if report.amount_due < 0 %}border-amber-300{% endif %}"><div class="stat-label">{% if report.amount_due > 0 %}To be paid to the employee{% elif report.amount_due < 0 %}To be returned to the company{% else %}Difference{% endif %}</div>
+    <div class="mt-1 text-lg font-semibold tabular-nums">{% if report.amount_due < 0 %}{{ report.amount_to_return|intcomma }}{% else %}{{ report.amount_due|intcomma }}{% endif %} {{ report.currency }}</div>
+    {% if report.amount_due < 0 %}<div class="text-xs text-slate-600">{% if report.return_payment_date %}Returned on {{ report.return_payment_date|date:"DATE_FORMAT" }}{% else %}Return date not entered{% endif %}{% if report.return_proof %} · <a href="{% url 'expenses:return_proof_download' report.pk %}"><i class="bi bi-paperclip"></i> {{ report.return_proof_filename|truncatechars:24 }}</a>{% endif %}</div>{% endif %}</div>
+</div>
+{% endif %}
+
 <div class="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-  <div class="card card-body"><div class="stat-label">Total</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</div></div>
+  <div class="card card-body"><div class="stat-label">{% if report.is_settlement %}Actual total{% elif report.is_cash_advance %}Advance requested{% else %}Total{% endif %}</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</div></div>
   <div class="card card-body"><div class="stat-label">Approval</div>
     <div class="mt-1 text-sm">{% if report.approved_at %}Approved {{ report.approved_at|date:"DATE_FORMAT" }} by {{ report.approved_by|person }}{% if report.approved_on_behalf_of %} <span class="text-slate-500">on behalf of {{ report.approved_on_behalf_of|person }}</span>{% endif %}{% elif report.submitted_at and report.status == 'pending_approval' %}Submitted {{ report.submitted_at|date:"DATE_FORMAT" }}{% if pending_with %}<div class="text-slate-500">Waiting for {{ pending_with|join:", " }}</div>{% endif %}{% else %}–{% endif %}</div></div>
   <div class="card card-body"><div class="stat-label">NetSuite</div>
     <div class="mt-1 text-sm">{% if report.ns_internal_id %}{{ report.ns_tran_id|default:report.ns_internal_id }}{% if report.ns_status %} · {{ report.ns_status }}{% endif %}{% elif report.status == 'approved' %}{{ report.get_sync_status_display }}{% if report.sync_status == 'not_sent' %} – queued{% endif %}{% else %}–{% endif %}</div></div>
   <div class="card card-body"><div class="stat-label">Payment</div>
-    <div class="mt-1 text-sm">{% if report.status == 'paid' %}Paid {{ report.paid_date|date:"DATE_FORMAT" }}{% if report.payment_reference %} · {{ report.payment_reference }}{% endif %}{% elif report.status == 'approved' and report.ns_internal_id %}Awaiting payment{% else %}–{% endif %}</div></div>
+    <div class="mt-1 text-sm">{% if report.status == 'paid' %}Paid {{ report.paid_date|date:"DATE_FORMAT" }}{% if report.payment_reference %} · {{ report.payment_reference }}{% endif %}{% elif report.is_settlement and report.amount_due <= 0 and report.status == 'approved' %}Nothing to pay to the employee{% elif report.status == 'approved' and report.ns_internal_id %}Awaiting payment{% else %}–{% endif %}</div></div>
 </div>
 
 <div class="card mb-4 overflow-x-auto">
 <table class="table">
-  <thead><tr><th>Date</th><th>Category</th><th>Memo</th><th class="text-right">Foreign amount</th><th class="text-right">Rate</th><th class="text-right">Amount ({{ report.currency|default:"base" }})</th><th>Receipt</th></tr></thead>
+  <thead><tr><th>Date</th><th>Category</th><th>Memo</th>{% if report.is_settlement %}<th class="text-right">Advance</th>{% endif %}<th class="text-right">{% if report.is_settlement %}Actual{% else %}Foreign amount{% endif %}</th><th class="text-right">Rate</th><th class="text-right">Amount ({{ report.currency|default:"base" }})</th><th>Receipt</th></tr></thead>
   <tbody>
   {% for line in lines %}
   <tr>
     <td class="whitespace-nowrap">{{ line.expense_date }}</td><td>{{ line.category }}</td><td>{{ line.memo }}</td>
+    {% if report.is_settlement %}<td class="text-right whitespace-nowrap tabular-nums text-slate-500">{{ line.advance_line.amount|default_if_none:"–"|intcomma }} {{ line.currency }}</td>{% endif %}
     <td class="text-right whitespace-nowrap tabular-nums">{{ line.amount|intcomma }} {{ line.currency }}</td>
     <td class="text-right tabular-nums">{{ line.exchange_rate|floatformat:"-6" }}</td>
     <td class="text-right tabular-nums">{{ line.base_amount|intcomma }}</td>
     <td>{% if line.receipt %}<a href="{% url 'expenses:receipt_download' line.pk %}"><i class="bi bi-paperclip"></i> {{ line.receipt_filename|truncatechars:28 }}</a>{% else %}<span class="text-slate-400">–</span>{% endif %}</td>
   </tr>
-  {% empty %}<tr><td colspan="7" class="py-6 text-center text-slate-500">No lines.</td></tr>
+  {% empty %}<tr><td colspan="8" class="py-6 text-center text-slate-500">No lines.</td></tr>
   {% endfor %}
   </tbody>
 </table>

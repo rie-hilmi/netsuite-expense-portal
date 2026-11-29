@@ -174,7 +174,7 @@ def can_delete(user, report: ExpenseReport) -> bool:
 
 def can_sync(user, report: ExpenseReport) -> bool:
     return (user.has_perm("expenses.sync_expensereport") and report.status == S.APPROVED
-            and report.sync_status != ExpenseReport.SyncStatus.DELETED)
+            and report.sync_status not in (ExpenseReport.SyncStatus.DELETED, ExpenseReport.SyncStatus.NOT_NEEDED))
 
 
 def can_reject(user, report: ExpenseReport) -> bool:
@@ -187,7 +187,8 @@ def can_reject(user, report: ExpenseReport) -> bool:
         return False
     if report.status == S.PENDING_APPROVAL:
         return can_approve(user, report)
-    if report.status == S.APPROVED and not report.ns_internal_id:
+    if report.status == S.APPROVED and not report.ns_internal_id \
+            and report.sync_status != ExpenseReport.SyncStatus.NOT_NEEDED:
         return (report.approved_by_id == user.id or bool(approval_role(user, report))
                 or user.has_perm("expenses.approve_any_expensereport"))
     return False
@@ -207,6 +208,10 @@ def submit(report: ExpenseReport, user):
         raise ValidationError("Only Draft reports can be submitted.")
     if not report.lines.exists():
         raise ValidationError("Add at least one expense line before submitting.")
+    if report.is_settlement:
+        _check_settlement_lines(report)
+    elif report.lines.filter(amount__lte=0).exists():
+        raise ValidationError("Every expense line needs an amount greater than zero.")
     from .policy import check
 
     result = check(report)
@@ -368,3 +373,64 @@ def send_approval_reminders(now=None) -> int:
         ExpenseReport.objects.filter(pk=report.pk).update(last_reminded_at=now)
         count += 1
     return count
+
+
+
+# ---------------------------------------------------------------------------
+# Cash Advance settlement
+#
+# A paid Cash Advance is settled by a settlement report: a copy of the advance
+# whose lines are fixed (same category, date, currency and rate) and where the
+# employee only enters the actual amount spent per line (zero allowed). The
+# difference decides who pays whom (ExpenseReport.amount_due).
+# ---------------------------------------------------------------------------
+def can_create_settlement(user, report: ExpenseReport) -> bool:
+    return (report.is_cash_advance and report.status == S.PAID and report.employee.user_id == user.id
+            and getattr(report, "settlement", None) is None)
+
+
+def create_settlement(advance: ExpenseReport, user) -> ExpenseReport:
+    """Create the settlement draft for a paid Cash Advance, pre-filled from it. Idempotent."""
+    from django.db import IntegrityError, transaction
+
+    existing = ExpenseReport.objects.filter(settles=advance).first()
+    if existing is not None:
+        return existing
+    if advance.employee.user_id != user.id:
+        raise PermissionDenied
+    if not advance.is_cash_advance:
+        raise ValidationError("Only a Cash Advance can be settled.")
+    if advance.status != S.PAID:
+        raise ValidationError("A Cash Advance can be settled once it has been paid.")
+    try:
+        with transaction.atomic():
+            settlement = ExpenseReport(
+                employee=advance.employee, transaction_type=advance.transaction_type, is_settlement=True,
+                settles=advance, tran_date=timezone.localdate(),
+                purpose=f"Settlement of {advance.reference}: {advance.purpose}"[:999])
+            settlement.apply_employee_segments()
+            settlement._change_reason = f"Settlement created for {advance.reference}"
+            settlement.save()
+            for line in advance.lines.order_by("expense_date", "id"):
+                settlement.lines.create(
+                    advance_line=line, expense_date=line.expense_date, category_id=line.category_id,
+                    currency_id=line.currency_id, exchange_rate=line.exchange_rate, memo=line.memo,
+                    amount=line.amount)  # starts at the advance amount; the employee enters the actual
+    except IntegrityError:  # created concurrently (e.g. double click)
+        return ExpenseReport.objects.get(settles=advance)
+    return settlement
+
+
+def _check_settlement_lines(report: ExpenseReport):
+    advance = report.settles
+    if advance is None or not advance.is_cash_advance:
+        raise ValidationError("A settlement must refer to a Cash Advance.")
+    if advance.employee_id != report.employee_id:
+        raise ValidationError("A settlement must be for the same employee and subsidiary as its Cash Advance.")
+    expected = set(advance.lines.values_list("pk", flat=True))
+    actual = list(report.lines.values_list("advance_line_id", flat=True))
+    if None in actual or len(actual) != len(set(actual)) or set(actual) != expected:
+        raise ValidationError("A settlement must have exactly the lines of its Cash Advance; "
+                              "lines cannot be added or removed (enter 0 if nothing was spent).")
+    if report.lines.filter(amount__lt=0).exists():
+        raise ValidationError("Actual amounts cannot be negative.")

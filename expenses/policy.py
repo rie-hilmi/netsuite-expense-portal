@@ -82,6 +82,7 @@ def _duplicate_index(reports, lines_by_report):
         expense_date__in={k[1] for k in keys}, category_id__in={k[0] for k in keys}
     ).select_related("report__employee").only(
         "id", "category_id", "expense_date", "amount", "currency_id", "report_id", "report__ns_tran_id",
+        "advance_line_id",
         "report__employee__user_id", "report__employee_id")
     index = {}
     for c in candidates:
@@ -119,13 +120,16 @@ def _check(report: ExpenseReport, ctx: _Context) -> PolicyResult:
 
     # --- lines -------------------------------------------------------------------
     max_age = settings.EXPENSE_MAX_AGE_DAYS
+    # A Cash Advance is a plan (future dates are expected); a settlement keeps the advance's dates.
+    check_dates = not (report.is_cash_advance or report.is_settlement)
     for n, line in enumerate(lines, start=1):
         label = f"Line {n} ({line.category}, {line.expense_date:%d %b %Y})"
-        if line.expense_date > today:
+        if check_dates and line.expense_date > today:
             result.errors.append(f"{label}: the expense date is in the future.")
-        elif max_age and line.expense_date < today - timedelta(days=max_age):
+        elif check_dates and max_age and line.expense_date < today - timedelta(days=max_age):
             result.errors.append(f"{label}: expenses older than {max_age} days cannot be claimed.")
-        if line.category.requires_receipt and not line.receipt:
+        if line.category.requires_receipt and not line.receipt and line.amount > 0 \
+                and not report.is_cash_advance:  # receipts come with the settlement, not the advance
             result.errors.append(f"{label}: a receipt is required.")
 
         limit = ctx.limits.get((line.category_id, base.pk if base else None))
@@ -141,11 +145,24 @@ def _check(report: ExpenseReport, ctx: _Context) -> PolicyResult:
                     f"{label}: exchange rate {line.exchange_rate.normalize():f} differs from NetSuite's "
                     f"{ns.rate.normalize():f} by more than {settings.EXPENSE_RATE_TOLERANCE:.0%}.")
 
+    # --- settlement: returning the unspent advance --------------------------------
+    if report.is_settlement and report.settles_id and report.amount_to_return > 0 \
+            and not (report.return_payment_date and report.return_proof):
+        missing = " and ".join(x for x, ok in (("the payment date", report.return_payment_date),
+                                               ("the transfer proof", report.return_proof)) if not ok)
+        result.warnings.append(
+            f"{_money(report.amount_to_return, base)} of the advance is to be returned, but {missing} "
+            "of the return is missing.")
+
     # --- possible duplicates -----------------------------------------------------
     person = _person_key(report)
     for n, line in enumerate(lines, start=1):
+        if line.amount == 0:
+            continue
         same = [c for c in ctx.duplicates.get(
-            (person, line.category_id, line.expense_date, line.amount, line.currency_id), []) if c.pk != line.pk]
+            (person, line.category_id, line.expense_date, line.amount, line.currency_id), [])
+                if c.pk != line.pk and c.pk != line.advance_line_id          # a settlement copies its advance
+                and not (report.is_cash_advance and c.report_id and c.advance_line_id == line.pk)]
         if same:
             other = min(same, key=lambda c: c.pk)
             where = "this report" if other.report_id == report.pk else other.report.reference

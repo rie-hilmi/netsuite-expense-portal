@@ -23,6 +23,8 @@ SuiteTalk REST Web Services.
   employee records. All of those records link to one portal login. After logging in,
   the person picks which subsidiary to work in, and can switch from the top bar at any
   time. (See [Multi-subsidiary employees](#multi-subsidiary-employees).)
+* **Transaction types:** Reimbursement, Petty Cash and Cash Advance, with **Cash
+  Advance Settlement** (actual vs advance, the difference paid out or returned).
 * **Exchange rates from NetSuite** are filled in for each line's currency and date.
 * **Expense policy checks:** receipts, dates, closed NetSuite periods, category limits,
   rate deviations and possible duplicates.
@@ -190,6 +192,77 @@ NetSuite will book.
   pull is skipped and rates are entered by hand.
 * **Verify in your account:** the SuiteQL query uses the standard `currencyrate`
   fields (`basecurrency`, `transactioncurrency`, `exchangerate`, `effectivedate`).
+
+### Transaction types, Cash Advance and settlement
+Every expense report has a **Transaction Type**:
+
+| Type | Behaviour |
+|---|---|
+| **Reimbursement** (default) | the employee paid; the company pays them back |
+| **Petty Cash** | same flow, recorded as petty cash |
+| **Cash Advance** | money paid to the employee **before** a trip or task; settled afterwards |
+
+The types come from the NetSuite custom record **Expense Transaction Type**
+(`customrecord_exp_txn_type`). Its **Kind** field (`reimbursement`, `petty_cash`,
+`cash_advance`) tells the portal how each type behaves, so names can be changed or
+translated in NetSuite. The type is sent in the custom body field
+`custbody_exp_txn_type`.
+
+**Cash Advance**
+1. The employee enters the expected expenses. Planned **future dates are allowed**, and
+   receipts aren't required yet.
+2. It is approved, posted to NetSuite and **paid** like any report.
+3. Once it is Paid, its author gets a **Create Settlement** button. The advance shows
+   *Not settled*, *Settlement in progress* or *Settled* (when the settlement is
+   approved or paid).
+
+**Cash Advance Settlement**
+* **What it is:** a pre-filled **draft copy** of the advance with type Cash Advance,
+  **Cash Advance Settlement** ticked, and a reference to the advance. The advance
+  references its settlement too. Deleting the draft brings the button back. Each
+  advance has at most one settlement.
+* **Lines are fixed:** each line shows the *Advance* amount, and the employee enters the
+  *Actual* amount (**zero allowed**) and attaches receipts. Lines cannot be added or
+  removed, and category, date, currency and rate cannot change. This is enforced on the
+  web, in the API and on submit.
+* **The difference decides who pays** (`amount_due` = actual − advance):
+  * **Actual higher:** the company pays the employee the difference, through the normal
+    NetSuite payment, which then marks it **Paid**.
+  * **Actual lower:** the employee returns the difference and records the **payment
+    date** and **transfer proof**. If either is missing, the approver gets a warning.
+    Nothing is paid out, so the settlement is complete once **Approved**.
+  * **Equal:** nothing to pay either way.
+* **Posting to NetSuite:** after approval, the settlement is posted as an expense report
+  with the custom fields below. Lines with an actual amount of 0 are left out. If
+  *every* amount is 0, nothing is posted (*Nothing to post*). The return proof is
+  attached through the receipt RESTlet. On the advance's NetSuite record,
+  `custbody_exp_settlement_ref` is set to the new settlement.
+* **API:**
+  * `POST /reports/{id}/create-settlement/` creates the settlement draft;
+  * `PATCH /reports/{id}/lines/{line_id}/ {"amount": …}` updates an actual amount;
+  * `PATCH /reports/{id}/ {"return_payment_date": …}` records the return date;
+  * `POST /reports/{id}/return-proof/` uploads the transfer proof;
+  * `GET /transaction-types/` lists the types.
+
+**NetSuite setup** (definitions in `netsuite_scripts/objects/`; validate with
+`suitecloud project:validate`):
+
+| Object | Purpose |
+|---|---|
+| `customrecord_exp_txn_type` + `custrecord_exp_ett_kind` | the types, with the three records |
+| `custbody_exp_txn_type` (List/Record → the custom record) | transaction type |
+| `custbody_exp_is_settlement` (Check box) | settlement flag |
+| `custbody_exp_ca_ref` (List/Record → Transaction) | on a settlement: its Cash Advance |
+| `custbody_exp_settlement_ref` (List/Record → Transaction) | on a Cash Advance: its settlement |
+| `custbody_exp_advance_amount`, `custbody_exp_amount_due` (Currency) | advance, and actual − advance |
+| `custbody_exp_return_date` (Date) | when the unspent advance was returned |
+
+* **Different field IDs:** if your account uses other IDs, set them in
+  `NETSUITE["FIELDS"]` (`config/settings.py`).
+* **Accounting:** decide with your accountant how a Cash Advance posts (usually expense
+  categories that post to an *employee advances* asset account) and how the returned
+  difference is recorded (for example a deposit). The portal only carries the amounts
+  and references.
 
 ### Who approves
 1. **The direct supervisor** in NetSuite.

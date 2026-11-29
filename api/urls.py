@@ -20,6 +20,7 @@ urlpatterns = [
     path("me/", views.MeView.as_view(), name="me"),
     path("expense-categories/", views.ExpenseCategoryList.as_view(), name="expense-categories"),
     path("currencies/", views.CurrencyList.as_view(), name="currencies"),
+    path("transaction-types/", views.TransactionTypeList.as_view(), name="transaction-types"),
     path("exchange-rates/", views.ExchangeRateView.as_view(), name="exchange-rates"),
     path("integration/refresh-reference-data/", views.RefreshReferenceDataView.as_view(), name="refresh-reference"),
     path("netsuite/expense-report-status/", netsuite_inbound.ExpenseReportStatusFromNetSuite.as_view(),

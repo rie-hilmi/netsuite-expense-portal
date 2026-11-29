@@ -6,8 +6,9 @@
   <div class="card card-body mb-5">
     {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
     <div class="grid gap-4 md:grid-cols-12">
+      {% if form.transaction_type %}<div class="md:col-span-3 lg:col-span-2"><label class="label" for="{{ form.transaction_type.id_for_label }}">Transaction type <span class="text-red-600">*</span></label>{{ form.transaction_type }}{% if form.transaction_type.errors %}<div class="field-error">{{ form.transaction_type.errors|striptags }}</div>{% endif %}</div>{% endif %}
       <div class="md:col-span-3 lg:col-span-2"><label class="label" for="{{ form.tran_date.id_for_label }}">Date <span class="text-red-600">*</span></label>{{ form.tran_date }}{% if form.tran_date.errors %}<div class="field-error">{{ form.tran_date.errors|striptags }}</div>{% endif %}</div>
-      <div class="md:col-span-9 lg:col-span-10"><label class="label" for="{{ form.purpose.id_for_label }}">Purpose <span class="text-red-600">*</span></label>{{ form.purpose }}{% if form.purpose.errors %}<div class="field-error">{{ form.purpose.errors|striptags }}</div>{% endif %}</div>
+      <div class="md:col-span-6 lg:col-span-8"><label class="label" for="{{ form.purpose.id_for_label }}">Purpose <span class="text-red-600">*</span></label>{{ form.purpose }}{% if form.purpose.errors %}<div class="field-error">{{ form.purpose.errors|striptags }}</div>{% endif %}</div>
       <div class="md:col-span-3"><label class="label">Subsidiary</label><input class="input" value="{{ report.subsidiary|default:'–' }}" disabled></div>
       <div class="md:col-span-3"><label class="label">Department</label><input class="input" value="{{ report.department|default:'–' }}" disabled></div>
       <div class="md:col-span-3"><label class="label">Class</label><input class="input" value="{{ report.ns_class|default:'–' }}" disabled></div>

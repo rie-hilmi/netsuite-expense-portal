@@ -79,6 +79,24 @@ class ExpenseCategory(NetSuiteRecord):
         verbose_name_plural = "expense categories"
 
 
+class ExpenseTransactionType(NetSuiteRecord):
+    """
+    NetSuite custom record 'Expense Transaction Type' (customrecord_exp_txn_type).
+    `kind` tells the portal how a type behaves, whatever it is called in NetSuite.
+    """
+
+    class Kind(models.TextChoices):
+        REIMBURSEMENT = "reimbursement", "Reimbursement"
+        PETTY_CASH = "petty_cash", "Petty Cash"
+        CASH_ADVANCE = "cash_advance", "Cash Advance"
+
+    kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.REIMBURSEMENT)
+
+    @classmethod
+    def default(cls):
+        return cls.objects.filter(is_active=True, kind=cls.Kind.REIMBURSEMENT).order_by("pk").first()
+
+
 class Employee(NetSuiteRecord):
     """
     A NetSuite employee record, linked to a portal login by email.
@@ -120,9 +138,13 @@ class ExpenseReportQuerySet(models.QuerySet):
         """Everything list pages, the API and policy checks read, loaded in a fixed number of queries."""
         return self.select_related(
             "employee__user", "employee__supervisor", "employee__subsidiary__currency", "subsidiary__currency",
-            "department", "ns_class", "location", "approved_by", "approved_on_behalf_of",
-        ).prefetch_related(models.Prefetch(
-            "lines", queryset=ExpenseLine.objects.select_related("category", "currency").order_by("expense_date", "id")))
+            "department", "ns_class", "location", "approved_by", "approved_on_behalf_of", "transaction_type",
+            "settles", "settlement",
+        ).prefetch_related(
+            models.Prefetch("lines", queryset=ExpenseLine.objects.select_related("category", "currency")
+                            .order_by("expense_date", "id")),
+            "settles__lines",   # a settlement's advance total
+        )
 
 
 class ExpenseReport(models.Model):
@@ -143,6 +165,7 @@ class ExpenseReport(models.Model):
         SENT = "sent", "Posted to NetSuite"
         FAILED = "failed", "Sync failed"
         DELETED = "deleted", "Deleted in NetSuite"   # not re-sent; the approver rejects it
+        NOT_NEEDED = "not_needed", "Nothing to post"  # settlement where every actual amount is zero
 
     EDITABLE_STATUSES = {Status.DRAFT}
 
@@ -153,6 +176,20 @@ class ExpenseReport(models.Model):
     department = models.ForeignKey(Department, null=True, blank=True, on_delete=models.PROTECT)
     ns_class = models.ForeignKey(NsClass, null=True, blank=True, on_delete=models.PROTECT, verbose_name="class")
     location = models.ForeignKey(Location, null=True, blank=True, on_delete=models.PROTECT)
+    transaction_type = models.ForeignKey(ExpenseTransactionType, null=True, blank=True, on_delete=models.PROTECT,
+                                         help_text="Reimbursement, Petty Cash or Cash Advance (NetSuite custom record)")
+
+    # Cash Advance settlement: a settlement reports the actual spending of a paid Cash Advance.
+    is_settlement = models.BooleanField("Cash Advance settlement", default=False)
+    settles = models.OneToOneField(
+        "self", null=True, blank=True, on_delete=models.PROTECT, related_name="settlement",
+        verbose_name="Cash Advance", help_text="The Cash Advance this settlement reports on.")
+    return_payment_date = models.DateField(
+        null=True, blank=True, help_text="When the employee returned the unspent advance (actual < advance).")
+    return_proof = models.FileField(upload_to="returns/%Y/%m/", blank=True,
+                                    validators=[FileExtensionValidator(settings.ALLOWED_RECEIPT_EXTENSIONS)],
+                                    help_text="Proof of the transfer returning the unspent advance.")
+    ns_return_proof_file_id = models.CharField(max_length=32, blank=True)
 
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT, db_index=True)
     submitted_at = models.DateTimeField(null=True, blank=True)
@@ -243,6 +280,53 @@ class ExpenseReport(models.Model):
         sub = self.subsidiary or self.employee.subsidiary
         return sub.currency if sub else None
 
+    # --- transaction type and Cash Advance ------------------------------------
+    @property
+    def kind(self) -> str:
+        return self.transaction_type.kind if self.transaction_type_id else ExpenseTransactionType.Kind.REIMBURSEMENT
+
+    @property
+    def type_label(self) -> str:
+        label = self.transaction_type.name if self.transaction_type_id else "Reimbursement"
+        return f"{label} Settlement" if self.is_settlement else label
+
+    @property
+    def is_cash_advance(self) -> bool:
+        """The advance itself (not its settlement)."""
+        return self.kind == ExpenseTransactionType.Kind.CASH_ADVANCE and not self.is_settlement
+
+    @property
+    def advance_total(self) -> Decimal:
+        return self.settles.total if self.is_settlement and self.settles_id else Decimal("0.00")
+
+    @property
+    def amount_due(self) -> Decimal:
+        """
+        What the company owes the employee. For a settlement: actual - advance;
+        negative means the employee returns that much to the company.
+        """
+        return self.total - self.advance_total if self.is_settlement else self.total
+
+    @property
+    def amount_to_return(self) -> Decimal:
+        return -self.amount_due if self.is_settlement and self.amount_due < 0 else Decimal("0.00")
+
+    @property
+    def settlement_state(self) -> str:
+        """For a Cash Advance: 'awaiting_payment', 'not_settled', 'in_progress' or 'settled'."""
+        if not self.is_cash_advance:
+            return ""
+        settlement = getattr(self, "settlement", None)
+        if settlement is None:
+            return "not_settled" if self.status == self.Status.PAID else "awaiting_payment"
+        if settlement.status in (self.Status.APPROVED, self.Status.PAID):
+            return "settled"
+        return "in_progress"
+
+    @property
+    def return_proof_filename(self) -> str:
+        return self.return_proof.name.rsplit("/", 1)[-1] if self.return_proof else ""
+
 
 def receipt_upload_to(instance, filename):
     return f"receipts/{instance.report.external_id}/{uuid.uuid4().hex[:8]}_{filename}"
@@ -253,7 +337,8 @@ class ExpenseLine(models.Model):
     expense_date = models.DateField(default=timezone.localdate)
     category = models.ForeignKey(ExpenseCategory, on_delete=models.PROTECT)
     amount = models.DecimalField(
-        "amount (foreign)", max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))]
+        # 0 is allowed only on settlement lines (actual spending of zero); forms and the API enforce > 0 elsewhere
+        "amount (foreign)", max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0"))]
     )
     currency = models.ForeignKey(Currency, on_delete=models.PROTECT)
     exchange_rate = models.DecimalField(
@@ -268,6 +353,9 @@ class ExpenseLine(models.Model):
         validators=[FileExtensionValidator(settings.ALLOWED_RECEIPT_EXTENSIONS)],
     )
     ns_receipt_file_id = models.CharField(max_length=32, blank=True)
+    advance_line = models.OneToOneField(
+        "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="settlement_line",
+        help_text="On a settlement: the Cash Advance line this line reports the actual spending for.")
 
     history = audit_trail()
 

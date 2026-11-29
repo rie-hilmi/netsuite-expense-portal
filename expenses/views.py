@@ -107,6 +107,8 @@ def report_edit(request, pk=None):
     else:
         report = ExpenseReport(employee=emp)
     report.apply_employee_segments()
+    if report.is_settlement:
+        return _settlement_edit(request, report)
 
     form = ExpenseReportForm(request.POST or None, instance=report)
     formset = ExpenseLineFormSet(
@@ -134,6 +136,56 @@ def report_edit(request, pk=None):
     return render(request, "expenses/report_form.html", {"form": form, "formset": formset, "report": report})
 
 
+def _settlement_edit(request, report):
+    """Settlement of a Cash Advance: fixed lines, only actual amounts, receipts and return details change."""
+    from .forms import SettlementForm, SettlementLineFormSet
+
+    form = SettlementForm(request.POST or None, request.FILES or None, instance=report)
+    formset = SettlementLineFormSet(request.POST or None, request.FILES or None, instance=report)
+    if request.method == "POST" and form.is_valid() and formset.is_valid():
+        with transaction.atomic():
+            report = form.save(commit=False)
+            report.apply_employee_segments()
+            report.save()
+            formset.save()
+        if "submit" in request.POST:
+            try:
+                services.submit(report, request.user)
+                messages.success(request, f"{report.reference} submitted for approval.")
+            except ValidationError as exc:
+                messages.error(request, _error_text(exc))
+                return redirect("expenses:report_edit", pk=report.pk)
+        else:
+            messages.success(request, f"{report.reference} saved as draft.")
+        return redirect("expenses:report_detail", pk=report.pk)
+    return render(request, "expenses/settlement_form.html", {
+        "form": form, "formset": formset, "report": report, "advance": report.settles})
+
+
+@login_required
+@require_POST
+def create_settlement(request, pk):
+    advance = get_object_or_404(ExpenseReport, pk=pk, employee__user=request.user)
+    try:
+        settlement = services.create_settlement(advance, request.user)
+    except ValidationError as exc:
+        messages.error(request, _error_text(exc))
+        return redirect("expenses:report_detail", pk=pk)
+    if request.employee is None or request.employee.pk != settlement.employee_id:
+        set_active_employee(request, settlement.employee)  # the advance's subsidiary
+    messages.info(request, "Enter what you actually spent on each line (0 if nothing). "
+                           "Lines cannot be added or removed.")
+    return redirect("expenses:report_edit", pk=settlement.pk)
+
+
+@login_required
+def return_proof_download(request, pk):
+    report = get_object_or_404(services.visible_reports(request.user), pk=pk)
+    if not report.return_proof:
+        raise Http404
+    return FileResponse(report.return_proof.open("rb"), filename=report.return_proof_filename)
+
+
 @login_required
 def report_detail(request, pk):
     report = get_object_or_404(
@@ -145,7 +197,7 @@ def report_detail(request, pk):
         "report": report,
         "is_own_active": is_own and is_active,
         "is_own_other_subsidiary": is_own and not is_active,
-        "lines": report.lines.select_related("category", "currency"),
+        "lines": report.lines.select_related("category", "currency", "advance_line"),
         "can_approve": report.status == ExpenseReport.Status.PENDING_APPROVAL
                        and services.can_approve(request.user, report),
         "my_role": services.approval_role(request.user, report)
@@ -161,6 +213,8 @@ def report_detail(request, pk):
         "can_sync": request.user.has_perm("expenses.sync_expensereport"),
         "integration_logs": report.integration_logs.all()[:25],
         "reject_form": RejectForm(),
+        "can_create_settlement": services.can_create_settlement(request.user, report),
+        "settlement": getattr(report, "settlement", None) if report.is_cash_advance else None,
     })
 
 

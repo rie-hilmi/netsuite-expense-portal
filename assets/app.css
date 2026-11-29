@@ -76,6 +76,9 @@
   .ns-status-approved { @apply border-sky-300 bg-sky-50 text-sky-800; }
   .ns-status-paid { @apply border-emerald-300 bg-emerald-50 text-emerald-800; }
   .ns-status-returned { @apply border-red-300 bg-red-50 text-red-700; }
+  .ns-status-ca-not_settled { @apply border-amber-300 bg-amber-50 text-amber-800; }
+  .ns-status-ca-in_progress { @apply border-sky-300 bg-sky-50 text-sky-800; }
+  .ns-status-ca-settled { @apply border-emerald-300 bg-emerald-50 text-emerald-800; }
   .badge-muted { @apply bg-slate-700 text-slate-200; }
 
   /* Alerts (Django message tags: debug, info, success, warning, error) */

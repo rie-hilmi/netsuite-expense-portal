@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Expense Portal: transaction types. Validate with: suitecloud project:validate
+     After deploying, create three records (or keep the instances below):
+       Reimbursement (kind: reimbursement), Petty Cash (petty_cash), Cash Advance (cash_advance).
+     The portal decides behaviour from "kind", so the names can be changed or translated. -->
+<customrecordtype scriptid="customrecord_exp_txn_type">
+  <accesstype>CUSTRECORDENTRYPERM</accesstype>
+  <allowattachments>F</allowattachments>
+  <allowinlineediting>F</allowinlineediting>
+  <allowquickadd>F</allowquickadd>
+  <description>Expense report transaction types used by the Expense Portal.</description>
+  <enablenumbering>F</enablenumbering>
+  <includename>T</includename>
+  <isinactive>F</isinactive>
+  <isordered>F</isordered>
+  <recordname>Expense Transaction Type</recordname>
+  <showcreationdate>F</showcreationdate>
+  <shownotes>F</shownotes>
+  <customrecordcustomfields>
+    <customrecordcustomfield scriptid="custrecord_exp_ett_kind">
+      <fieldtype>TEXT</fieldtype>
+      <label>Kind</label>
+      <description>reimbursement, petty_cash or cash_advance – tells the Expense Portal how the type behaves.</description>
+      <displaytype>NORMAL</displaytype>
+      <ismandatory>T</ismandatory>
+      <showinlist>T</showinlist>
+      <storevalue>T</storevalue>
+    </customrecordcustomfield>
+  </customrecordcustomfields>
+  <instances>
+    <instance scriptid="val_exp_ett_reimbursement">
+      <name>Reimbursement</name>
+      <custrecord_exp_ett_kind>reimbursement</custrecord_exp_ett_kind>
+    </instance>
+    <instance scriptid="val_exp_ett_petty_cash">
+      <name>Petty Cash</name>
+      <custrecord_exp_ett_kind>petty_cash</custrecord_exp_ett_kind>
+    </instance>
+    <instance scriptid="val_exp_ett_cash_advance">
+      <name>Cash Advance</name>
+      <custrecord_exp_ett_kind>cash_advance</custrecord_exp_ett_kind>
+    </instance>
+  </instances>
+</customrecordtype>

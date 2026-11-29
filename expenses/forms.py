@@ -2,7 +2,9 @@ from django import forms
 from django.conf import settings
 from django.forms import inlineformset_factory
 
-from .models import ApprovalDelegation, Currency, ExpenseCategory, ExpenseLine, ExpenseReport
+from .models import (
+    ApprovalDelegation, Currency, ExpenseCategory, ExpenseLine, ExpenseReport, ExpenseTransactionType,
+)
 
 
 class StyledFieldsMixin:
@@ -26,7 +28,7 @@ def _active(model):
 class ExpenseReportForm(StyledFieldsMixin, forms.ModelForm):
     class Meta:
         model = ExpenseReport
-        fields = ["tran_date", "purpose"]
+        fields = ["transaction_type", "tran_date", "purpose"]
         widgets = {
             "tran_date": forms.DateInput(attrs={"type": "date"}),
             "purpose": forms.TextInput(attrs={"placeholder": "e.g. Customer visit Jakarta, 3–5 Nov"}),
@@ -34,7 +36,21 @@ class ExpenseReportForm(StyledFieldsMixin, forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        types = _active(ExpenseTransactionType).order_by("pk")
+        if types.exists():
+            field = self.fields["transaction_type"]
+            field.queryset = types
+            field.required = False   # missing -> Reimbursement (see clean_transaction_type)
+            field.empty_label = None
+            if not self.instance.transaction_type_id:
+                default = ExpenseTransactionType.default()
+                field.initial = default.pk if default else None
+        else:  # NetSuite has no transaction types (custom record not set up yet)
+            del self.fields["transaction_type"]
         self._style()
+
+    def clean_transaction_type(self):
+        return self.cleaned_data.get("transaction_type") or ExpenseTransactionType.default()
 
 
 class ExpenseLineForm(StyledFieldsMixin, forms.ModelForm):
@@ -58,15 +74,90 @@ class ExpenseLineForm(StyledFieldsMixin, forms.ModelForm):
             self.initial["exchange_rate"] = format(self.instance.exchange_rate.normalize(), "f")
         self._style()
 
+    def clean_amount(self):
+        amount = self.cleaned_data.get("amount")
+        if amount is not None and amount <= 0:
+            raise forms.ValidationError("Enter an amount greater than zero.")
+        return amount
+
     def clean_receipt(self):
-        from django.core.files.uploadedfile import UploadedFile
+        return _clean_upload(self.cleaned_data.get("receipt"))
 
-        from .receipts import process_receipt
 
-        receipt = self.cleaned_data.get("receipt")
-        if isinstance(receipt, UploadedFile):  # a new upload (not the file already stored)
-            return process_receipt(receipt)
-        return receipt
+def _clean_upload(value):
+    from django.core.files.uploadedfile import UploadedFile
+
+    from .receipts import process_receipt
+
+    if isinstance(value, UploadedFile):  # a new upload (not the file already stored)
+        return process_receipt(value)
+    return value
+
+
+class SettlementForm(StyledFieldsMixin, forms.ModelForm):
+    """Header of a Cash Advance settlement: the type and the advance are fixed."""
+
+    class Meta:
+        model = ExpenseReport
+        fields = ["tran_date", "purpose", "return_payment_date", "return_proof"]
+        widgets = {
+            "tran_date": forms.DateInput(attrs={"type": "date"}),
+            "return_payment_date": forms.DateInput(attrs={"type": "date"}),
+            "return_proof": forms.ClearableFileInput(attrs={"accept": "image/*,.pdf,.heic,.heif"}),
+        }
+        labels = {"return_payment_date": "Payment date of the return", "return_proof": "Transfer proof"}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._style()
+
+    def clean_return_proof(self):
+        return _clean_upload(self.cleaned_data.get("return_proof"))
+
+
+class SettlementLineForm(StyledFieldsMixin, forms.ModelForm):
+    """A settlement line: only the actual amount (zero allowed) and the receipt can change."""
+
+    class Meta:
+        model = ExpenseLine
+        fields = ["amount", "receipt"]
+        widgets = {"amount": forms.NumberInput(attrs={"step": "0.01", "min": "0"})}
+        labels = {"amount": "Actual amount"}
+
+    def __init__(self, *args, **kwargs):
+        kwargs.pop("default_currency", None)
+        super().__init__(*args, **kwargs)
+        self._style()
+
+    def clean_amount(self):
+        amount = self.cleaned_data.get("amount")
+        if amount is not None and amount < 0:
+            raise forms.ValidationError("The actual amount cannot be negative.")
+        return amount
+
+    def clean_receipt(self):
+        return _clean_upload(self.cleaned_data.get("receipt"))
+
+
+class _FixedLinesFormSet(forms.BaseInlineFormSet):
+    """Only edits the lines that exist; ignores any attempt to add or delete lines."""
+
+    def get_queryset(self):
+        return super().get_queryset().select_related("category", "currency", "advance_line").order_by(
+            "expense_date", "id")
+
+    def total_form_count(self):
+        # Never more forms than existing lines, whatever the submitted management form claims.
+        return min(super().total_form_count(), len(self.get_queryset()))
+
+    def initial_form_count(self):
+        return min(super().initial_form_count(), len(self.get_queryset()))
+
+
+SettlementLineFormSet = inlineformset_factory(
+    ExpenseReport, ExpenseLine, form=SettlementLineForm, formset=_FixedLinesFormSet,
+    extra=0, can_delete=False, max_num=0, validate_max=False,
+)
 
 
 ExpenseLineFormSet = inlineformset_factory(

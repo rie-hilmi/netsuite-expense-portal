@@ -9,7 +9,7 @@ from rest_framework import serializers
 
 from expenses import services
 from expenses.models import (
-    ApprovalDelegation, Currency, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, SyncLog,
+    ApprovalDelegation, Currency, ExpenseTransactionType, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, SyncLog,
 )
 
 
@@ -28,6 +28,12 @@ class CurrencySerializer(serializers.ModelSerializer):
     class Meta:
         model = Currency
         fields = ["id", "ns_id", "symbol", "name"]
+
+
+class TransactionTypeSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ExpenseTransactionType
+        fields = ["id", "ns_id", "name", "kind"]
 
 
 class ExpenseCategorySerializer(serializers.ModelSerializer):
@@ -125,11 +131,14 @@ class ExpenseLineSerializer(serializers.ModelSerializer):
         max_digits=18, decimal_places=8, required=False, allow_null=True, min_value=Decimal("0.00000001"),
         help_text="Omit to use NetSuite's rate for the currency and expense date (1 for the subsidiary currency).")
     receipt = serializers.SerializerMethodField()
+    advance_amount = serializers.DecimalField(source="advance_line.amount", max_digits=14, decimal_places=2,
+                                              read_only=True, default=None,
+                                              help_text="Settlement lines: the amount on the Cash Advance")
 
     class Meta:
         model = ExpenseLine
         fields = ["id", "expense_date", "category", "category_name", "memo", "currency", "currency_symbol",
-                  "amount", "exchange_rate", "base_amount", "receipt"]
+                  "amount", "advance_amount", "exchange_rate", "base_amount", "receipt"]
         extra_kwargs = {"memo": {"required": False}}
 
     @extend_schema_field(ReceiptSerializer(allow_null=True))
@@ -151,6 +160,7 @@ class PolicySerializer(serializers.Serializer):
 
 
 class PermissionsSerializer(serializers.Serializer):
+    can_create_settlement = serializers.BooleanField()
     can_reject = serializers.BooleanField()
     can_edit = serializers.BooleanField()
     can_submit = serializers.BooleanField()
@@ -170,6 +180,23 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
     ns_class = RefSerializer(read_only=True, allow_null=True)
     location = RefSerializer(read_only=True, allow_null=True)
     currency = CurrencySerializer(read_only=True, allow_null=True)
+    transaction_type = serializers.PrimaryKeyRelatedField(
+        queryset=ExpenseTransactionType.objects.filter(is_active=True), required=False, allow_null=True,
+        help_text="Reimbursement (default), Petty Cash or Cash Advance; see GET /transaction-types/. "
+                  "Fixed on settlements.")
+    type_label = serializers.CharField(read_only=True)
+    kind = serializers.CharField(read_only=True, help_text="reimbursement, petty_cash or cash_advance")
+    is_settlement = serializers.BooleanField(read_only=True)
+    settles = serializers.PrimaryKeyRelatedField(read_only=True, help_text="Settlement: the Cash Advance it settles")
+    settlement = serializers.SerializerMethodField(help_text="Cash Advance: its settlement report id, if any")
+    settlement_state = serializers.CharField(
+        read_only=True, help_text="Cash Advance: awaiting_payment, not_settled, in_progress or settled")
+    advance_total = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    amount_due = serializers.DecimalField(
+        max_digits=16, decimal_places=2, read_only=True,
+        help_text="Settlement: actual - advance. Positive = paid to the employee; negative = to be returned.")
+    amount_to_return = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    return_proof = serializers.SerializerMethodField()
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     sync_status_display = serializers.CharField(source="get_sync_status_display", read_only=True)
     is_returned = serializers.BooleanField(read_only=True,
@@ -195,7 +222,9 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
     class Meta:
         model = ExpenseReport
         fields = [
-            "id", "reference", "employee", "employee_name", "tran_date", "purpose",
+            "id", "reference", "employee", "employee_name", "transaction_type", "type_label", "kind",
+            "is_settlement", "settles", "settlement", "settlement_state", "advance_total", "amount_due",
+            "amount_to_return", "return_payment_date", "return_proof", "tran_date", "purpose",
             "subsidiary", "department", "ns_class", "location", "currency",
             "status", "status_display", "is_returned", "total", "submitted_at", "pending_with", "my_approval_role",
             "approved_by", "approved_on_behalf_of", "approved_at",
@@ -206,6 +235,7 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
             "lines", "permissions", "policy", "created_at", "updated_at",
         ]
         read_only_fields = ["status", "submitted_at", "approved_at", "rejection_reason", "paid_date",
+                            "is_settlement", "settles",
                             "payment_reference", "sync_status", "ns_internal_id", "ns_tran_id", "ns_status",
                             "ns_deleted_at", "ns_deleted_by",
                             "last_sync_error", "synced_at", "created_at", "updated_at"]
@@ -215,6 +245,20 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if request is not None and request.user.is_authenticated:
             self.fields["employee"].queryset = request.user.employees.filter(is_active=True)
+
+    def get_settlement(self, report) -> int | None:
+        settlement = getattr(report, "settlement", None) if report.is_cash_advance else None
+        return settlement.pk if settlement else None
+
+    @extend_schema_field(ReceiptSerializer(allow_null=True))
+    def get_return_proof(self, report):
+        if not report.return_proof:
+            return None
+        path = reverse("api:report-return-proof", args=[report.pk])
+        request = self.context.get("request")
+        return {"filename": report.return_proof_filename,
+                "url": request.build_absolute_uri(path) if request else path,
+                "netsuite_file_id": report.ns_return_proof_file_id}
 
     @extend_schema_field(PolicySerializer(allow_null=True))
     def get_policy(self, report):
@@ -235,6 +279,7 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
     def get_permissions(self, report):
         user = self.context["request"].user
         return {
+            "can_create_settlement": services.can_create_settlement(user, report),
             "can_edit": services.can_edit(user, report),
             "can_submit": services.can_edit(user, report),
             "can_delete": services.can_delete(user, report),
@@ -245,6 +290,20 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
         }
 
     def validate(self, attrs):
+        instance = self.instance
+        if instance is not None and instance.is_settlement:
+            if "lines" in attrs:
+                raise serializers.ValidationError({"lines": "Settlement lines are fixed. Change actual amounts with "
+                                                            "PATCH /reports/{id}/lines/{line_id}/ {\"amount\": …}."})
+            attrs.pop("transaction_type", None)          # a settlement keeps the advance's type
+        elif "return_payment_date" in attrs:
+            attrs.pop("return_payment_date")              # only meaningful on settlements
+        if instance is None or not instance.is_settlement:
+            for n, line in enumerate(attrs.get("lines") or []):
+                if line.get("amount") is not None and line["amount"] <= 0:
+                    raise serializers.ValidationError({"lines": {n: {"amount": ["Must be greater than zero."]}}})
+            if "transaction_type" in attrs and attrs["transaction_type"] is None:
+                attrs["transaction_type"] = ExpenseTransactionType.default()
         if self.instance is None and "employee" not in attrs:
             choices = list(self.fields["employee"].queryset[:2])
             if len(choices) != 1:
@@ -270,6 +329,7 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def create(self, validated_data):
         lines = validated_data.pop("lines", [])
+        validated_data.setdefault("transaction_type", ExpenseTransactionType.default())
         report = ExpenseReport(**validated_data)
         report.apply_employee_segments()
         report.save()

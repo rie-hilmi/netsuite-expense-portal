@@ -15,7 +15,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from expenses.models import (
-    AccountingPeriod, Currency, CurrencyRate, Department, Employee, ExpenseCategory, ExpenseReport, Location, NsClass, Subsidiary,
+    AccountingPeriod, Currency, ExpenseTransactionType, CurrencyRate, Department, Employee, ExpenseCategory, ExpenseReport, Location, NsClass, Subsidiary,
     SyncLog,
 )
 
@@ -108,6 +108,14 @@ def pull_reference_data(client=None, stdout=None) -> dict:
         except NetSuiteError as exc:
             log(f"Skipping currency rates ({exc}).")
             rates = None
+        cfg = settings.NETSUITE
+        try:  # custom record 'Expense Transaction Type'
+            types = _fetch(client, "transaction types",
+                           f"SELECT id, name, isinactive, {cfg['TXN_TYPE_KIND_FIELD']} AS kind "
+                           f"FROM {cfg['TXN_TYPE_RECORD']}")
+        except NetSuiteError as exc:
+            log(f"Skipping transaction types ({exc}).")
+            types = None
         try:
             periods = _fetch(client, "accounting periods", PERIOD_QUERY.format(since=since.isoformat()))
         except NetSuiteError as exc:
@@ -144,6 +152,15 @@ def pull_reference_data(client=None, stdout=None) -> dict:
         counts["employees"] = len(employees)
         if rates is not None:
             counts["currency rates"] = _store_rates(rates)
+        if types is not None:
+            kinds = {k.value for k in ExpenseTransactionType.Kind}
+            for row in types:
+                kind = str(row.get("kind") or row.get(settings.NETSUITE["TXN_TYPE_KIND_FIELD"]) or "").strip().lower()
+                if kind not in kinds:  # fall back to the name, e.g. "Cash Advance" -> cash_advance
+                    kind = str(row.get("name") or "").strip().lower().replace(" ", "_")
+                _upsert(ExpenseTransactionType, row,
+                        kind=kind if kind in kinds else ExpenseTransactionType.Kind.REIMBURSEMENT)
+            counts["transaction types"] = len(types)
         if periods is not None:
             for row in periods:
                 _upsert(AccountingPeriod, {**row, "name": row.get("periodname") or "", "isinactive": "F"},
@@ -222,7 +239,23 @@ def build_expense_report_payload(report: ExpenseReport) -> dict:
     if settings.NETSUITE["MARK_SUPERVISOR_APPROVED"]:
         body["supervisorApproval"] = True
 
+    # Transaction type and Cash Advance (custom body fields, see NETSUITE["FIELDS"])
+    f = settings.NETSUITE["FIELDS"]
+    if report.transaction_type_id:
+        body[f["transaction_type"]] = _ref(report.transaction_type)
+    body[f["is_settlement"]] = report.is_settlement
+    if report.is_settlement and report.settles_id:
+        advance = report.settles
+        if advance.ns_internal_id:
+            body[f["cash_advance"]] = {"id": advance.ns_internal_id}
+        body[f["advance_amount"]] = _money(report.advance_total)
+        body[f["amount_due"]] = _money(report.amount_due)   # negative: the employee returns the difference
+        if report.return_payment_date:
+            body[f["return_payment_date"]] = report.return_payment_date.isoformat()
+
     for line in report.lines.select_related("category", "currency"):
+        if report.is_settlement and line.amount == 0:
+            continue  # nothing was spent on this planned expense
         item = {
             "expenseDate": line.expense_date.isoformat(),
             "category": _ref(line.category),
@@ -264,7 +297,34 @@ def _upload_receipts(client, report: ExpenseReport):
         line._change_reason = "Receipt uploaded to NetSuite"
         line.save(update_fields=["ns_receipt_file_id"])
         uploaded += 1
+    if report.return_proof and not report.ns_return_proof_file_id:  # settlement: proof of the returned advance
+        with report.return_proof.open("rb") as fh:
+            contents = base64.b64encode(fh.read()).decode()
+        with activity("Upload advance return proof", record_type="expense report", record_id=report.pk,
+                      ns_record_id=report.ns_internal_id, report=report):
+            result = client.call_restlet(cfg["RECEIPT_RESTLET_SCRIPT_ID"], cfg["RECEIPT_RESTLET_DEPLOY_ID"], {
+                "expenseReportId": report.ns_internal_id,
+                "fileName": f"{report.reference}_return_{report.return_proof_filename}",
+                "contents": contents,
+            })
+        ExpenseReport.objects.filter(pk=report.pk).update(ns_return_proof_file_id=str(result.get("fileId", "")))
+        uploaded += 1
     return uploaded
+
+
+def _link_settlement_on_advance(client, settlement: ExpenseReport):
+    """Point the Cash Advance in NetSuite to its settlement. A failure is logged, not fatal."""
+    advance = settlement.settles
+    if not (advance and advance.ns_internal_id and settlement.ns_internal_id):
+        return
+    field = settings.NETSUITE["FIELDS"]["settlement"]
+    try:
+        with activity("Link settlement on cash advance", record_type="expense report", record_id=advance.pk,
+                      ns_record_id=advance.ns_internal_id, report=advance):
+            client.patch_record("expenseReport", advance.ns_internal_id, {field: {"id": settlement.ns_internal_id}})
+    except NetSuiteError as exc:
+        SyncLog.objects.create(kind=SyncLog.Kind.PUSH_REPORT, report=settlement, success=False,
+                               message=f"Settlement posted, but linking it on {advance.reference} failed: {exc}")
 
 
 # Fields a push writes. Saving only these means a status change made meanwhile is kept.
@@ -282,6 +342,15 @@ def push_expense_report(report: ExpenseReport, client=None) -> ExpenseReport:
                          "Reject the report so the employee can correct it; it is re-created after approval.")
 
     client = client or get_client()
+    if report.is_settlement and not report.lines.exclude(amount=0).exists():
+        # Every actual amount is zero: the whole advance is returned; NetSuite gets no expense report.
+        report.sync_status = ExpenseReport.SyncStatus.NOT_NEEDED
+        report.last_sync_error = ""
+        report._change_reason = "Nothing to post: no actual spending, the full advance is returned"
+        report.save(update_fields=PUSH_FIELDS)
+        SyncLog.objects.create(kind=SyncLog.Kind.PUSH_REPORT, report=report, success=True,
+                               message="Nothing posted: all actual amounts are zero")
+        return report
     payload = build_expense_report_payload(report)
     report.sync_attempts += 1
     try:
@@ -304,6 +373,8 @@ def push_expense_report(report: ExpenseReport, client=None) -> ExpenseReport:
         report._change_reason = f"Posted to NetSuite as {report.ns_tran_id or internal_id}"
         report.save(update_fields=PUSH_FIELDS)
         n_files = _upload_receipts(client, report)
+        if report.is_settlement:
+            _link_settlement_on_advance(client, report)
         msg = f"Posted as {report.ns_tran_id or internal_id} (internal ID {internal_id}); {n_files} receipt(s) uploaded"
         SyncLog.objects.create(
             kind=SyncLog.Kind.PUSH_REPORT, report=report, success=True, message=msg, request_payload=payload

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Expense Portal. Validate with: suitecloud project:validate -->
+<transactionbodycustomfield scriptid="custbody_exp_amount_due">
+  <label>Settlement Amount Due</label>
+  <description>Actual minus advance. Positive: paid to the employee. Negative: returned by the employee.</description>
+  <fieldtype>CURRENCY</fieldtype>
+  <bodyexpensereport>T</bodyexpensereport>
+  <displaytype>NORMAL</displaytype>
+  <ismandatory>F</ismandatory>
+  <storevalue>T</storevalue>
+  <showinlist>T</showinlist>
+  <isparent>F</isparent>
+</transactionbodycustomfield>

@@ -110,6 +110,11 @@ class NetSuiteClient:
             raise NetSuiteError(f"NetSuite did not return an internal ID for {record_type} {external_id}.")
         return internal_id
 
+    def patch_record(self, record_type: str, record_id: str, body: dict):
+        """Update some fields of an existing record."""
+        url = f"{self.rest_base}/record/v1/{record_type}/{quote(str(record_id), safe=':')}"
+        self._request("PATCH", url, json=body)
+
     def get_record(self, record_type: str, record_id: str, fields=None):
         url = f"{self.rest_base}/record/v1/{record_type}/{quote(str(record_id), safe=':')}"
         params = {"fields": ",".join(fields)} if fields else None
@@ -144,6 +149,11 @@ class MockNetSuiteClient:
              "effectivedate": "2026-01-01"},
             {"id": "505", "basecurrency": "3", "transactioncurrency": "2", "exchangerate": "17310",
              "effectivedate": "2026-01-01"},
+        ],
+        "customrecord_exp_txn_type": [
+            {"id": "1", "name": "Reimbursement", "custrecord_exp_ett_kind": "reimbursement", "isinactive": "F"},
+            {"id": "2", "name": "Petty Cash", "custrecord_exp_ett_kind": "petty_cash", "isinactive": "F"},
+            {"id": "3", "name": "Cash Advance", "custrecord_exp_ett_kind": "cash_advance", "isinactive": "F"},
         ],
         "accountingperiod": [
             {"id": "301", "periodname": "Sep 2026", "startdate": "2026-09-01", "enddate": "2026-09-30",
@@ -236,6 +246,15 @@ class MockNetSuiteClient:
                           {k: rec[k] for k in (fields or ["id"]) if k in rec}, ns_record_id=rec["id"])
                 return rec
         raise NetSuiteError("Record not found", status_code=404)
+
+    def patch_record(self, record_type, record_id, body):
+        for rec in self.records.values():
+            if rec["id"] == str(record_id):
+                rec.update(body)
+                break
+        else:
+            raise NetSuiteError("Record not found", status_code=404)
+        self._log("PATCH", f"{self.BASE}/record/v1/{record_type}/{record_id}", body, None, ns_record_id=str(record_id))
 
     def call_restlet(self, script_id, deploy_id, payload):
         file_id = str(next(self._ids))

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Expense Portal. Validate with: suitecloud project:validate -->
+<transactionbodycustomfield scriptid="custbody_exp_settlement_ref">
+  <label>Settlement</label>
+  <description>On a Cash Advance: the expense report that settles it.</description>
+  <fieldtype>SELECT</fieldtype>
+  <selectrecordtype>-30</selectrecordtype>
+  <bodyexpensereport>T</bodyexpensereport>
+  <displaytype>NORMAL</displaytype>
+  <ismandatory>F</ismandatory>
+  <storevalue>T</storevalue>
+  <showinlist>T</showinlist>
+  <isparent>F</isparent>
+</transactionbodycustomfield>

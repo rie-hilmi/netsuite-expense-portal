@@ -217,6 +217,19 @@ NETSUITE = {
     # payment status to /api/v1/netsuite/expense-report-status/. Blank = endpoint disabled.
     # Generate with: python -c "import secrets; print(secrets.token_urlsafe(48))"
     "INBOUND_TOKEN": os.environ.get("NETSUITE_INBOUND_TOKEN", ""),
+    # NetSuite custom record / custom body fields used for transaction types and Cash Advance
+    # (see netsuite_scripts/objects). Change here if your account uses other script IDs.
+    "TXN_TYPE_RECORD": os.environ.get("NETSUITE_TXN_TYPE_RECORD", "customrecord_exp_txn_type"),
+    "TXN_TYPE_KIND_FIELD": os.environ.get("NETSUITE_TXN_TYPE_KIND_FIELD", "custrecord_exp_ett_kind"),
+    "FIELDS": {
+        "transaction_type": "custbody_exp_txn_type",
+        "is_settlement": "custbody_exp_is_settlement",
+        "cash_advance": "custbody_exp_ca_ref",           # on a settlement: the Cash Advance
+        "settlement": "custbody_exp_settlement_ref",     # on a Cash Advance: its settlement
+        "advance_amount": "custbody_exp_advance_amount",
+        "amount_due": "custbody_exp_amount_due",         # negative = employee returns the difference
+        "return_payment_date": "custbody_exp_return_date",
+    },
     # Stop retrying a report after this many failed pushes (Finance can still re-send manually).
     "MAX_PUSH_ATTEMPTS": int(os.environ.get("NETSUITE_MAX_PUSH_ATTEMPTS", "5")),
 }
