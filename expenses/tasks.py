@@ -3,7 +3,7 @@ Background jobs. Enqueue with `enqueue("expenses.tasks.<name>", *args)`.
 
 Jobs take IDs, not model instances, so they always work on fresh data and
 are safe to run late or twice. A job queued during a request runs for the same
-company (tenants.jobs.run_in_tenant); scheduled jobs run once per company
+account (tenants.jobs.run_in_tenant); scheduled jobs run once per account
 (@per_tenant).
 """
 import logging
@@ -69,7 +69,7 @@ def purge_integration_logs():
     from expenses.models import IdempotencyKey
 
     cutoff = timezone.now() - timedelta(days=settings.INTEGRATION_LOG_RETENTION_DAYS)
-    deleted = IntegrationLog.all_tenants.filter(created_at__lt=cutoff).delete()[0]   # every company
+    deleted = IntegrationLog.all_tenants.filter(created_at__lt=cutoff).delete()[0]   # every account
     expired = timezone.now() - timedelta(hours=settings.IDEMPOTENCY_KEY_TTL_HOURS)
     IdempotencyKey.objects.filter(created_at__lt=expired).delete()
     return deleted

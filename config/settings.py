@@ -67,7 +67,7 @@ INSTALLED_APPS = [
     "api",
 ]
 
-# Login by email (unique per person); permissions from the active company role only.
+# Login by email (unique per person); permissions from the active account role only.
 AUTHENTICATION_BACKENDS = ["tenants.backends.EmailBackend"]
 
 # Encryption of stored NetSuite secrets (comma-separated Fernet keys, newest first).
@@ -82,7 +82,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
-    "tenants.middleware.TenantMiddleware",  # active company + role (must come before anything that queries data)
+    "tenants.middleware.TenantMiddleware",  # active account + role (must come before anything that queries data)
     "expenses.org.OrgChartMiddleware",  # org chart cached per request (approval routing)
     "expenses.employee_context.ActiveEmployeeMiddleware",
     "simple_history.middleware.HistoryRequestMiddleware",  # records who made each change
@@ -205,7 +205,7 @@ NETSUITE = {
     # "mock" (no network, for local development/demo), "oauth2" (M2M client
     # credentials, recommended) or "tba" (token-based auth, OAuth 1.0a).
     "AUTH_MODE": os.environ.get("NETSUITE_AUTH_MODE", "mock"),
-    # Account ID as shown in Setup > Company > Company Information, e.g. 1234567 or 1234567_SB1
+    # Account ID as shown in Setup > Account > Account Information, e.g. 1234567 or 1234567_SB1
     "ACCOUNT_ID": os.environ.get("NETSUITE_ACCOUNT_ID", ""),
     # OAuth 2.0 client credentials (M2M)
     "CLIENT_ID": os.environ.get("NETSUITE_CLIENT_ID", ""),
@@ -264,7 +264,7 @@ REST_FRAMEWORK = {
         "api.authentication.TenantJWTAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
-    "DEFAULT_PERMISSION_CLASSES": ["api.authentication.InCompany"],
+    "DEFAULT_PERMISSION_CLASSES": ["api.authentication.InAccount"],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 25,
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",

@@ -1,7 +1,7 @@
 """
 Thin client over NetSuite REST Web Services (record + SuiteQL) and RESTlets.
 
-Use `get_client()` to obtain the active company's client (its NetSuite connection).
+Use `get_client()` to obtain the active account's client (its NetSuite connection).
 With AUTH_MODE="mock" a self-contained in-memory fake is returned so the
 portal can be developed and demoed without a NetSuite account.
 """
@@ -264,17 +264,17 @@ class MockNetSuiteClient:
         return {"fileId": file_id}
 
 
-# Per company: mock clients keep their simulated records, real clients keep their OAuth token.
+# Per account: mock clients keep their simulated records, real clients keep their OAuth token.
 _clients = {}
 
 
 def reset_clients():
-    """Forget cached clients (tests; after a company's NetSuite settings change they are rebuilt anyway)."""
+    """Forget cached clients (tests; after a account's NetSuite settings change they are rebuilt anyway)."""
     _clients.clear()
 
 
 def get_client():
-    """The NetSuite client for the active company, built from its NetSuite connection."""
+    """The NetSuite client for the active account, built from its NetSuite connection."""
     from tenants.netsuite import ns_config
 
     cfg = ns_config()

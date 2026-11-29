@@ -1,12 +1,13 @@
 """
-Companies (tenants), who belongs to them, their roles and their NetSuite connection.
+Accounts (tenants), who belongs to them, their roles and their NetSuite connection.
 
-A login (auth.User) is global; a Membership gives it access to one company, with
-that company's roles. Permissions are always evaluated for the active company
-(see backends.py), so a role in one company grants nothing in another.
+A login (auth.User) is global; a Membership gives it access to one account, with
+that account's roles. Permissions are always evaluated for the active account
+(see backends.py), so a role in one account grants nothing in another.
 """
 import hashlib
 import secrets
+import zoneinfo
 
 from django.conf import settings
 from django.contrib.auth.models import Permission
@@ -17,24 +18,30 @@ from .crypto import EncryptedTextField
 from .scoping import TenantManager, TenantOwned
 
 
+TIME_ZONES = [(tz, tz) for tz in sorted(zoneinfo.available_timezones()) if "/" in tz and not tz.startswith("Etc/")]
+
+
 class Tenant(models.Model):
     name = models.CharField(max_length=150)
     slug = models.SlugField(max_length=50, unique=True,
-                            help_text="Short code used in the API (X-Tenant header) and URLs, e.g. 'acme'.")
-    is_active = models.BooleanField(default=True, help_text="Inactive companies cannot log in or sync.")
+                            help_text="Short code used by commands (--account) and in the API, e.g. 'acme'.")
+    is_active = models.BooleanField(default=True, help_text="Inactive accounts cannot log in or sync.")
+    time_zone = models.CharField(
+        max_length=64, blank=True, choices=TIME_ZONES,
+        help_text="Dates and times for this account (e.g. Asia/Jakarta). Empty: the server's DJANGO_TIME_ZONE.")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["name"]
-        verbose_name = "company"
-        verbose_name_plural = "companies"
+        verbose_name = "account"
+        verbose_name_plural = "accounts"
 
     def __str__(self):
         return self.name
 
     @property
     def netsuite(self):
-        """The company's NetSuite connection (created with the company)."""
+        """The account's NetSuite connection (created with the account)."""
         conn = getattr(self, "_netsuite_cache", None)
         if conn is None:
             conn, _ = NetSuiteConnection.objects.get_or_create(tenant=self)
@@ -43,7 +50,7 @@ class Tenant(models.Model):
 
 
 class TenantRole(TenantOwned):
-    """A named set of permissions within one company (e.g. 'Finance', 'Approver admin')."""
+    """A named set of permissions within one account (e.g. 'Finance', 'Approver admin')."""
 
     name = models.CharField(max_length=100)
     description = models.CharField(max_length=255, blank=True)
@@ -61,10 +68,10 @@ class TenantRole(TenantOwned):
 class Membership(TenantOwned):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="memberships")
     is_admin = models.BooleanField(
-        "company administrator", default=False,
-        help_text="Every permission in this company, including users, roles and the NetSuite connection.")
+        "account administrator", default=False,
+        help_text="Every permission in this account, including users, roles and the NetSuite connection.")
     roles = models.ManyToManyField(TenantRole, blank=True, related_name="memberships")
-    is_active = models.BooleanField(default=True, help_text="Inactive members cannot open this company.")
+    is_active = models.BooleanField(default=True, help_text="Inactive members cannot open this account.")
     created_at = models.DateTimeField(auto_now_add=True)
     # The role last worked in here (the default next time, like NetSuite's default role)
     last_role_key = models.CharField(max_length=20, blank=True)
@@ -83,19 +90,20 @@ def hash_token(token: str) -> str:
 
 
 class NetSuiteConnection(models.Model):
-    """How one company's portal talks to its NetSuite account. Secrets are stored encrypted."""
+    """How the portal talks to one account's NetSuite. Secrets are stored encrypted."""
 
     class AuthMode(models.TextChoices):
         MOCK = "mock", "Demo (no NetSuite, simulated)"
         OAUTH2 = "oauth2", "OAuth 2.0 machine-to-machine (recommended)"
         TBA = "tba", "Token-based authentication"
 
-    tenant = models.OneToOneField(Tenant, on_delete=models.CASCADE, related_name="netsuite_connection")
+    tenant = models.OneToOneField(Tenant, on_delete=models.CASCADE, related_name="netsuite_connection",
+                                  verbose_name="account")
     auth_mode = models.CharField(max_length=10, choices=AuthMode.choices, default=AuthMode.MOCK)
     account_id = models.CharField(
         "account ID", max_length=40, blank=True,
         validators=[RegexValidator(r"^[0-9A-Za-z_-]*$", "Letters, digits, _ and - only, e.g. 1234567_SB1.")],
-        help_text="Setup → Company → Company Information, e.g. 1234567 or 1234567_SB1.")
+        help_text="Setup → Account → Account Information, e.g. 1234567 or 1234567_SB1.")
     # OAuth 2.0 M2M
     client_id = models.CharField("client ID", max_length=200, blank=True)
     certificate_id = models.CharField("certificate ID", max_length=200, blank=True)
@@ -142,7 +150,7 @@ class NetSuiteConnection(models.Model):
             inbound_token_hash=hash_token(token), tenant__is_active=True).first()
 
     def as_config(self) -> dict:
-        """settings.NETSUITE (product-wide constants) overlaid with this company's values."""
+        """settings.NETSUITE (product-wide constants) overlaid with this account's values."""
         return {
             **settings.NETSUITE,
             "AUTH_MODE": self.auth_mode, "ACCOUNT_ID": self.account_id,

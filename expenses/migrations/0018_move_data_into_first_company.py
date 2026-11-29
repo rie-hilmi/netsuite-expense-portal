@@ -1,16 +1,16 @@
 """
-Single-company installation → multi-company.
+Single-account installation → multi-account.
 
-Existing data (if any) moves into a first company:
-* every company-owned row, including the change history, gets that company;
+Existing data (if any) moves into a first account:
+* every account-owned row, including the change history, gets that account;
 * every login becomes a member; superusers become its administrators;
-* Django groups become company roles (same permissions), and users keep them;
-* the NetSuite settings from .env become the company's NetSuite connection
+* Django groups become account roles (same permissions), and users keep them;
+* the NetSuite settings from .env become the account's NetSuite connection
   (secrets encrypted; the private key file is read into the database);
 * the NetSuite inbound key from .env is kept (only its hash is stored).
 
-A new, empty database is left alone: companies are created with
-`python manage.py create_company` or `load_demo_data`.
+A new, empty database is left alone: accounts are created with
+`python manage.py create_account` or `load_demo_data`.
 
 Logins become e-mail based: a unique index on the lower-cased e-mail is added
 when the existing e-mails allow it (otherwise the portal still refuses duplicates).
@@ -40,7 +40,7 @@ def has_data(apps):
 
 def forwards(apps, schema_editor):
     if not has_data(apps):
-        # New database: each company gets its own Finance group when it is created.
+        # New database: each account gets its own Finance group when it is created.
         apps.get_model("expenses", "ApprovalGroup").objects.filter(tenant__isnull=True).delete()
         apps.get_model("expenses", "HistoricalApprovalGroup").objects.filter(tenant__isnull=True).delete()
         return
@@ -51,7 +51,7 @@ def forwards(apps, schema_editor):
     User = apps.get_model("auth", "User")
     Group = apps.get_model("auth", "Group")
 
-    tenant = Tenant.objects.create(name=os.environ.get("FIRST_COMPANY_NAME", "My company"), slug="default")
+    tenant = Tenant.objects.create(name=os.environ.get("FIRST_ACCOUNT_NAME", "My company"), slug="default")
     for name in DIRECT + HISTORICAL:
         apps.get_model("expenses", name).objects.filter(tenant__isnull=True).update(tenant=tenant)
 

@@ -260,3 +260,24 @@ class ApprovalGroupAdmin(SimpleHistoryAdmin):
     @admin.display(description="members")
     def member_count(self, group):
         return group.members.count()
+
+
+# ---------------------------------------------------------------------------
+# Every account-owned record shows its account (read-only: it is set automatically
+# from the account you are working in, and never changes).
+# ---------------------------------------------------------------------------
+def _show_account(model_admin):
+    model = model_admin.model
+    if "tenant" not in {f.name for f in model._meta.concrete_fields}:
+        return
+    model_admin.readonly_fields = ("tenant", *[f for f in model_admin.readonly_fields if f != "tenant"])
+    if model_admin.fieldsets:
+        model_admin.fieldsets = ((None, {"fields": ("tenant",)}), *model_admin.fieldsets)
+    elif model_admin.fields:
+        model_admin.fields = ("tenant", *model_admin.fields)
+    if model_admin.list_display and "tenant" not in model_admin.list_display:
+        model_admin.list_display = (*model_admin.list_display, "tenant")
+
+
+for _model_admin in list(admin.site._registry.values()):
+    _show_account(_model_admin)

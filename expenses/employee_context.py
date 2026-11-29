@@ -47,7 +47,7 @@ class ActiveEmployeeMiddleware:
 
         request.employee = None
         request.employee_choices = []
-        if request.user.is_authenticated and get_current_tenant() is not None:   # employees belong to a company
+        if request.user.is_authenticated and get_current_tenant() is not None:   # employees belong to a account
             choices = list(employees_for(request.user))
             request.employee_choices = choices
             selected = request.session.get(SESSION_KEY)

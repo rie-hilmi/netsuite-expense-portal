@@ -41,8 +41,8 @@ class NetSuiteService:
 
 class NetSuiteApiKeyAuthentication(BaseAuthentication):
     """
-    `Authorization: Api-Key <key>`. Each company has its own key (Setup → NetSuite
-    connection); the key identifies the company, which is then activated for the call.
+    `Authorization: Api-Key <key>`. Each account has its own key (Setup → NetSuite
+    connection); the key identifies the account, which is then activated for the call.
     Only a hash of each key is stored.
     """
 
@@ -62,7 +62,10 @@ class NetSuiteApiKeyAuthentication(BaseAuthentication):
         connection = NetSuiteConnection.for_inbound_token(token)   # looked up by hash (no timing leak on the key)
         if connection is None:
             raise exceptions.AuthenticationFailed("Invalid API key.")
+        from tenants.context import activate_time_zone
+
         activate(connection.tenant)   # reset by TenantMiddleware at the end of the request
+        activate_time_zone(connection.tenant)
         return NetSuiteService(), None
 
     def authenticate_header(self, request):
@@ -75,7 +78,7 @@ class NetSuiteApiKeyScheme(OpenApiAuthenticationExtension):
 
     def get_security_definition(self, auto_schema):
         return {"type": "apiKey", "in": "header", "name": "Authorization",
-                "description": "Api-Key <the company's inbound key, from Setup → NetSuite connection>"}
+                "description": "Api-Key <the account's inbound key, from Setup → NetSuite connection>"}
 
 
 class IsNetSuite(BasePermission):

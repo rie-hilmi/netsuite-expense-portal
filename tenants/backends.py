@@ -3,9 +3,9 @@ Login and permissions.
 
 * Login is by **email address** (unique per person, case-insensitive), like NetSuite.
   A username without "@" still works, for a platform break-glass account.
-* Permissions come only from the **active role** in the **active company**
+* Permissions come only from the **active role** in the **active account**
   (see roles.py / context.py). Django's own user and group permissions are not
-  used, so nothing granted in one company leaks into another. Superusers are
+  used, so nothing granted in one account leaks into another. Superusers are
   platform operators and have every permission.
 """
 from django.contrib.auth import get_user_model
@@ -15,18 +15,18 @@ from django.contrib.auth.models import Permission
 from .context import get_current_role, get_current_tenant
 from .roles import ADMIN, EMPLOYEE
 
-# What a company administrator may do: everything about their company, nothing platform-wide.
+# What a account administrator may do: everything about their account, nothing platform-wide.
 ADMIN_APPS = ("expenses", "tenants")
 ADMIN_AUTH_MODELS = ()
-NOT_FOR_COMPANY_ADMINS = {("tenants", "tenant")}
+NOT_FOR_ACCOUNT_ADMINS = {("tenants", "tenant")}
 
 
-def company_admin_permissions():
+def account_admin_permissions():
     qs = Permission.objects.select_related("content_type")
     return {f"{p.content_type.app_label}.{p.codename}" for p in qs
             if (p.content_type.app_label in ADMIN_APPS
                 or (p.content_type.app_label == "auth" and p.content_type.model in ADMIN_AUTH_MODELS))
-            and (p.content_type.app_label, p.content_type.model) not in NOT_FOR_COMPANY_ADMINS}
+            and (p.content_type.app_label, p.content_type.model) not in NOT_FOR_ACCOUNT_ADMINS}
 
 
 class EmailBackend(ModelBackend):
@@ -76,12 +76,12 @@ class EmailBackend(ModelBackend):
             return set()
         if role == "*":     # not the person working in a chosen role: all of their roles
             if membership.is_admin:
-                return company_admin_permissions()
+                return account_admin_permissions()
             perms = Permission.objects.filter(
                 pk__in=TenantRole.all_tenants.filter(memberships=membership).values("permissions"))
             return {f"{p.content_type.app_label}.{p.codename}" for p in perms.select_related("content_type")}
         if role == ADMIN:
-            return company_admin_permissions() if membership.is_admin else set()
+            return account_admin_permissions() if membership.is_admin else set()
         if role == EMPLOYEE or not role.isdigit():
             return set()
         role_obj = TenantRole.all_tenants.filter(pk=int(role), tenant=tenant, memberships=membership).first()

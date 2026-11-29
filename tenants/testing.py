@@ -1,9 +1,9 @@
 """
-Test helpers: every test runs inside a company, as every request and job does.
+Test helpers: every test runs inside a account, as every request and job does.
 
 * TenantTestCase creates "Test Company", activates it for the whole test (setUp,
   the test, tearDown) and makes every login created during the test a member.
-* grant_permissions / grant give a user permissions through a company role (the
+* grant_permissions / grant give a user permissions through a account role (the
   only way permissions work: Django's own user permissions are not used).
 """
 import functools
@@ -22,7 +22,7 @@ AUTO_MEMBER_UID = "tenants-testing-auto-member"
 
 
 def grant_permissions(user, *permissions):
-    """Add Permission objects to the user's personal test role in the active company."""
+    """Add Permission objects to the user's personal test role in the active account."""
     membership, _ = Membership.objects.get_or_create(user=user)
     role, _ = TenantRole.objects.get_or_create(name=f"Test role {user.pk}")
     role.permissions.add(*permissions)
@@ -50,7 +50,7 @@ def with_netsuite(**settings):
 
 
 def switch(client, tenant, role="admin"):
-    """Choose a company and role for a logged-in test client (like the 'Change role' page)."""
+    """Choose a account and role for a logged-in test client (like the 'Change role' page)."""
     resp = client.post("/switch-role/", {"choice": f"{tenant.pk}:{role}"})
     assert resp.status_code == 302, f"cannot switch to {tenant}:{role}"
     return resp
@@ -62,7 +62,7 @@ class TenantTestCase(TestCase):
     netsuite = {}    # NetSuite connection settings for every test of the class (see set_netsuite)
 
     def set_netsuite(self, inbound_token=None, **fields):
-        """Change the test company's NetSuite connection, e.g. sync_on_approve=False, inbound_token="t"."""
+        """Change the test account's NetSuite connection, e.g. sync_on_approve=False, inbound_token="t"."""
         from .models import hash_token
 
         conn = self.tenant.netsuite
@@ -90,7 +90,7 @@ class TenantTestCase(TestCase):
         def auto_member(sender, instance, created, **kwargs):
             from .context import get_current_tenant
 
-            tenant = get_current_tenant()     # the company active where the login was created
+            tenant = get_current_tenant()     # the account active where the login was created
             if created and tenant is not None:
                 Membership.all_tenants.get_or_create(tenant=tenant, user=instance)
 
@@ -100,8 +100,8 @@ class TenantTestCase(TestCase):
             self.set_netsuite(**self.netsuite)
         super()._callSetUp()
 
-    def other_company(self, name="Other Company", slug="other"):
-        """A second company, e.g. to check that its data stays invisible."""
+    def other_account(self, name="Other Company", slug="other"):
+        """A second account, e.g. to check that its data stays invisible."""
         return Tenant.objects.create(name=name, slug=slug)
 
 

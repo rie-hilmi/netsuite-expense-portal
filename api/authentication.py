@@ -1,9 +1,9 @@
 """
-JWT authentication that also activates the company and role.
+JWT authentication that also activates the account and role.
 
-The mobile app sends `X-Role: <company id>:<role key>` (from GET /me/ → `roles`).
+The mobile app sends `X-Role: <account id>:<role key>` (from GET /me/ → `roles`).
 Without it, the role the user last worked in is used (as at web login).
-Session-authenticated calls use the company and role chosen in the browser.
+Session-authenticated calls use the account and role chosen in the browser.
 """
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
 from rest_framework import exceptions
@@ -24,8 +24,11 @@ def activate_for(request, user):
     else:
         choice = roles.default_choice(user, choices)
     if choice is None:
-        raise exceptions.PermissionDenied("This login has no access to any company.")
+        raise exceptions.PermissionDenied("This login has no access to any account.")
     _current.set(choice.tenant)   # reset by TenantMiddleware when the request ends
+    from tenants.context import activate_time_zone
+
+    activate_time_zone(choice.tenant)
     _role.set((user.pk, choice.role_key))
     request._request.tenant, request._request.role_choice = choice.tenant, choice
     request._request.role_choices = choices
@@ -40,9 +43,9 @@ class TenantJWTAuthentication(JWTAuthentication):
         return result
 
 
-class InCompany(IsAuthenticated):
+class InAccount(IsAuthenticated):
     """
-    Default API permission: signed in, and working in a company. Activates the company
+    Default API permission: signed in, and working in a account. Activates the account
     and role when authentication did not (session calls already have them; forced
     authentication in tests does not).
     """
@@ -64,4 +67,4 @@ class TenantJWTScheme(OpenApiAuthenticationExtension):
     def get_security_definition(self, auto_schema):
         return {"type": "http", "scheme": "bearer", "bearerFormat": "JWT",
                 "description": "Access token from POST /auth/token/. Optional header X-Role: <key from GET /me/ "
-                               "roles> chooses the company and role (default: the one last used)."}
+                               "roles> chooses the account and role (default: the one last used)."}

@@ -5,8 +5,8 @@ from .models import NetSuiteConnection, Tenant
 
 
 @receiver(post_save, sender=Tenant)
-def set_up_new_company(sender, instance, created, raw=False, **kwargs):
-    """Every company starts with a NetSuite connection (demo mode) and a Finance approval group."""
+def set_up_new_account(sender, instance, created, raw=False, **kwargs):
+    """Every account starts with a NetSuite connection (demo mode) and a Finance approval group."""
     if not created or raw:
         return
     from expenses.models import ApprovalGroup

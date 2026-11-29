@@ -495,7 +495,7 @@ class BackgroundJobTests(BaseCase):
         services.submit(report, self.emp_user)
         with mock.patch("django_q.tasks.async_task") as queued:
             services.approve(report, self.mgr_user)
-        # jobs run later for the same company
+        # jobs run later for the same account
         queued.assert_any_call("tenants.jobs.run_in_tenant", self.tenant.pk, "expenses.tasks.push_report", report.pk)
         queued.assert_any_call("tenants.jobs.run_in_tenant", self.tenant.pk, "expenses.notifications.send",
                                "approved", report.pk, None)

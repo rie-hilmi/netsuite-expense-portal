@@ -76,7 +76,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
 python manage.py migrate
-python manage.py load_demo_data      # two demo companies with simulated NetSuite data
+python manage.py load_demo_data      # two demo accounts with simulated NetSuite data
 python manage.py runserver
 ```
 
@@ -84,13 +84,13 @@ Log in **by e-mail**; every demo password is `demo1234`.
 
 | Login | What it shows |
 |---|---|
-| `admin@example.com` | Administrator of **both** demo companies: switch with *Change role* in the sidebar |
+| `admin@example.com` | Administrator of **both** demo accounts: switch with *Change role* in the sidebar |
 | `manager@example.com` | Employee in *Demo Company*, **Finance** role in *Second Company* |
 | `employee@example.com` | Has records in two subsidiaries, so it asks which one to work in |
 | `staff@example.com`, `finance@example.com` | Rest of the demo hierarchy (`staff` → `employee` → `manager`, plus Finance) |
 | `cfo@`, `sales.director@`, `eng.lead@`, `treasury@`, `country.manager@`, `engineer@example.com` | Approvers named in the sample approval rules |
 | `admin@second.example.com` | Administrator of *Second Company* only |
-| `platform@example.com` | Platform operator: *Platform → Companies* (create client companies) |
+| `platform@example.com` | Platform operator: *Platform → Accounts* (create client accounts) |
 
 *Demo Company* also has **sample approval rules** (`expenses/demo.py`) covering every
 transaction type, department (Sales, Engineering, Finance) and subsidiary (USD and
@@ -188,10 +188,10 @@ request with a **private key**, and NetSuite checks it against the matching
 3. **Certificate:** choose `public.pem` (not the private key). Save.
 4. Copy the **Certificate ID** shown in the list.
 
-**D. Configure the portal** (*Setup → NetSuite connection*, as the company's administrator)
+**D. Configure the portal** (*Setup → NetSuite connection*, as the account's administrator)
 
-Each company has its own connection, stored in the database. Secrets are encrypted
-(see `FIELD_ENCRYPTION_KEYS` under [Companies](#companies-multi-tenant)) and never
+Each account has its own connection, stored in the database. Secrets are encrypted
+(see `FIELD_ENCRYPTION_KEYS` under [Accounts](#accounts-multi-tenant)) and never
 shown again; leaving a secret empty keeps the stored one.
 
 | Field | Value |
@@ -203,11 +203,11 @@ shown again; leaving a secret empty keeps the stored one.
 | Private key | paste the content of `netsuite_private_key.pem`, or upload the file |
 | Signing algorithm | PS256 |
 
-*Demo (no NetSuite, simulated)* is the mode every new company starts in.
+*Demo (no NetSuite, simulated)* is the mode every new account starts in.
 
 **E. Test**
 Click **Test connection** on the same page (it signs in and reads one currency), then
-pull the reference data: `python manage.py sync_netsuite_reference --company <slug>`.
+pull the reference data: `python manage.py sync_netsuite_reference --account <slug>`.
 It prints what it pulled (employees, categories, subsidiaries, …). If it fails, the
 request and NetSuite's answer are in **Setup → NetSuite integration** (integration log).
 
@@ -244,13 +244,13 @@ request and NetSuite's answer are in **Setup → NetSuite integration** (integra
    four values. Test as in E.
 
 ### 2. Portal setup
-1. The platform operator creates the company (*Platform → Companies → New*, or
-   `python manage.py create_company "Acme Indonesia" --admin-email it@acme.example`).
-2. The company's administrator logs in and fills in **Setup → NetSuite connection**
+1. The platform operator creates the account (*Platform → Accounts → New*, or
+   `python manage.py create_account "Acme Indonesia" --admin-email it@acme.example`).
+2. The account's administrator logs in and fills in **Setup → NetSuite connection**
    (see [NetSuite sign-in step by step](#netsuite-sign-in-step-by-step)), then clicks
    *Test connection*.
-3. Pull the reference data: `python manage.py sync_netsuite_reference --company acme`
-   (it also runs nightly for every company).
+3. Pull the reference data: `python manage.py sync_netsuite_reference --account acme`
+   (it also runs nightly for every account).
 * Give people access in **Setup → Users** with the **e-mail address of their NetSuite
   employee record**; the next reference-data pull links them (or set *Portal login* in
   *Setup → Employees*).
@@ -591,7 +591,7 @@ that the portal created, NetSuite calls the portal:
 
 ```
 POST /api/v1/netsuite/expense-report-status/
-Authorization: Api-Key <the company's inbound key>
+Authorization: Api-Key <the account's inbound key>
 { "ns_internal_id": "1234", "external_id": "EXPPORTAL-<uuid>", "status": "paid",
   "paid_date": "2026-12-05", "payment_reference": "BILLPMT-0042", "ns_status": "Paid In Full" }
 ```
@@ -603,14 +603,14 @@ Authorization: Api-Key <the company's inbound key>
   Pending Approval in the portal.
 * **Retries are safe:** repeated calls return `changed: false`. Every change is written
   to the integration log.
-* **Separate key per company:** the key also tells the portal **which company** is
+* **Separate key per account:** the key also tells the portal **which account** is
   calling (only its hash is stored). It works only on the NetSuite endpoints, and portal
   logins cannot call them.
 
 Setup:
 1. On *Setup → NetSuite connection*, click **Create key** and copy it (it is shown
    once). The page also shows the two URLs to use below. Until a key exists, the
-   endpoints refuse every call for that company.
+   endpoints refuse every call for that account.
 2. In NetSuite, create an **API Secret** (Setup → Company → API Secrets) with the ID
    `custsecret_exp_portal_inbound_token`, the same value, and allow it for the script
    in the next step.
@@ -692,8 +692,8 @@ Redis is needed.
 * **On approval,** the push to NetSuite is queued and the approver gets an instant
   response. If the push fails, it is recorded on the report and in the integration
   log, then retried.
-* **Per company:** a queued job runs for the company it was queued in; each scheduled
-  job runs once for every active company (one company's failure does not stop the
+* **Per account:** a queued job runs for the account it was queued in; each scheduled
+  job runs once for every active account (one account's failure does not stop the
   others).
 * **Schedules** are created by `python manage.py setup_schedules`, which the Docker
   `release` role runs on every deploy:
@@ -711,45 +711,54 @@ Redis is needed.
 * **Without a worker,** you can still use cron with the management commands
   `push_expense_reports`, `sync_netsuite_reference` and `purge_integration_logs`.
 
-## Companies (multi-tenant)
-One installation serves many client companies. Each company has its own users, roles,
+## Accounts (multi-tenant)
+One installation serves many client accounts. Each account has its own users, roles,
 NetSuite connection, reference data, approval rules, limits, reports and logs, all in
 one database.
 
-**Isolation.** Every company-owned row carries its company. Each request, API call,
-background job and command runs for exactly one active company, and the data layer
-(`tenants/scoping.py`) only returns that company's rows. Code that queries without an
-active company fails with `NoActiveTenant` instead of seeing other companies' data.
+**Isolation.** Every account-owned row carries its account. Each request, API call,
+background job and command runs for exactly one active account, and the data layer
+(`tenants/scoping.py`) only returns that account's rows. Code that queries without an
+active account fails with `NoActiveTenant` instead of seeing other accounts' data.
 The tests in `tenants/tests.py` check this for pages, the API, pickers, jobs and the
 NetSuite callbacks.
 
 **Logins (like NetSuite).** One login per **e-mail address** (case-insensitive,
-unique). A person who works for several companies, or has several roles, uses the same
-login. They pick a **company and role** after logging in (default: the one they used
+unique). A person who works for several accounts, or has several roles, uses the same
+login. They pick a **account and role** after logging in (default: the one they used
 last) and switch with **Change role** in the sidebar.
 
 * **Permissions come from the active role only.** Working as *Clerk* gives the Clerk's
   permissions, even if the same person also has *Finance*. Background jobs, and checks
   about *other* people (who to notify, who may approve), use all of that person's roles
-  in the company.
-* **Roles belong to a company** (*Setup → Roles*). A role in one company grants
+  in the account.
+* **Roles belong to a account** (*Setup → Roles*). A role in one account grants
   nothing in another.
-* **Company administrator** (*Setup → Users*, tick *Company administrator*): every
-  permission in that company, including users, roles and the NetSuite connection.
-* **Platform operator** (a Django superuser): *Platform → Companies* to create and
-  deactivate client companies, and can open any company as its administrator.
-* **Shared logins are protected:** a company can give an existing login access, but
+* **Account administrator** (*Setup → Users*, tick *Account administrator*): every
+  permission in that account, including users, roles and the NetSuite connection.
+* **Platform operator** (a Django superuser): *Platform → Accounts* to create and
+  deactivate client accounts, and can open any account as its administrator.
+* **Shared logins are protected:** a account can give an existing login access, but
   cannot change its name, e-mail or password; the person manages those.
 * **API:** `GET /me/` lists `roles`. Send one as the header `X-Role: <key>` to choose
-  the company and role (default: the last one used).
+  the account and role (default: the last one used).
 
-**Each company's NetSuite** is configured on *Setup → NetSuite connection*: sign-in mode,
+**Accounts and subsidiaries.** An account is one customer and their **NetSuite
+account**; its subsidiaries come from that NetSuite account (OneWorld), so every
+subsidiary, like every other record, belongs to exactly one account. The account is set
+automatically from the account you are working in and never changes; it is shown on
+Setup pages (header) and in the Django admin (read-only column and field).
+
+**Time zone per account** (*Platform → Accounts*, e.g. `Asia/Jakarta`): pages, report
+dates, "today" in policy checks and scheduled jobs use it. Empty: `DJANGO_TIME_ZONE`.
+
+**Each account's NetSuite** is configured on *Setup → NetSuite connection*: sign-in mode,
 account, keys (encrypted), behaviour, receipt RESTlet, and the key NetSuite uses to
-call back. Jobs and commands run per company (`--company <slug>`, default all).
+call back. Jobs and commands run per account (`--account <slug>`, default all).
 
-**Creating a company:** *Platform → Companies → New* (with its first administrator's
-e-mail), or `python manage.py create_company "Acme Indonesia" --admin-email
-it@acme.example`. New companies start in demo mode with a Finance approval group.
+**Creating a account:** *Platform → Accounts → New* (with its first administrator's
+e-mail), or `python manage.py create_account "Acme Indonesia" --admin-email
+it@acme.example`. New accounts start in demo mode with a Finance approval group.
 
 **Encryption key (production).** Generate one and set `FIELD_ENCRYPTION_KEYS`:
 ```bash
@@ -757,13 +766,13 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 ```
 Several comma-separated keys allow rotation (the first encrypts, all decrypt). Without
 it, saving NetSuite secrets is refused (in `DEBUG` and tests a key derived from
-`DJANGO_SECRET_KEY` is used). Losing the key means re-entering every company's secrets.
+`DJANGO_SECRET_KEY` is used). Losing the key means re-entering every account's secrets.
 
-**Upgrading a single-company installation.** `python manage.py migrate` moves
-everything into a first company (named by `FIRST_COMPANY_NAME`, default *My company*):
+**Upgrading a single-account installation.** `python manage.py migrate` moves
+everything into a first account (named by `FIRST_ACCOUNT_NAME`, default *My company*):
 
 * every login becomes a member, and superusers become its administrators;
-* Django groups become company roles with the same permissions;
+* Django groups become account roles with the same permissions;
 * `NETSUITE_*` values in `.env` become its NetSuite connection, including the private
   key file's content (encrypted) and the inbound key (hashed).
 
@@ -776,11 +785,11 @@ without "@" still works for a break-glass administrator.
 Administrators work in the portal, not in the Django admin. The left menu has two groups:
 
 * **Expense:** My reports, Approvals, Team reports, Out of office (everyone).
-* **Setup** (the active company): Approval rules, Approval groups, Category limits,
+* **Setup** (the active account): Approval rules, Approval groups, Category limits,
   Expense categories, Out-of-office delegations, Users, Roles, Employees, NetSuite
   connection, NetSuite data (subsidiaries, departments, classes, locations, currencies,
   transaction types, accounting periods, exchange rates) and NetSuite integration.
-* **Platform** (platform operators only): Companies.
+* **Platform** (platform operators only): Accounts.
 
 **Permissions decide what is shown.** A Setup item appears when the user holds *any*
 permission on it (view, add, change or delete), and the Setup group appears when at least
@@ -795,8 +804,8 @@ one item does. On the page:
 
 * **Roles** belong to the company: a name plus a permission grid (view / add / change /
   delete per area, plus *view all expense reports* and *push to NetSuite*). People get
-  roles on the **Users** page (by e-mail address), which also sets the *Company
-  administrator* flag and, for a login used by this company only, the password.
+  roles on the **Users** page (by e-mail address), which also sets the *Account
+  administrator* flag and, for a login used by this account only, the password.
 * **No privilege escalation:** someone who is not an administrator can only grant
   permissions they hold themselves (in the role they are working in), can only assign
   roles made of those, cannot make administrators and cannot edit administrators. Permissions they cannot see on
@@ -806,7 +815,7 @@ one item does. On the page:
   *Portal login* link.
 * Changes keep a **history** (who, when), shown at the bottom of each record.
 * The **Django admin** (`/admin/`) is still there as a fallback for platform operators,
-  linked at the bottom of the menu for `is_staff` logins. It shows the company you are
+  linked at the bottom of the menu for `is_staff` logins. It shows the account you are
   working in.
 
 ## Searching reports
@@ -866,7 +875,7 @@ call the same `expenses/services.py`.
   1. `POST /api/v1/auth/token/` with `username` (the **e-mail address**) and `password`
      returns `access` (15 min) and `refresh` (14 days).
   2. Send `Authorization: Bearer <access>` on every request, plus `X-Role: <key>` from
-     `GET /me/` → `roles` to choose the company and role (default: the last one used).
+     `GET /me/` → `roles` to choose the account and role (default: the last one used).
   3. `POST /auth/token/refresh/` returns a new access token. The refresh token is
      **rotated**: store the new one, because the old one stops working.
   4. `POST /auth/logout/` with `refresh` revokes it.
@@ -993,7 +1002,7 @@ cp .env.example .env                # set DJANGO_SECRET_KEY etc.
 docker compose up --build -d db web worker
 docker compose run --rm release
 docker compose run --rm web manage createsuperuser       # platform operator (e-mail + password)
-docker compose run --rm web manage create_company "Acme" --admin-email it@acme.example
+docker compose run --rm web manage create_account "Acme" --admin-email it@acme.example
 # http://localhost:8000
 ```
 

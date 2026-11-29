@@ -9,7 +9,7 @@ from .middleware import set_choice
 @login_required
 @require_http_methods(["GET", "POST"])
 def switch_role(request):
-    """NetSuite-style 'Change role': every company and role this login may use."""
+    """NetSuite-style 'Change role': every account and role this login may use."""
     choices = request.role_choices or roles.choices_for(request.user)
     if request.method == "POST":
         choice = roles.find(request.user, request.POST.get("choice", ""), choices)

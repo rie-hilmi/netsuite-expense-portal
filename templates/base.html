@@ -18,8 +18,8 @@
   </div>
   {% if role_choice %}
   <div class="border-b border-slate-200 px-4 py-3">
-    <div class="side-label mb-1">Company · role</div>
-    <a href="{% url 'tenants:switch_role' %}" class="context-switch" title="{% if role_choice_count > 1 %}Change company or role{% else %}Your company and role{% endif %}">
+    <div class="side-label mb-1">Account · role</div>
+    <a href="{% url 'tenants:switch_role' %}" class="context-switch" title="{% if role_choice_count > 1 %}Change account or role{% else %}Your account and role{% endif %}">
       <i class="bi bi-buildings text-slate-400"></i>
       <span class="min-w-0 flex-1"><span class="block truncate">{{ role_choice.tenant.name }}</span><span class="block truncate text-xs font-normal text-slate-500">{{ role_choice.role_name }}</span></span>
       {% if role_choice_count > 1 %}<i class="bi bi-arrow-left-right text-slate-400"></i>{% endif %}</a>

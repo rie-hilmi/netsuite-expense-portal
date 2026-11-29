@@ -1,4 +1,4 @@
-"""The active company's NetSuite settings (see NetSuiteConnection.as_config)."""
+"""The active account's NetSuite settings (see NetSuiteConnection.as_config)."""
 from .context import require_tenant
 
 

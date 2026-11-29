@@ -27,7 +27,7 @@ def audit_trail(**kwargs):
 # Reference data mirrored from NetSuite (read-only in the portal)
 # ---------------------------------------------------------------------------
 class NetSuiteRecord(TenantOwned):
-    """A record mirrored from the company's NetSuite account (IDs are unique per company)."""
+    """A record mirrored from the account's NetSuite (internal IDs are unique per account)."""
 
     ns_id = models.CharField("NetSuite internal ID", max_length=32)
     name = models.CharField(max_length=255)
@@ -414,13 +414,13 @@ class IntegrationLog(TenantOwned):
     One row per HTTP call between the portal and NetSuite, in either direction:
     when, which activity, which endpoint, which record, what was sent and what
     came back. Written outside business transactions so failures are kept too.
-    Calls that could not be tied to a company (e.g. a wrong inbound key) have no
+    Calls that could not be tied to a account (e.g. a wrong inbound key) have no
     tenant and are only visible to platform operators.
     """
 
     TENANT_REQUIRED = False
     tenant = models.ForeignKey("tenants.Tenant", null=True, blank=True, on_delete=models.CASCADE,
-                               related_name="+", editable=False)
+                               related_name="+", editable=False, verbose_name="account")
 
     class Direction(models.TextChoices):
         OUTBOUND = "outbound", "Portal → NetSuite"

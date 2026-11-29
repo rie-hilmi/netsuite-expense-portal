@@ -35,7 +35,7 @@ class OrgChart:
     delegates: dict = field(default_factory=dict)          # delegator user id -> [delegate user ids]
     delegators: dict = field(default_factory=dict)         # delegate user id -> [delegator user ids]
     group_members: dict = field(default_factory=dict)      # approval group id -> [user ids]
-    member_ids: set = field(default_factory=set)           # active members of the company
+    member_ids: set = field(default_factory=set)           # active members of the account
 
     @classmethod
     def build(cls):
@@ -54,7 +54,7 @@ class OrgChart:
 
         tenant = require_tenant()
         User = get_user_model()
-        # Only active members of this company count as people (approvers, delegates, Finance).
+        # Only active members of this account count as people (approvers, delegates, Finance).
         chart.member_ids = set(User.objects.filter(
             is_active=True, memberships__tenant=tenant, memberships__is_active=True).values_list("pk", flat=True))
         finance = User.objects.filter(pk__in=chart.member_ids, approval_groups__is_finance=True,
@@ -81,7 +81,7 @@ class OrgChart:
 
     # --- people ----------------------------------------------------------------
     def user_active(self, user_id) -> bool:
-        """Can log in and is an active member of this company."""
+        """Can log in and is an active member of this account."""
         user = self.users.get(user_id)
         return bool(user and user.is_active and user_id in self.member_ids)
 
@@ -152,7 +152,7 @@ class OrgChartMiddleware:
 def get_chart() -> OrgChart:
     from tenants.context import require_tenant
 
-    key = ("chart", require_tenant().pk)   # one chart per company (a request can switch company)
+    key = ("chart", require_tenant().pk)   # one chart per account (a request can switch account)
     scope = _request_scope.get()
     if scope is None:
         return OrgChart.build()

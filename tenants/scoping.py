@@ -1,5 +1,5 @@
 """
-Row-level multi-tenancy: one database, a tenant on every company-owned row.
+Row-level multi-tenancy: one database, a tenant on every account-owned row.
 
 * `TenantOwned` models have a `tenant` column, filled in automatically from the
   active tenant when a row is created.
@@ -7,7 +7,7 @@ Row-level multi-tenancy: one database, a tenant on every company-owned row.
   its report), declared with `TENANT_PATH`.
 * `objects` (the default manager) only returns rows of the active tenant.
   `all_tenants` is the unscoped manager for platform-level code (the Django admin
-  for superusers, migrations, jobs that loop over companies).
+  for superusers, migrations, jobs that loop over accounts).
 * Querysets built while no tenant is active (e.g. form and API field choices
   defined when the code is loaded) are *pending*: every copy made later takes the
   tenant active at that moment. Running a pending queryset with no tenant active
@@ -32,12 +32,12 @@ class TenantQuerySet(models.QuerySet):
         self._tenant_pending = False
 
     def _guard(self):
-        """Refuse to run a queryset that was built without a company (see module docstring)."""
+        """Refuse to run a queryset that was built without a account (see module docstring)."""
         if self._tenant_pending:
             require_tenant()
             raise RuntimeError(
-                f"A {self.model.__name__} queryset built without an active company was run directly. "
-                "Use a copy made while the company is active (e.g. queryset.all()).")
+                f"A {self.model.__name__} queryset built without an active account was run directly. "
+                "Use a copy made while the account is active (e.g. queryset.all()).")
 
     def _clone(self):
         clone = super()._clone()
@@ -105,7 +105,8 @@ class TenantOwned(models.Model):
     TENANT_PATH = "tenant"
     TENANT_REQUIRED = True
 
-    tenant = models.ForeignKey("tenants.Tenant", on_delete=models.CASCADE, related_name="+", editable=False)
+    tenant = models.ForeignKey("tenants.Tenant", on_delete=models.CASCADE, related_name="+", editable=False,
+                               verbose_name="account")
 
     objects = TenantManager()
     all_tenants = models.Manager()

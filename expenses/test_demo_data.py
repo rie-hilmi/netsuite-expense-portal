@@ -15,7 +15,7 @@ from .models import ApprovalRule, Department, Employee, ExpenseTransactionType, 
 
 
 class DemoApprovalRulesTests(TestCase):
-    """load_demo_data builds two companies; these tests look at the main one ('demo')."""
+    """load_demo_data builds two accounts; these tests look at the main one ('demo')."""
 
     def setUp(self):
         ns_client.reset_clients()
@@ -23,14 +23,14 @@ class DemoApprovalRulesTests(TestCase):
         token = _current.set(Tenant.objects.get(slug="demo"))
         self.addCleanup(_current.reset, token)
 
-    def test_two_separate_companies(self):
+    def test_two_separate_accounts(self):
         from django.contrib.auth import get_user_model
 
         from tenants import roles
         from tenants.context import tenant_context
         second = Tenant.objects.get(slug="second")
         with tenant_context(second):
-            self.assertFalse(ApprovalRule.objects.exists())           # rules belong to the demo company
+            self.assertFalse(ApprovalRule.objects.exists())           # rules belong to the demo account
             self.assertEqual(Employee.objects.count(), 4)               # its own copy of the NetSuite data
         admin = get_user_model().objects.get(email="admin@example.com")
         self.assertEqual({(c.tenant.slug, c.role_name) for c in roles.choices_for(admin)},

@@ -200,14 +200,14 @@ def link_users_to_employees() -> int:
     Attach portal logins to NetSuite employees with the same email address.
 
     Several employee records (one per subsidiary) may share an email; they are
-    all linked to the same login. Only members of the active company are linked.
+    all linked to the same login. Only members of the active account are linked.
     Records with a different email can be linked in Setup → Employees.
     """
     from tenants.context import require_tenant
 
     User = get_user_model()
     tenant = require_tenant()
-    members = User.objects.filter(memberships__tenant=tenant, memberships__is_active=True)  # never another company's
+    members = User.objects.filter(memberships__tenant=tenant, memberships__is_active=True)  # never another account's
     linked = 0
     for emp in Employee.objects.filter(user__isnull=True).exclude(email=""):
         user = members.filter(email__iexact=emp.email).order_by("pk").first()

@@ -25,7 +25,7 @@ from django.db.models import Count, Q
 from django.urls import reverse
 
 from tenants.models import Membership, NetSuiteConnection, Tenant, TenantRole
-from tenants.users import company_users
+from tenants.users import account_users
 
 from .forms import StyledFieldsMixin
 from .models import (
@@ -99,7 +99,7 @@ class ApprovalGroupForm(SetupForm):
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
         members = self.fields["members"]
-        members.queryset = company_users().order_by("first_name", "last_name", "email")
+        members.queryset = account_users().order_by("first_name", "last_name", "email")
         members.label_from_instance = _user_label
 
 
@@ -119,7 +119,7 @@ class EmployeeForm(SetupForm):
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
-        self.fields["user"].queryset = company_users(active_only=False).order_by("email")
+        self.fields["user"].queryset = account_users(active_only=False).order_by("email")
         self.fields["user"].label_from_instance = _user_label
 
 
@@ -133,7 +133,7 @@ class DelegationAdminForm(SetupForm):
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
-        users = company_users().order_by("first_name", "last_name", "email")
+        users = account_users().order_by("first_name", "last_name", "email")
         for name in ("delegator", "delegate"):
             self.fields[name].queryset = users
             self.fields[name].label_from_instance = _user_label
@@ -184,7 +184,7 @@ class ApprovalRuleStepForm(SetupForm):
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
-        self.fields["user"].queryset = company_users().order_by("first_name", "email")
+        self.fields["user"].queryset = account_users().order_by("first_name", "email")
         self.fields["user"].label_from_instance = _user_label
         self.fields["group"].queryset = ApprovalGroup.objects.all()
         self.fields["approver_type"].widget.attrs["data-approver-type"] = ""
@@ -199,13 +199,13 @@ StepFormSet = forms.inlineformset_factory(
     can_delete=True)
 
 
-# --- users and roles (per company) -------------------------------------------
+# --- users and roles (per account) -------------------------------------------
 MANAGED_PERMISSION_APPS = ("expenses", "tenants")
 HIDDEN_MODELS = {"historical", "idempotencykey", "reportapprovalstep", "tenant"}
 
 
 def managed_permissions():
-    """Permissions that make sense inside one company (shown in the role editor)."""
+    """Permissions that make sense inside one account (shown in the role editor)."""
     qs = Permission.objects.filter(content_type__app_label__in=MANAGED_PERMISSION_APPS).select_related("content_type")
     return [p for p in qs.order_by("content_type__app_label", "content_type__model", "codename")
             if not any(p.content_type.model.startswith(h) for h in HIDDEN_MODELS)]
@@ -219,14 +219,14 @@ def grantable(user, permissions):
     return [p for p in permissions if f"{p.content_type.app_label}.{p.codename}" in own]
 
 
-def is_company_admin(user):
+def is_account_admin(user):
     from tenants.context import get_current_role
 
     return user.is_superuser or get_current_role(user) == "admin"
 
 
 class RoleForm(SetupForm):
-    """A role is a named set of permissions within this company."""
+    """A role is a named set of permissions within this account."""
 
     class Meta:
         model = TenantRole
@@ -243,7 +243,7 @@ class RoleForm(SetupForm):
     def clean_name(self):
         name = self.cleaned_data["name"].strip()
         if TenantRole.objects.filter(name__iexact=name).exclude(pk=self.instance.pk).exists():
-            raise forms.ValidationError("This company already has a role with this name.")
+            raise forms.ValidationError("This account already has a role with this name.")
         return name
 
     def selected_ids(self):
@@ -281,12 +281,12 @@ def _permission_grid(permissions):
 
 class MemberForm(SetupForm):
     """
-    A person's access to this company: their login (by e-mail, shared with any other
-    companies they belong to) plus this company's roles.
+    A person's access to this account: their login (by e-mail, shared with any other
+    accounts they belong to) plus this account's roles.
 
     Name, e-mail and password belong to the login. They can be set here only while
-    the login is used by this company alone; a person who works for several
-    companies manages them themselves, so one company cannot lock them out of another.
+    the login is used by this account alone; a person who works for several
+    accounts manages them themselves, so one account cannot lock them out of another.
     """
 
     email = forms.EmailField(label="E-mail (login)")
@@ -300,7 +300,7 @@ class MemberForm(SetupForm):
     class Meta:
         model = Membership
         fields = ["email", "first_name", "last_name", "password1", "password2", "is_active", "is_admin", "roles"]
-        labels = {"is_active": "Active (can open this company)", "roles": "Roles"}
+        labels = {"is_active": "Active (can open this account)", "roles": "Roles"}
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
@@ -314,12 +314,12 @@ class MemberForm(SetupForm):
             if self.shared:
                 for name in ("email", "first_name", "last_name", "password1", "password2"):
                     self.fields[name].disabled = True
-                self.fields["email"].help_text = ("This login is also used for other companies, so its name, "
+                self.fields["email"].help_text = ("This login is also used for other accounts, so its name, "
                                                   "e-mail and password are managed by the person.")
         else:
             self.shared = False
         roles = TenantRole.objects.prefetch_related("permissions__content_type").order_by("name")
-        if editor and not is_company_admin(editor):
+        if editor and not is_account_admin(editor):
             own = editor.get_all_permissions()
             allowed = [r for r in roles
                        if all(f"{p.content_type.app_label}.{p.codename}" in own for p in r.permissions.all())]
@@ -337,7 +337,7 @@ class MemberForm(SetupForm):
         if self.login is not None and other.exists():
             raise forms.ValidationError("Another login already uses this e-mail address.")
         if self.login is None and Membership.objects.filter(user__email__iexact=email).exists():
-            raise forms.ValidationError("This person already has access to this company.")
+            raise forms.ValidationError("This person already has access to this account.")
         return email
 
     def clean(self):
@@ -357,7 +357,7 @@ class MemberForm(SetupForm):
                 self.add_error("is_active", "You cannot remove your own access.")
             if self.instance.is_admin and not data.get("is_admin"):
                 self.add_error("is_admin", "You cannot remove your own administrator rights.")
-        if editor and self.instance.pk and not is_company_admin(editor):
+        if editor and self.instance.pk and not is_account_admin(editor):
             self._hidden_roles = set(self.instance.roles.exclude(
                 pk__in=self.fields["roles"].queryset).values_list("pk", flat=True))
         return data
@@ -365,7 +365,7 @@ class MemberForm(SetupForm):
     def save(self, commit=True):
         data = self.cleaned_data
         login = self.login
-        if login is None:   # existing login (another company) or a new one
+        if login is None:   # existing login (another account) or a new one
             login = User.objects.filter(email__iexact=data["email"]).first()
             self.joined_existing = login is not None
             if login is None:
@@ -394,8 +394,8 @@ class MemberForm(SetupForm):
         return membership
 
 
-class CompanyForm(SetupForm):
-    """Platform → Companies: a client company and, when created, its first administrator."""
+class AccountForm(SetupForm):
+    """Platform → Accounts: a client account and, when created, its first administrator."""
 
     admin_email = forms.EmailField(label="First administrator's e-mail", required=False,
                                    help_text="Their login is created if it does not exist yet; they then set up "
@@ -405,7 +405,7 @@ class CompanyForm(SetupForm):
 
     class Meta:
         model = Tenant
-        fields = ["name", "slug", "is_active", "admin_email", "admin_password"]
+        fields = ["name", "slug", "time_zone", "is_active", "admin_email", "admin_password"]
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
@@ -424,7 +424,7 @@ class CompanyForm(SetupForm):
     def save(self, commit=True):
         from tenants.context import tenant_context
 
-        company = super().save()
+        account = super().save()
         email = self.cleaned_data.get("admin_email")
         if email:
             email = email.strip().lower()
@@ -436,9 +436,9 @@ class CompanyForm(SetupForm):
                 else:
                     login.set_unusable_password()
                 login.save()
-            with tenant_context(company):
+            with tenant_context(account):
                 Membership.objects.get_or_create(user=login, defaults={"is_admin": True})
-        return company
+        return account
 
 
 class ConnectionForm(StyledFieldsMixin, forms.ModelForm):
@@ -539,7 +539,7 @@ class Section:
     search: tuple = ("name",)
     queryset: Callable | None = None
     family: str = ""                  # sections shown as tabs on one page (e.g. NetSuite data)
-    menu_group: str = "setup"         # "setup" (per company) or "platform" (superusers: all companies)
+    menu_group: str = "setup"         # "setup" (per account) or "platform" (superusers: all accounts)
     help: str = ""
     filters: list = field(default_factory=list)   # [(param, label, {value: Q})]
 
@@ -624,8 +624,8 @@ SECTIONS = [
             form=MemberForm, can_delete=False, search=("user__email", "user__first_name", "user__last_name"),
             queryset=lambda: Membership.objects.select_related("user").prefetch_related("roles").order_by(
                 "user__email"),
-            help="People with access to this company. One login per e-mail address: someone who works for "
-                 "several companies uses the same login and switches between them. Remove access by "
+            help="People with access to this account. One login per e-mail address: someone who works for "
+                 "several accounts uses the same login and switches between them. Remove access by "
                  "unticking Active, so their history stays.",
             filters=[("active", "Status", {"1": Q(is_active=True), "0": Q(is_active=False)},
                       {"1": "Active", "0": "Inactive"})]),
@@ -646,12 +646,12 @@ SECTIONS = [
             queryset=lambda: Employee.objects.select_related("subsidiary", "department", "supervisor", "user"),
             help="Employees come from NetSuite. Only the portal login can be changed here."),
     # --- NetSuite reference data (read-only, shown as tabs on one page) ---------------
-    Section("companies", "Companies", "company", "buildings", Tenant,
+    Section("accounts", "Accounts", "account", "buildings", Tenant,
             [col("Name", "name"), col("Slug", "slug", "font-mono text-xs"), col("Active", "is_active"),
              col("Created", lambda t: t.created_at.date())],
-            form=CompanyForm, can_delete=False, search=("name", "slug"), menu_group="platform",
-            help="Client companies using the portal. Each has its own users, roles, data and NetSuite account. "
-                 "Deactivate a company to block its logins and syncs."),
+            form=AccountForm, can_delete=False, search=("name", "slug"), menu_group="platform",
+            help="Client accounts using the portal: one per customer and NetSuite account. Each has its own users, roles and data. "
+                 "Deactivate a account to block its logins and syncs."),
     _reference("subsidiaries", "Subsidiaries", "subsidiary", Subsidiary, extra=[col("Currency", "currency")],
                queryset=lambda: Subsidiary.objects.select_related("currency")),
     _reference("departments", "Departments", "department", Department),

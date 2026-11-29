@@ -8,7 +8,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
-from .setup import BY_KEY, FAMILIES, ConnectionForm, StepFormSet, family_tabs, has_any_perm, is_company_admin
+from .setup import BY_KEY, FAMILIES, ConnectionForm, StepFormSet, family_tabs, has_any_perm, is_account_admin
 
 
 def _section(key, user, action=None):
@@ -55,7 +55,7 @@ def setup_edit(request, key, pk=None):
     section = _section(key, request.user, "view" if pk else "add")
     obj = get_object_or_404(section.get_queryset(), pk=pk) if pk else None
     if obj is not None and getattr(obj, "is_admin", False) and section.key == "users" \
-            and not is_company_admin(request.user):
+            and not is_account_admin(request.user):
         raise PermissionDenied   # only administrators edit administrators
     can_save = section.allowed(request.user, "change" if pk else "add")
     if section.read_only:
@@ -79,8 +79,8 @@ def setup_edit(request, key, pk=None):
                 steps.instance = saved
                 steps.save()
         if getattr(form, "joined_existing", False):
-            messages.success(request, f"{saved.user.email} already had a login (another company); "
-                                      "it now has access to this company too, with the same password.")
+            messages.success(request, f"{saved.user.email} already had a login (another account); "
+                                      "it now has access to this account too, with the same password.")
         else:
             messages.success(request, f"{section.singular.capitalize()} “{saved}” saved.")
         if "save_add" in request.POST:
@@ -136,7 +136,7 @@ def _history(obj, limit=15):
 
 @login_required
 def netsuite_connection(request):
-    """Setup → NetSuite connection: how this company's portal signs in to its NetSuite account."""
+    """Setup → NetSuite connection: how the portal signs in to this account's NetSuite."""
     from tenants.models import NetSuiteConnection
 
     if not has_any_perm(request.user, NetSuiteConnection):

@@ -3,6 +3,7 @@
 {% block content %}
 {% include "expenses/setup/_tabs.html" %}
 <nav class="breadcrumb" aria-label="Breadcrumb">
+  {% if tenant %}<span><i class="bi bi-buildings"></i> {{ tenant.name }}</span><i class="bi bi-chevron-right"></i>{% endif %}
   <span>Setup</span><i class="bi bi-chevron-right"></i><a href="{{ section.list_url }}">{{ section.label }}</a>
 </nav>
 <div class="page-header"><div>

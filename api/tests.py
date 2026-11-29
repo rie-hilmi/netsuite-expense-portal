@@ -420,7 +420,7 @@ class IntegrationLogTests(APIBase):
         # payment deleted in NetSuite -> back to Approved
         good.post(self.URL, {"ns_internal_id": report.ns_internal_id, "status": "approved",
                              "ns_status": "Approved by Accounting"}, format="json")
-        # a call with a wrong key cannot be tied to a company: logged without one (platform view only)
+        # a call with a wrong key cannot be tied to a account: logged without one (platform view only)
         logs = list(IntegrationLog.all_tenants.filter(direction="inbound").order_by("id"))
         self.assertEqual([(l.response_status, l.success) for l in logs], [(401, False), (200, True), (200, True)])
         self.assertEqual([l.tenant_id for l in logs], [None, self.tenant.pk, self.tenant.pk])

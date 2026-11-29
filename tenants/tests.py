@@ -1,6 +1,6 @@
 """
-Multi-company behaviour: isolation between companies, e-mail login, NetSuite-style
-role switching, per-company NetSuite connections, jobs and the platform pages.
+Multi-account behaviour: isolation between accounts, e-mail login, NetSuite-style
+role switching, per-account NetSuite connections, jobs and the platform pages.
 """
 from datetime import date
 from decimal import Decimal
@@ -23,11 +23,11 @@ from .models import Membership, NetSuiteConnection, Tenant, TenantRole
 from .testing import TenantTestCase, grant, switch
 
 User = get_user_model()
-TOKEN_A, TOKEN_B = "token-for-company-a-0123456789", "token-for-company-b-0123456789"
+TOKEN_A, TOKEN_B = "token-for-account-a-0123456789", "token-for-account-b-0123456789"
 
 
-class TwoCompanies(TenantTestCase):
-    """Company A (the test company) and company B, each with its own NetSuite data and people."""
+class TwoAccounts(TenantTestCase):
+    """Account A (the test account) and account B, each with its own NetSuite data and people."""
 
     tenant_name, tenant_slug = "Alpha", "alpha"
 
@@ -35,7 +35,7 @@ class TwoCompanies(TenantTestCase):
         self.a = self.tenant
         pull_reference_data(client=MockNetSuiteClient())
         self.alice = User.objects.create_user("alice@a.example", "alice@a.example", "pw")   # member of A
-        self.b = self.other_company("Beta", "beta")
+        self.b = self.other_account("Beta", "beta")
         with tenant_context(self.b):
             pull_reference_data(client=MockNetSuiteClient())
             self.bob = User.objects.create_user("bob@b.example", "bob@b.example", "pw")      # member of B
@@ -51,29 +51,29 @@ class TwoCompanies(TenantTestCase):
         return report
 
 
-class IsolationTests(TwoCompanies):
-    def test_each_company_sees_only_its_rows(self):
+class IsolationTests(TwoAccounts):
+    def test_each_account_sees_only_its_rows(self):
         self.assertEqual(list(ExpenseReport.objects.all()), [self.a_report])
         with tenant_context(self.b):
             self.assertEqual(list(ExpenseReport.objects.all()), [self.b_report])
             self.assertEqual(ExpenseReport.objects.filter(pk=self.a_report.pk).count(), 0)
-        # the same NetSuite IDs exist in both companies, as separate rows
+        # the same NetSuite IDs exist in both accounts, as separate rows
         self.assertEqual(ExpenseCategory.all_tenants.filter(ns_id="3").count(), 2)
 
-    def test_related_rows_follow_the_company(self):
+    def test_related_rows_follow_the_account(self):
         self.assertEqual(self.a_report.lines.count(), 1)
         with tenant_context(self.b):
             from expenses.models import ExpenseLine
             self.assertFalse(ExpenseLine.objects.filter(report=self.a_report).exists())
 
-    def test_no_company_no_data(self):
+    def test_no_account_no_data(self):
         with no_tenant():
             with self.assertRaises(NoActiveTenant):
                 list(ExpenseReport.objects.all())
             with self.assertRaises(NoActiveTenant):
                 ExpenseReport.objects.create(employee=self.a_report.employee, purpose="x")
 
-    def test_querysets_built_without_company_take_the_active_one(self):
+    def test_querysets_built_without_account_take_the_active_one(self):
         with no_tenant():
             pending = ExpenseCategory.objects.filter(is_active=True)      # e.g. a form field at import time
         with tenant_context(self.b):
@@ -82,7 +82,7 @@ class IsolationTests(TwoCompanies):
         with self.assertRaises(RuntimeError):
             list(pending)                                                  # never run the shared object itself
 
-    def test_web_pages_never_show_another_companys_records(self):
+    def test_web_pages_never_show_another_accounts_records(self):
         self.client.force_login(self.alice)
         self.assertEqual(self.client.get(reverse("expenses:report_detail", args=[self.b_report.pk])).status_code,
                          404)
@@ -97,20 +97,20 @@ class IsolationTests(TwoCompanies):
         self.assertIn("alice@a.example", users)
         self.assertNotIn("bob@b.example", users)
 
-    def test_pickers_only_offer_this_companys_people(self):
+    def test_pickers_only_offer_this_accounts_people(self):
         from expenses.setup import ApprovalGroupForm
         members = ApprovalGroupForm().fields["members"].queryset
         self.assertIn(self.alice, members)
         self.assertNotIn(self.bob, members)
 
-    def test_api_user_cannot_reach_other_company(self):
+    def test_api_user_cannot_reach_other_account(self):
         api = APIClient()
         api.force_authenticate(self.alice)
         self.assertEqual(api.get(f"/api/v1/reports/{self.b_report.pk}/").status_code, 404)
-        resp = api.get("/api/v1/me/", HTTP_X_ROLE=f"{self.b.pk}:employee")   # not her company
+        resp = api.get("/api/v1/me/", HTTP_X_ROLE=f"{self.b.pk}:employee")   # not her account
         self.assertEqual(resp.status_code, 403)
 
-    def test_linking_employees_ignores_other_companies_logins(self):
+    def test_linking_employees_ignores_other_accounts_logins(self):
         from expenses.models import Employee
         from netsuite.sync import link_users_to_employees
         with tenant_context(self.b):
@@ -120,7 +120,7 @@ class IsolationTests(TwoCompanies):
         self.assertFalse(Employee.objects.filter(user__username="sneaky").exists())
 
 
-class InboundKeyTests(TwoCompanies):
+class InboundKeyTests(TwoAccounts):
     def setUp(self):
         super().setUp()
         self.set_netsuite(inbound_token=TOKEN_A)
@@ -129,8 +129,8 @@ class InboundKeyTests(TwoCompanies):
             from .models import hash_token
             conn.inbound_token_hash = hash_token(TOKEN_B)
             conn.save()
-        for report, company in ((self.a_report, self.a), (self.b_report, self.b)):
-            with tenant_context(company):
+        for report, account in ((self.a_report, self.a), (self.b_report, self.b)):
+            with tenant_context(account):
                 ExpenseReport.objects.filter(pk=report.pk).update(status="approved", ns_internal_id="777")
 
     def post(self, token):
@@ -139,8 +139,8 @@ class InboundKeyTests(TwoCompanies):
         return api.post("/api/v1/netsuite/expense-report-status/",
                         {"ns_internal_id": "777", "status": "paid", "paid_date": "2026-12-01"}, format="json")
 
-    def test_key_selects_the_company(self):
-        self.assertEqual(self.post(TOKEN_B).status_code, 200)        # same NetSuite ID in both companies
+    def test_key_selects_the_account(self):
+        self.assertEqual(self.post(TOKEN_B).status_code, 200)        # same NetSuite ID in both accounts
         self.a_report.refresh_from_db()
         self.b_report.refresh_from_db()
         self.assertEqual((self.a_report.status, self.b_report.status), ("approved", "paid"))
@@ -148,7 +148,7 @@ class InboundKeyTests(TwoCompanies):
             self.assertTrue(IntegrationLog.objects.filter(direction="inbound", success=True).exists())
         self.assertFalse(IntegrationLog.objects.filter(direction="inbound").exists())
 
-    def test_inactive_company_key_refused(self):
+    def test_inactive_account_key_refused(self):
         Tenant.objects.filter(pk=self.b.pk).update(is_active=False)
         self.assertEqual(self.post(TOKEN_B).status_code, 401)
 
@@ -177,14 +177,14 @@ class EmailLoginTests(TenantTestCase):
         resp = self.client.post("/accounts/login/", {"username": "WEB@example.com", "password": "pw-12345"})
         self.assertEqual(resp.status_code, 302)
 
-    def test_no_company_access(self):
+    def test_no_account_access(self):
         with no_tenant():
             loner = User.objects.create_user("loner", "loner@example.com", "pw")
         self.client.force_login(loner)
         self.assertRedirects(self.client.get("/"), reverse("tenants:no_access"), target_status_code=403)
 
 
-class RoleSwitchTests(TwoCompanies):
+class RoleSwitchTests(TwoAccounts):
     def setUp(self):
         super().setUp()
         self.finance = TenantRole.objects.create(name="Finance")
@@ -226,7 +226,7 @@ class RoleSwitchTests(TwoCompanies):
         api = APIClient()
         api.force_authenticate(self.alice)
         me = api.get("/api/v1/me/", HTTP_X_ROLE=f"{self.b.pk}:admin").data
-        self.assertEqual((me["company"]["slug"], me["role"]["name"]), ("beta", "Administrator"))
+        self.assertEqual((me["account"]["slug"], me["role"]["name"]), ("beta", "Administrator"))
         self.assertEqual(len(me["roles"]), 3)
         # as B's administrator she sees B's reports; as a clerk in A she does not
         self.assertEqual(api.get(f"/api/v1/reports/{self.b_report.pk}/", HTTP_X_ROLE=f"{self.b.pk}:admin")
@@ -252,21 +252,21 @@ def count_reports():
     return list(ExpenseReport.objects.values_list("pk", flat=True))
 
 
-class JobTests(TwoCompanies):
-    def test_queued_job_runs_for_its_company(self):
+class JobTests(TwoAccounts):
+    def test_queued_job_runs_for_its_account(self):
         self.assertEqual(jobs.run_in_tenant(self.b.pk, "tenants.tests.count_reports"), [self.b_report.pk])
         self.assertEqual(jobs.run_in_tenant(self.a.pk, "tenants.tests.count_reports"), [self.a_report.pk])
         Tenant.objects.filter(pk=self.b.pk).update(is_active=False)
         self.assertIn("skipped", jobs.run_in_tenant(self.b.pk, "tenants.tests.count_reports"))
 
-    def test_scheduled_job_runs_for_every_company(self):
+    def test_scheduled_job_runs_for_every_account(self):
         from expenses.tasks import send_approval_reminders
         with no_tenant():
             summary = send_approval_reminders()
         self.assertIn("alpha:", summary)
         self.assertIn("beta:", summary)
 
-    def test_push_uses_the_companys_connection(self):
+    def test_push_uses_the_accounts_connection(self):
         with tenant_context(self.b):
             NetSuiteConnection.objects.filter(tenant=self.b).update(external_id_prefix="BETA-")
             self.b.refresh_from_db()
@@ -335,10 +335,10 @@ class ConnectionPageTests(TenantTestCase):
 
 
 class PlatformTests(TestCase):
-    def test_create_company_page_and_command(self):
+    def test_create_account_page_and_command(self):
         platform = User.objects.create_superuser("platform", "platform@example.com", "pw")
         self.client.force_login(platform)
-        resp = self.client.post(reverse("expenses:setup_add", args=["companies"]),
+        resp = self.client.post(reverse("expenses:setup_add", args=["accounts"]),
                                 {"name": "Gamma Ltd", "slug": "gamma", "is_active": "on",
                                  "admin_email": "boss@gamma.example", "admin_password": "Long-pass-123"})
         self.assertEqual(resp.status_code, 302, resp.content[:800])
@@ -346,27 +346,59 @@ class PlatformTests(TestCase):
         boss = User.objects.get(email="boss@gamma.example")
         self.assertTrue(Membership.all_tenants.get(tenant=gamma, user=boss).is_admin)
         with tenant_context(gamma):
-            self.assertIsNotNone(ApprovalGroup.finance())        # every company starts with a Finance group
+            self.assertIsNotNone(ApprovalGroup.finance())        # every account starts with a Finance group
         self.assertEqual(gamma.netsuite.auth_mode, "mock")
-        call_command("create_company", "Delta", "--admin-email", "boss@gamma.example", stdout=StringIO())
-        self.assertEqual(len(roles.choices_for(boss)), 2)          # one login, two companies
+        call_command("create_account", "Delta", "--admin-email", "boss@gamma.example", stdout=StringIO())
+        self.assertEqual(len(roles.choices_for(boss)), 2)          # one login, two accounts
 
-    def test_company_admins_cannot_see_platform_pages(self):
-        company = Tenant.objects.create(name="Eps", slug="eps")
+    def test_account_admins_cannot_see_platform_pages(self):
+        account = Tenant.objects.create(name="Eps", slug="eps")
         admin = User.objects.create_user("a@eps.example", "a@eps.example", "pw")
-        Membership.all_tenants.create(tenant=company, user=admin, is_admin=True)
+        Membership.all_tenants.create(tenant=account, user=admin, is_admin=True)
         self.client.force_login(admin)
-        self.assertEqual(self.client.get(reverse("expenses:setup_list", args=["companies"])).status_code, 403)
+        self.assertEqual(self.client.get(reverse("expenses:setup_list", args=["accounts"])).status_code, 403)
         self.assertNotIn("Platform", [g["label"] for g in self.client.get("/").context["menu"]])
 
 
 class MigrationTests(TestCase):
-    """The first-company migration's helpers, on the current schema."""
+    """The first-account migration's helpers, on the current schema."""
 
-    def test_rules_and_reports_need_a_company(self):
+    def test_rules_and_reports_need_a_account(self):
         token = _current.set(None)
         try:
             with self.assertRaises(NoActiveTenant):
                 ApprovalRule.objects.create(name="x")
         finally:
             _current.reset(token)
+
+
+class AccountDisplayAndTimeZoneTests(TwoAccounts):
+    def test_admin_shows_the_account_read_only(self):
+        from expenses.models import Subsidiary
+        root = User.objects.create_superuser("root", "root@example.com", "pw")
+        self.client.force_login(root)
+        switch(self.client, self.a)
+        sub = Subsidiary.objects.get(name="Parent Company")
+        page = self.client.get(reverse("admin:expenses_subsidiary_change", args=[sub.pk]))
+        self.assertContains(page, "Account:")
+        self.assertContains(page, "Alpha")
+        self.assertNotContains(page, 'name="tenant"')                 # cannot be changed
+        listing = self.client.get(reverse("admin:expenses_subsidiary_changelist"))
+        self.assertContains(listing, "column-tenant")
+
+    def test_time_zone_follows_the_account(self):
+        from django.utils import timezone
+        Tenant.objects.filter(pk=self.b.pk).update(time_zone="Asia/Jakarta")
+        self.b.refresh_from_db()
+        with tenant_context(self.b):
+            self.assertEqual(str(timezone.get_current_timezone()), "Asia/Jakarta")
+        self.assertNotEqual(str(timezone.get_current_timezone()), "Asia/Jakarta")
+        Membership.all_tenants.create(tenant=self.b, user=self.alice)
+        self.client.force_login(self.alice)
+        switch(self.client, self.b, "employee")
+        from unittest import mock
+
+        from .context import activate_time_zone
+        with mock.patch("tenants.middleware.activate_time_zone", wraps=activate_time_zone) as used:
+            self.client.get("/")
+        self.assertIn(mock.call(self.b), used.call_args_list)           # the request ran in Jakarta time

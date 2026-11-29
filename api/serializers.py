@@ -65,21 +65,21 @@ class MeSerializer(serializers.ModelSerializer):
     is_finance = serializers.SerializerMethodField()
     has_team = serializers.SerializerMethodField()
     approval_count = serializers.SerializerMethodField()
-    company = serializers.SerializerMethodField(help_text="The company this call ran in.")
+    account = serializers.SerializerMethodField(help_text="The account this call ran in.")
     role = serializers.SerializerMethodField(help_text="The role this call ran in.")
     roles = serializers.SerializerMethodField(
-        help_text="Every company and role this login may use. Send a `key` as the X-Role header to switch.")
+        help_text="Every account and role this login may use. Send a `key` as the X-Role header to switch.")
 
     class Meta:
         model = get_user_model()
-        fields = ["id", "email", "first_name", "last_name", "company", "role", "roles", "employees", "is_finance",
+        fields = ["id", "email", "first_name", "last_name", "account", "role", "roles", "employees", "is_finance",
                   "has_team", "approval_count"]
 
     def _request(self):
         request = self.context.get("request")
         return getattr(request, "_request", request)
 
-    def get_company(self, user) -> dict:
+    def get_account(self, user) -> dict:
         tenant = getattr(self._request(), "tenant", None)
         return {"id": tenant.pk, "slug": tenant.slug, "name": tenant.name} if tenant else {}
 
@@ -91,7 +91,7 @@ class MeSerializer(serializers.ModelSerializer):
         from tenants import roles as tenant_roles
 
         choices = getattr(self._request(), "role_choices", None) or tenant_roles.choices_for(user)
-        return [{"key": c.key, "company": c.tenant.name, "company_slug": c.tenant.slug, "role": c.role_name}
+        return [{"key": c.key, "account": c.tenant.name, "account_slug": c.tenant.slug, "role": c.role_name}
                 for c in choices]
 
     @extend_schema_field(EmployeeSerializer(many=True))
@@ -520,9 +520,9 @@ class DelegationSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if request is not None and request.user.is_authenticated:
             from expenses.models import Employee
-            from tenants.users import company_users
+            from tenants.users import account_users
 
-            self.fields["delegate"].queryset = company_users().filter(
+            self.fields["delegate"].queryset = account_users().filter(
                 pk__in=Employee.objects.filter(is_active=True).values("user_id")).exclude(pk=request.user.pk)
 
     def get_delegate_name(self, obj) -> str:

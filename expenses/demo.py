@@ -38,7 +38,7 @@ EMAILS = {u: e for u, _, _, e in APPROVERS} | {"finance": "finance@example.com",
 
 
 def demo_login(email, first="", last="", roles=(), is_admin=False):
-    """A demo login (password demo1234), member of the active company with the given roles."""
+    """A demo login (password demo1234), member of the active account with the given roles."""
     from tenants.models import Membership, TenantRole
 
     User = get_user_model()

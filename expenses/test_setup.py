@@ -170,8 +170,8 @@ class UserAndRoleTests(BaseCase):
         self.assertTrue(user.check_password("A-long-pass-123"))
         self.assertEqual(list(self.membership(user).roles.all()), [role])
 
-    def test_existing_login_from_another_company_is_reused(self):
-        other = self.other_company()
+    def test_existing_login_from_another_account_is_reused(self):
+        other = self.other_account()
         from tenants.context import tenant_context
         with tenant_context(other):
             shared = User.objects.create_user("shared@example.com", "shared@example.com", "their-own-pw")
@@ -183,11 +183,11 @@ class UserAndRoleTests(BaseCase):
                                  "password1": "Overwrite-123!", "password2": "Overwrite-123!"}, follow=True)
         self.assertContains(resp, "already had a login")
         shared.refresh_from_db()
-        self.assertTrue(shared.check_password("their-own-pw"))        # one company cannot change it
+        self.assertTrue(shared.check_password("their-own-pw"))        # one account cannot change it
         self.assertEqual(Membership.all_tenants.filter(user=shared).count(), 2)
 
     def test_shared_login_details_are_read_only(self):
-        other = self.other_company()
+        other = self.other_account()
         Membership.all_tenants.create(tenant=other, user=self.emp_user)
         self.client.force_login(self.admin)
         switch(self.client, self.tenant)

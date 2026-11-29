@@ -9,19 +9,19 @@ class TenantAdmin(admin.ModelAdmin):
     search_fields = ("name", "slug")
 
 
-class CompanyScopedAdmin(admin.ModelAdmin):
-    """Shows the company you are working in (switch with 'Change role')."""
+class AccountScopedAdmin(admin.ModelAdmin):
+    """Shows the account you are working in (switch with 'Change role')."""
 
 
 @admin.register(Membership)
-class MembershipAdmin(CompanyScopedAdmin):
+class MembershipAdmin(AccountScopedAdmin):
     list_display = ("user", "is_admin", "is_active", "last_used_at")
     filter_horizontal = ("roles",)
     search_fields = ("user__email",)
 
 
 @admin.register(TenantRole)
-class TenantRoleAdmin(CompanyScopedAdmin):
+class TenantRoleAdmin(AccountScopedAdmin):
     list_display = ("name", "description")
     filter_horizontal = ("permissions",)
 

@@ -173,7 +173,7 @@ class CashAdvanceTests(CashAdvanceBase):
         with self.assertRaisesMessage(ValidationError, "exactly the lines of its Cash Advance"):
             services.submit(settlement, self.emp)
 
-    def test_actual_higher_company_pays_the_difference(self):
+    def test_actual_higher_account_pays_the_difference(self):
         ca = self.paid_advance()                                           # 400 advance
         services.create_settlement(ca, self.emp)
         self.settle(ca, [Decimal("320"), Decimal("130")], submit="1")      # 450 actual

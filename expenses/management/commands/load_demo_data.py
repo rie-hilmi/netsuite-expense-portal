@@ -13,7 +13,7 @@ FINANCE_MODELS = ["approvalrule", "approvalrulestep", "approvalgroup", "category
 
 
 class Command(BaseCommand):
-    help = ("Create two demo companies (simulated NetSuite) with users, roles, approval rules and limits. "
+    help = ("Create two demo accounts (simulated NetSuite) with users, roles, approval rules and limits. "
             "For local development only. Password for every demo login: demo1234.")
 
     def handle(self, *args, **options):
@@ -27,8 +27,8 @@ class Command(BaseCommand):
             platform.set_password(PASSWORD)
             platform.save()
 
-        # --- Company 1: the full demo (hierarchy, approval rules, limits) -----------------
-        first, _ = Tenant.objects.get_or_create(slug="demo", defaults={"name": "Demo Company"})
+        # --- Account 1: the full demo (hierarchy, approval rules, limits) -----------------
+        first, _ = Tenant.objects.get_or_create(slug="demo", defaults={"name": "Demo Company", "time_zone": "Asia/Jakarta"})
         with tenant_context(first):
             finance_role(first)
             demo.demo_login("admin@example.com", "Ada", "Admin", is_admin=True)
@@ -39,24 +39,24 @@ class Command(BaseCommand):
             demo.load(stdout=self.stdout)
             _demo_limits()
 
-        # --- Company 2: a second client, to show separation and switching ---------------
+        # --- Account 2: a second client, to show separation and switching ---------------
         second, _ = Tenant.objects.get_or_create(slug="second", defaults={"name": "Second Company"})
         with tenant_context(second):
             finance_role(second)
             demo.demo_login("admin@second.example.com", "Sid", "Second", is_admin=True)
-            demo.demo_login("admin@example.com", is_admin=True)            # one login, two companies
+            demo.demo_login("admin@example.com", is_admin=True)            # one login, two accounts
             demo.demo_login("manager@example.com", roles=["Finance"])      # a different role here
             demo.demo_login("employee@example.com")
             pull_reference_data(client=MockNetSuiteClient(), stdout=self.stdout)
 
         self.stdout.write(self.style.SUCCESS(
-            "Demo companies: 'Demo Company' and 'Second Company'. Log in by e-mail, password demo1234:\n"
-            "  admin@example.com      administrator of both companies (switch with 'Change role')\n"
+            "Demo accounts: 'Demo Company' and 'Second Company'. Log in by e-mail, password demo1234:\n"
+            "  admin@example.com      administrator of both accounts (switch with 'Change role')\n"
             "  manager@example.com    employee in Demo Company, Finance role in Second Company\n"
             "  staff@ / employee@ / finance@example.com, approvers cfo@, sales.director@, eng.lead@, "
             "treasury@, country.manager@, engineer@example.com\n"
             "  admin@second.example.com   administrator of Second Company only\n"
-            "  platform@example.com   platform operator (Platform → Companies)"))
+            "  platform@example.com   platform operator (Platform → Accounts)"))
 
 
 def finance_role(tenant):
