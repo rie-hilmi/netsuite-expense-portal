@@ -50,12 +50,17 @@ class MenuTests(BaseCase):
         for label in ("Approval rules", "Category limits", "Users", "Roles", "NetSuite data", "NetSuite integration"):
             self.assertIn(label, setup)
 
-    def test_django_admin_link_only_for_staff(self):
+    def test_django_admin_only_for_superusers(self):
         login(self.client, self.emp_user)
         self.assertNotContains(self.client.get(reverse("expenses:report_list")), "Django admin")
-        self.emp_user.is_staff = True
+        self.emp_user.is_staff = True                    # "staff" alone is not enough any more
+        self.emp_user.save()
+        self.assertNotContains(self.client.get(reverse("expenses:report_list")), "Django admin")
+        self.assertNotEqual(self.client.get("/admin/").status_code, 200)   # sent to the admin login
+        self.emp_user.is_superuser = True
         self.emp_user.save()
         self.assertContains(self.client.get(reverse("expenses:report_list")), "Django admin (fallback)")
+        self.assertEqual(self.client.get("/admin/").status_code, 200)
 
 
 class SetupPageTests(BaseCase):

@@ -90,7 +90,7 @@ Log in **by e-mail**; every demo password is `demo1234`.
 | `staff@example.com`, `finance@example.com` | Rest of the demo hierarchy (`staff` → `employee` → `manager`, plus Finance) |
 | `cfo@`, `sales.director@`, `eng.lead@`, `treasury@`, `country.manager@`, `engineer@example.com` | Approvers named in the sample approval rules |
 | `admin@second.example.com` | Administrator of *Second Company* only |
-| `platform@example.com` | Platform operator: *Platform → Accounts* (create client accounts) |
+| `platform@example.com` | System owner (superuser): the Django admin at `/admin/`, where accounts are created |
 
 *Demo Company* also has **sample approval rules** (`expenses/demo.py`) covering every
 transaction type, department (Sales, Engineering, Finance) and subsidiary (USD and
@@ -244,8 +244,8 @@ request and NetSuite's answer are in **Setup → NetSuite integration** (integra
    four values. Test as in E.
 
 ### 2. Portal setup
-1. The platform operator creates the account (*Platform → Accounts → New*, or
-   `python manage.py create_account "Acme Indonesia" --admin-email it@acme.example`).
+1. The system owner creates the account in the **Django admin** (`/admin/` → *Accounts* →
+   *Add*), or with `python manage.py create_account "Acme Indonesia" --admin-email it@acme.example`.
 2. The account's administrator logs in and fills in **Setup → NetSuite connection**
    (see [NetSuite sign-in step by step](#netsuite-sign-in-step-by-step)), then clicks
    *Test connection*.
@@ -732,13 +732,14 @@ last) and switch with **Change role** in the sidebar.
   permissions, even if the same person also has *Finance*. Background jobs, and checks
   about *other* people (who to notify, who may approve), use all of that person's roles
   in the account.
-* **Roles belong to a account** (*Setup → Roles*). A role in one account grants
+* **Roles belong to an account** (*Setup → Roles*). A role in one account grants
   nothing in another.
 * **Account administrator** (*Setup → Users*, tick *Account administrator*): every
   permission in that account, including users, roles and the NetSuite connection.
-* **Platform operator** (a Django superuser): *Platform → Accounts* to create and
-  deactivate client accounts, and can open any account as its administrator.
-* **Shared logins are protected:** a account can give an existing login access, but
+* **System owner** (a Django superuser, i.e. you): the only one who creates, changes and
+  deactivates accounts, in the **Django admin** (there is no account page in the portal).
+  A superuser can also open any account as its administrator.
+* **Shared logins are protected:** an account can give an existing login access, but
   cannot change its name, e-mail or password; the person manages those.
 * **API:** `GET /me/` lists `roles`. Send one as the header `X-Role: <key>` to choose
   the account and role (default: the last one used).
@@ -759,16 +760,16 @@ the menu button or *Collapse menu* (remembered per browser); on phones it slides
 **Account settings** (*Setup → Account settings*, account administrators): name, logo
 (PNG/JPG/WebP, resized to 256 px and stored in the database) and time zone.
 
-**Time zone per account** (*Setup → Account settings* or *Platform → Accounts*, e.g. `Asia/Jakarta`): pages, report
+**Time zone per account** (*Setup → Account settings* or the Django admin, e.g. `Asia/Jakarta`): pages, report
 dates, "today" in policy checks and scheduled jobs use it. Empty: `DJANGO_TIME_ZONE`.
 
 **Each account's NetSuite** is configured on *Setup → NetSuite connection*: sign-in mode,
 account, keys (encrypted), behaviour, receipt RESTlet, and the key NetSuite uses to
 call back. Jobs and commands run per account (`--account <slug>`, default all).
 
-**Creating a account:** *Platform → Accounts → New* (with its first administrator's
+**Creating an account:** Django admin → *Accounts* → *Add* (with its first administrator's
 e-mail), or `python manage.py create_account "Acme Indonesia" --admin-email
-it@acme.example`. New accounts start in demo mode with a Finance approval group.
+it@acme.example`. Accounts cannot be deleted, only deactivated, so their data and history stay. New accounts start in demo mode with a Finance approval group.
 
 **Encryption key (production).** Generate one and set `FIELD_ENCRYPTION_KEYS`:
 ```bash
@@ -799,7 +800,6 @@ Administrators work in the portal, not in the Django admin. The left menu has tw
   Expense categories, Out-of-office delegations, Users, Roles, Employees, NetSuite
   connection, NetSuite data (subsidiaries, departments, classes, locations, currencies,
   transaction types, accounting periods, exchange rates) and NetSuite integration.
-* **Platform** (platform operators only): Accounts.
 
 **Permissions decide what is shown.** A Setup item appears when the user holds *any*
 permission on it (view, add, change or delete), and the Setup group appears when at least
@@ -824,8 +824,9 @@ one item does. On the page:
   categories allow only the portal's *receipt required* rule; employees only the
   *Portal login* link.
 * Changes keep a **history** (who, when), shown at the bottom of each record.
-* The **Django admin** (`/admin/`) is still there as a fallback for platform operators,
-  linked at the bottom of the menu for `is_staff` logins. It shows the account you are
+* The **Django admin** (`/admin/`) is the system owner's tool: only **superusers** can open
+  it (a "staff" flag alone is not enough), and only they see its link at the bottom of
+  the menu. Accounts are managed there. For other records it shows the account you are
   working in.
 
 ## Expense delegates (entering on behalf)
@@ -1071,7 +1072,7 @@ Cloud Run, AWS App Runner/ECS, or Azure Container Apps.
 cp .env.example .env                # set DJANGO_SECRET_KEY etc.
 docker compose up --build -d db web worker
 docker compose run --rm release
-docker compose run --rm web manage createsuperuser       # platform operator (e-mail + password)
+docker compose run --rm web manage createsuperuser       # system owner (e-mail + password)
 docker compose run --rm web manage create_account "Acme" --admin-email it@acme.example
 # http://localhost:8000
 ```

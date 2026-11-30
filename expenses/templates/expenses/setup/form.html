@@ -2,7 +2,7 @@
 {% block title %}{% if obj %}{{ obj }}{% else %}New {{ section.singular }}{% endif %} · Setup · Expense Portal{% endblock %}
 {% block content %}
 <nav class="breadcrumb" aria-label="Breadcrumb">
-  {% if tenant and section.menu_group != "platform" %}<span><i class="bi bi-buildings"></i> {{ tenant.name }}</span><i class="bi bi-chevron-right"></i>{% endif %}
+  {% if tenant %}<span><i class="bi bi-buildings"></i> {{ tenant.name }}</span><i class="bi bi-chevron-right"></i>{% endif %}
   <span>Setup</span><i class="bi bi-chevron-right"></i>
   <a href="{% if section.key == 'approval-rules' %}{% url 'expenses:approval_rules' %}{% else %}{{ section.list_url }}{% endif %}">{{ section.label }}</a>
 </nav>

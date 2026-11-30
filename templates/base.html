@@ -93,7 +93,7 @@
       </ul>
     </div>
     {% endfor %}
-    {% if user.is_staff %}
+    {% if user.is_superuser %}
     <div class="mt-6 border-t border-slate-200 pt-3">
       <a href="{% url 'admin:index' %}" class="side-link text-xs text-slate-500" title="Django admin (fallback)"><i class="bi bi-tools"></i><span class="side-text">Django admin (fallback)</span></a>
     </div>

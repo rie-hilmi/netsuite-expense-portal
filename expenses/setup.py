@@ -510,59 +510,6 @@ OptionFormSet = forms.inlineformset_factory(
     CustomField, CustomFieldOption, form=CustomFieldOptionForm, extra=1, can_delete=True)
 
 
-class AccountForm(SetupForm):
-    """Platform → Accounts: a client account and, when created, its first administrator."""
-
-    admin_email = forms.EmailField(label="First administrator's e-mail", required=False,
-                                   help_text="Their login is created if it does not exist yet; they then set up "
-                                             "users, roles and the NetSuite connection themselves.")
-    admin_password = forms.CharField(label="Password for a new login", required=False,
-                                     widget=forms.PasswordInput(render_value=False))
-
-    class Meta:
-        model = Tenant
-        fields = ["name", "slug", "time_zone", "is_active", "admin_email", "admin_password"]
-
-    def __init__(self, *a, **kw):
-        from tenants.models import TIME_ZONES
-
-        super().__init__(*a, **kw)
-        self.fields["time_zone"] = forms.ChoiceField(
-            choices=[("", "Server default")] + TIME_ZONES, required=False, label="Time zone",
-            help_text=Tenant._meta.get_field("time_zone").help_text,
-            widget=forms.Select(attrs={"class": "select"}))
-        if self.instance.pk:
-            del self.fields["admin_email"], self.fields["admin_password"]
-            self.fields["slug"].disabled = True     # used by the API and commands
-        else:
-            self.fields["admin_email"].required = True
-
-    def clean_admin_password(self):
-        value = self.cleaned_data.get("admin_password")
-        if value:
-            validate_password(value)
-        return value
-
-    def save(self, commit=True):
-        from tenants.context import tenant_context
-
-        account = super().save()
-        email = self.cleaned_data.get("admin_email")
-        if email:
-            email = email.strip().lower()
-            login = User.objects.filter(email__iexact=email).first()
-            if login is None:
-                login = User(username=email, email=email)
-                if self.cleaned_data.get("admin_password"):
-                    login.set_password(self.cleaned_data["admin_password"])
-                else:
-                    login.set_unusable_password()
-                login.save()
-            with tenant_context(account):
-                Membership.objects.get_or_create(user=login, defaults={"is_admin": True})
-        return account
-
-
 class ConnectionForm(StyledFieldsMixin, forms.ModelForm):
     """Setup → NetSuite connection. Secrets are write-only: blank keeps the stored value."""
 
@@ -661,7 +608,6 @@ class Section:
     search: tuple = ("name",)
     queryset: Callable | None = None
     family: str = ""                  # sections shown as tabs on one page (e.g. NetSuite data)
-    menu_group: str = "setup"         # "setup" (per account) or "platform" (superusers: all accounts)
     help: str = ""
     filters: list = field(default_factory=list)   # [(param, label, {value: Q})]
 
@@ -783,12 +729,6 @@ SECTIONS = [
             help="Employees come from NetSuite. Here you set their portal login and their expense delegates: "
                  "people who can enter and submit expense reports for them."),
     # --- NetSuite reference data (read-only, shown as tabs on one page) ---------------
-    Section("accounts", "Accounts", "account", "buildings", Tenant,
-            [col("Name", "name"), col("Slug", "slug", "font-mono text-xs"), col("Active", "is_active"),
-             col("Created", lambda t: t.created_at.date())],
-            form=AccountForm, can_delete=False, search=("name", "slug"), menu_group="platform",
-            help="Client accounts using the portal: one per customer and NetSuite account. Each has its own users, roles and data. "
-                 "Deactivate a account to block its logins and syncs."),
     _reference("subsidiaries", "Subsidiaries", "subsidiary", Subsidiary, extra=[col("Currency", "currency")],
                queryset=lambda: Subsidiary.objects.select_related("currency")),
     _reference("departments", "Departments", "department", Department),
@@ -843,12 +783,9 @@ def menu(request, approval_count=0, has_team=False):
         expense.append(item("Team reports", reverse("expenses:team_list"), "people", url_name == "team_list"))
     expense.append(item("Out of office", reverse("expenses:delegations"), "calendar-x", url_name == "delegations"))
 
-    setup, platform = [], []
+    setup = []
     for s in SECTIONS:
         if s.family or not s.allowed(user):
-            continue
-        if s.menu_group == "platform":
-            platform.append(item(s.label, s.list_url(), s.icon, current is s))
             continue
         active = current is s or (s.key == "approval-rules" and url_name == "approval_rules")
         url = reverse("expenses:approval_rules") if s.key == "approval-rules" else s.list_url()
@@ -873,8 +810,6 @@ def menu(request, approval_count=0, has_team=False):
     groups = [{"label": "Expense", "items": expense}]
     if setup:
         groups.append({"label": "Setup", "items": setup})
-    if platform:
-        groups.append({"label": "Platform", "items": platform})
     return groups
 
 

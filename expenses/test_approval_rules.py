@@ -262,7 +262,8 @@ class RuleMatchingTests(RulesBase):
 class AdminToolsTests(RulesBase):
     def setUp(self):
         super().setUp()
-        self.admin = User.objects.create_user("fin", "fin@example.com", "pw", is_staff=True)
+        # The Django admin is for the system owner only (superusers)
+        self.admin = User.objects.create_superuser("fin", "fin@example.com", "pw")
         grant_permissions(self.admin, *Permission.objects.filter(
             content_type__app_label="expenses", content_type__model__in=["approvalrule", "approvalrulestep",
                                                                          "approvalgroup"]))

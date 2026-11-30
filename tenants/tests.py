@@ -335,29 +335,47 @@ class ConnectionPageTests(TenantTestCase):
 
 
 class PlatformTests(TestCase):
-    def test_create_account_page_and_command(self):
-        platform = User.objects.create_superuser("platform", "platform@example.com", "pw")
-        self.client.force_login(platform)
-        resp = self.client.post(reverse("expenses:setup_add", args=["accounts"]),
-                                {"name": "Gamma Ltd", "slug": "gamma", "is_active": "on",
-                                 "admin_email": "boss@gamma.example", "admin_password": "Long-pass-123"})
+    """Accounts are managed by the system owner (superusers) in the Django admin only."""
+
+    def test_create_account_in_django_admin_and_command(self):
+        owner = User.objects.create_superuser("owner", "owner@example.com", "pw")
+        self.client.force_login(owner)
+        resp = self.client.post(reverse("admin:tenants_tenant_add"), {
+            "name": "Gamma Ltd", "slug": "gamma", "time_zone": "Asia/Jakarta", "is_active": "on",
+            "admin_email": "boss@gamma.example", "admin_password": "Long-pass-123"})
         self.assertEqual(resp.status_code, 302, resp.content[:800])
         gamma = Tenant.objects.get(slug="gamma")
         boss = User.objects.get(email="boss@gamma.example")
+        self.assertTrue(boss.check_password("Long-pass-123"))
         self.assertTrue(Membership.all_tenants.get(tenant=gamma, user=boss).is_admin)
         with tenant_context(gamma):
             self.assertIsNotNone(ApprovalGroup.finance())        # every account starts with a Finance group
         self.assertEqual(gamma.netsuite.auth_mode, "mock")
+        self.assertFalse(TenantAdminCheck.can_delete(owner, gamma))   # deactivate instead
         call_command("create_account", "Delta", "--admin-email", "boss@gamma.example", stdout=StringIO())
         self.assertEqual(len(roles.choices_for(boss)), 2)          # one login, two accounts
 
-    def test_account_admins_cannot_see_platform_pages(self):
+    def test_no_account_pages_in_the_portal(self):
         account = Tenant.objects.create(name="Eps", slug="eps")
-        admin = User.objects.create_user("a@eps.example", "a@eps.example", "pw")
+        admin = User.objects.create_user("a@eps.example", "a@eps.example", "pw", is_staff=True)
         Membership.all_tenants.create(tenant=account, user=admin, is_admin=True)
         self.client.force_login(admin)
-        self.assertEqual(self.client.get(reverse("expenses:setup_list", args=["accounts"])).status_code, 403)
+        self.assertEqual(self.client.get("/setup/accounts/").status_code, 404)
         self.assertNotIn("Platform", [g["label"] for g in self.client.get("/").context["menu"]])
+        self.assertNotEqual(self.client.get(reverse("admin:tenants_tenant_changelist")).status_code, 200)
+        owner = User.objects.create_superuser("owner", "owner@example.com", "pw")
+        self.client.force_login(owner)
+        self.assertNotIn("Platform", [g["label"] for g in self.client.get("/").context["menu"]])
+
+
+class TenantAdminCheck:
+    @staticmethod
+    def can_delete(user, account):
+        from django.contrib import admin as django_admin
+        from django.test import RequestFactory
+        request = RequestFactory().get("/")
+        request.user = user
+        return django_admin.site._registry[Tenant].has_delete_permission(request, account)
 
 
 class MigrationTests(TestCase):

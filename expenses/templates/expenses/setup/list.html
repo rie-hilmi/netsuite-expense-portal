@@ -4,7 +4,7 @@
 {% include "expenses/setup/_tabs.html" %}
 <div class="page-header">
   <div>
-    <div class="eyebrow">{% if section.menu_group == "platform" %}Platform{% else %}Setup{% if tenant %} · {{ tenant.name }}{% endif %}{% endif %}</div>
+    <div class="eyebrow">Setup{% if tenant %} · {{ tenant.name }}{% endif %}</div>
     <h1 class="page-title">{{ section.label }}</h1>
     {% if section.help %}<p class="page-lead">{{ section.help }}</p>{% endif %}
     {% if section.read_only %}<p class="page-lead"><i class="bi bi-cloud-download"></i> Read-only: comes from NetSuite with the reference-data refresh.</p>{% endif %}

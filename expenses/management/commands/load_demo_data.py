@@ -66,7 +66,7 @@ class Command(BaseCommand):
             "  staff@ / employee@ / finance@example.com, approvers cfo@, sales.director@, eng.lead@, "
             "treasury@, country.manager@, engineer@example.com\n"
             "  admin@second.example.com   administrator of Second Company only\n"
-            "  platform@example.com   platform operator (Platform → Accounts)"))
+            "  platform@example.com   system owner: Django admin at /admin/ (accounts)"))
 
 
 def finance_role(tenant):
