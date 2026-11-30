@@ -1,0 +1,117 @@
+# CLAUDE.md: notes for AI sessions working on this repository
+
+Read this file before changing code. It explains how to work in this codebase without breaking what already exists. For what the product does, see README.md.
+
+## Getting started
+```bash
+git clone https://github.com/rie-hilmi/netsuite-expense-portal.git && cd netsuite-expense-portal
+python -m venv .venv && . .venv/bin/activate
+pip install --require-hashes -r requirements.txt
+python manage.py migrate && python manage.py load_demo_data
+python manage.py test --parallel 2          # all ~276 tests must pass
+python manage.py runserver                   # http://localhost:8000, admin@example.com / demo1234
+```
+- Work on `main` unless the user asks for a branch. Commit and push only when the user asks.
+- Commit messages: a short imperative summary line, then the trailers the session gives you. Never put a model name in commits or code.
+- `db.sqlite3`, `media/`, `netsuite_expense.bundle` and `netsuite_expense.zip` in the working folder are local only (not in git). Don't commit them.
+
+## CI checks you must pass before pushing (`.github/workflows/ci.yml`)
+1. `python manage.py makemigrations --check --dry-run`: every model change needs a migration. Data migrations must use `apps.get_model` and the `all_tenants` manager (or a plain `objects`, because historical models aren't scoped).
+2. `python manage.py test --parallel 2` on PostgreSQL. Don't rely on SQLite-only behaviour.
+3. `python manage.py check --deploy --fail-level WARNING` with production-like environment variables.
+4. `python manage.py spectacular --validate --fail-on-warn`: every API view needs a serializer or `@extend_schema`. A warning fails CI.
+5. **Lock file:** `requirements.txt` must match `requirements.in`. After changing `requirements.in`, run `pip-compile --generate-hashes --allow-unsafe --output-file=requirements.txt requirements.in`.
+6. **CSS:** `npm ci && npm run build:css` must produce exactly the committed `static/css/app.css`. After changing any template classes or `assets/app.css`, rebuild and commit the CSS.
+   - Tailwind only generates classes it can find literally in templates. Classes built from string pieces or filters (e.g. `sm:col-span-2,`) aren't generated. Write full class names.
+7. Docker build.
+
+## Architecture map
+| Path | What it holds |
+|---|---|
+| `config/settings.py` | All settings from environment variables (`.env` is read in development); the `NETSUITE` dict holds product-wide defaults |
+| `tenants/` | Accounts, memberships, roles, the NetSuite connection, the login backend, middleware, scoping, jobs, account settings and the role switcher |
+| `tenants/context.py` | `_current` (active tenant) and `_role` context variables; `activate`, `tenant_context(tenant, user, role)`, `no_tenant()`; `NoActiveTenant` |
+| `tenants/scoping.py` | `TenantOwned`, `TenantScoped` (`TENANT_PATH`), `TenantManager`/`TenantQuerySet` (pending querysets), `all_tenants` |
+| `tenants/backends.py` | `EmailBackend`: email login and permissions from the active role (`admin`, `employee` or a role id; `*` means all roles) |
+| `tenants/middleware.py` | Activates tenant and role per request from the session (`tenant_role` = `tenant_id:role_key`) |
+| `tenants/jobs.py` | `enqueue` → `run_in_tenant`; `@per_tenant` for scheduled jobs |
+| `tenants/admin.py` | Django admin for superusers only (`superuser_only`); `TenantAdmin` creates the first admin; no delete |
+| `tenants/testing.py` | Test helpers: `TenantTestCase`, `grant`, `grant_permissions`, `restrict(user, restriction, *segments)`, `switch(client, tenant, role)`, `with_netsuite(...)` |
+| `expenses/models.py` | Reference data (`Segment` base with `parent` for Department/NsClass/Location), Employee, ExpenseReport/Line, approval, limits, custom fields, logs |
+| `expenses/services.py` | **The workflow, shared by web and API:** submit/approve/reject, `can_*`, `visible_reports`, `team_reports`, `reports_awaiting`, `acts_for`, `enterable_employees`, settlements, NetSuite status |
+| `expenses/visibility.py` | Role restrictions → `others_filter(user)` (Q, or None meaning everything) and `sees_all` |
+| `expenses/routing.py` | Approval rules: `match_rule`, `build_chain`, `approvers_for`, `preview` (rule tester) |
+| `expenses/policy.py` | Pre-submit checks (`check`, `check_many`), category limits with specificity |
+| `expenses/custom_fields.py` | Custom field definitions → form fields, validation and NetSuite payload values |
+| `expenses/setup.py` + `setup_views.py` | **The generic Setup framework:** a `Section(...)` registry in `SECTIONS` (list columns, form, permissions, search, family) plus forms (`RoleForm` with `PERMISSION_GROUPS`, `CustomFieldForm`, `MemberForm`, `ConnectionForm`…) |
+| `expenses/views.py`, `forms.py`, `templates/expenses/` | Report pages (list, form with sublist, detail, approvals, team, integration, out of office) |
+| `templates/base.html` | Layout: top bar, account logo/name, user hover menu, collapsible sidebar, checklist filter JS |
+| `api/` | DRF API: `views.py`, `serializers.py`, `authentication.py` (JWT + `X-Role`), `idempotency.py`, `netsuite_inbound.py` (calls from NetSuite) |
+| `netsuite/` | `auth.py` (OAuth 2.0 M2M/TBA), `client.py` (REST, SuiteQL, metadata, **mock data**), `sync.py` (push report, pull reference data), `integration_log.py` |
+| `netsuite_scripts/` | SuiteScript 2.1: receipt RESTlet, expense report and payment User Events, log library; `objects/` SDF XML (custom record and body fields) |
+| `expenses/demo.py` + `load_demo_data` | Demo data for two accounts; keep it working and extend it when you add features |
+
+## Rules that keep the code correct
+- **Every account-owned model** inherits `TenantOwned` (has `tenant`), or `TenantScoped` with `TENANT_PATH` (e.g. lines through `report__tenant`).
+  - Use `objects` (scoped) in app code.
+  - Use `all_tenants` only in platform code: the Django admin, migrations, loops over accounts.
+  - Never filter by tenant by hand in views.
+- **Module-level querysets** (form `queryset=`, DRF `queryset`) are *pending*. Always use a copy (`.all()`) at request time; running the original with no account active raises an error.
+- **Background work:** use `tenants.jobs.enqueue(...)` (never `async_task` directly), so the job runs in the right account. Scheduled jobs are decorated `@per_tenant`. Management commands take `--account <slug>`.
+- **Permissions:**
+  - Check with `user.has_perm("expenses.change_x")`. The backend computes permissions from the **active role only**.
+  - A new model with a Setup page gets a `Section` entry and appears automatically in the role permission tabs. Add its model to `PERMISSION_GROUPS` (Transactions/Lists/Setup), or to `PERMISSION_CHILDREN` if it's a child record.
+  - Keep "no one can grant permissions they don't hold".
+- **Visibility of reports:** always go through `services.visible_reports(user)` / `team_reports` / `reports_awaiting`. Don't add new ad-hoc visibility rules; extend `visibility.py`.
+- **Approval:** only rules/groups decide who approves (`routing.py`). Nobody approves their own report, or one they entered as a delegate.
+- **Web and API parity:** business rules live in `services.py`, `policy.py` and `custom_fields.py`, never in a view or serializer only. A feature added to the web form usually also needs the API serializer, `GET /me/` or a list endpoint, plus API tests.
+- **Performance:** list pages are tested for query counts (`expenses/test_performance.py`).
+  - Use `select_related`/`prefetch_related`.
+  - When you use `.only()`, include every field the template touches (e.g. `entered_by_id`).
+- **Time zones:** each account has `Tenant.time_zone`, activated per request and per job. Keep choices (`TIME_ZONES`) on the form only, never as model `choices`; otherwise migrations change between servers.
+- **Secrets:** use `EncryptedTextField` for anything secret; store inbound tokens hashed. Never log secrets (the integration log masks them).
+- **Audit:** models use django-simple-history. New models that users edit should get `history = audit_trail()`.
+- **NetSuite mock:** `auth_mode = mock` uses `netsuite/client.py` mock data. Add mock responses for any new NetSuite call so tests and the demo work without NetSuite.
+
+## Conventions and the user's preferences
+- **The UI imitates NetSuite** wherever NetSuite has an equivalent: account/role switcher, role permission tabs, Restrictions tab, sublists, field names. When in doubt, ask "how does NetSuite do it?".
+- Light Algolia-docs style using Tailwind component classes in `assets/app.css` (`btn`, `card`, `field`…) and Bootstrap Icons (`bi-…`), bundled locally with no CDN.
+- **Compact UI:**
+  - no button per item when a list can grow long; use one action plus a choice or a filter;
+  - checklist pickers have a filter box and a count.
+- Compact but accurate labels (e.g. "Expense delegates").
+- Only the system owner (superuser) manages accounts, in the Django admin. Everything an account admin does happens in the portal's Setup.
+- After a feature:
+  - update `README.md` (it's the user's main documentation) and the demo data;
+  - add tests;
+  - check the page in a browser (Playwright is installed; take screenshots to verify layouts).
+- The user is a NetSuite professional and writes short requests. Ask a question only when a decision is really theirs; otherwise pick the NetSuite-like option and say so.
+
+## How to add common things
+- **A Setup page:**
+  1. Write the model (with `TenantOwned`, history) and its migration.
+  2. Write a `ModelForm` in `setup.py`.
+  3. Add a `Section("key", "Label", "singular", "icon", Model, [col(...)], form=..., search=(...))` to `SECTIONS`.
+  4. Put the model in `PERMISSION_GROUPS`.
+  5. Write tests in `expenses/test_setup.py`.
+  - The menu item appears automatically for users with any permission on it.
+- **A NetSuite reference list:**
+  1. Write the model on the `NetSuiteRecord` (or `Segment`) base.
+  2. Add a SuiteQL query and upsert in `netsuite/sync.py`, plus mock data in `client.py`.
+  3. Add a `_reference(...)` Section (read-only).
+- **A field sent to NetSuite:**
+  1. Map it in `netsuite/sync.py` (payload building).
+  2. Add it to the README field-mapping table.
+  3. Add a test in `netsuite` or `expenses` tests using the mock client.
+- **A new restriction or visibility case:** extend `visibility.py` and `expenses/test_restrictions.py`.
+
+## Known gaps / things to verify against a real NetSuite account
+- **Metadata catalog** used for the custom-field picker: `/services/rest/record/v1/metadata-catalog`. Field names and types may differ per account.
+- **Field names in the SuiteQL queries:** the `parent` fields on department/classification/location, and custom list options.
+- **Payment status codes** sent by `customscript_exp_portal_payment_ue.js`, and the receipt RESTlet deployment.
+- Not built yet:
+  - SSO (a Keycloak hub);
+  - the inventory app;
+  - custom fields as rule/limit conditions;
+  - self-service expense delegates.
+- The README's API table still describes `scope=team` as "everyone below you in the hierarchy". It now follows the role restriction; update that row when you next touch the API docs.
