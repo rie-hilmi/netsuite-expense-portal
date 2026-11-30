@@ -1,15 +1,23 @@
-<div class="card card-body max-w-xl">
+<div class="card card-body max-w-xl space-y-5">
   {% include "expenses/setup/_field.html" with field=form.name %}
+  {% if form.description %}{% include "expenses/setup/_field.html" with field=form.description %}{% endif %}
 </div>
-<div>
+<div data-perm-tabs>
   <h2 class="section-title">Permissions</h2>
   {% if form.permissions.errors %}<div class="field-error mb-2">{{ form.permissions.errors|striptags }}</div>{% endif %}
   {% with selected=form.selected_ids %}
-  <div class="card overflow-x-auto">
+  <nav class="tabs mb-0" role="tablist" aria-label="Permission groups">
+    {% for group in form.permission_grid %}
+    <button type="button" class="tab{% if forloop.first %} active{% endif %}" role="tab" data-perm-tab="{{ group.key }}"
+            aria-selected="{% if forloop.first %}true{% else %}false{% endif %}">{{ group.label }} <span class="ml-1 text-xs text-slate-400" data-perm-count="{{ group.key }}"></span></button>
+    {% endfor %}
+  </nav>
+  {% for group in form.permission_grid %}
+  <div class="card overflow-x-auto rounded-t-none border-t-0{% if not forloop.first %} hidden{% endif %}" role="tabpanel" data-perm-panel="{{ group.key }}">
     <table class="table">
-      <thead><tr><th>Area</th><th class="text-center">View</th><th class="text-center">Add</th><th class="text-center">Change</th><th class="text-center">Delete</th><th>Other</th></tr></thead>
+      <thead><tr><th>Record</th><th class="w-20 text-center">View</th><th class="w-20 text-center">Add</th><th class="w-20 text-center">Change</th><th class="w-20 text-center">Delete</th><th>Other</th></tr></thead>
       <tbody>
-      {% for row in form.permission_grid %}
+      {% for row in group.rows %}
       <tr>
         <td class="font-medium">{{ row.label }}</td>
         {% for p in row.ordered %}<td class="text-center">{% if p %}<input type="checkbox" name="{{ form.permissions.html_name }}" value="{{ p.pk }}" class="size-4 rounded border-slate-300" aria-label="{{ p.name }}"{% if p.pk in selected %} checked{% endif %}{% if not can_save %} disabled{% endif %}>{% endif %}</td>{% endfor %}
@@ -19,5 +27,26 @@
       </tbody>
     </table>
   </div>
+  {% endfor %}
   {% endwith %}
+  <p class="mt-2 text-xs text-slate-500">Expense lines, approval rule steps and custom field options follow their record (expense reports, approval rules, custom fields).</p>
 </div>
+<script>
+  (() => {
+    const root = document.querySelector('[data-perm-tabs]');
+    const show = (key) => {
+      root.querySelectorAll('[data-perm-tab]').forEach((t) => {
+        const on = t.dataset.permTab === key;
+        t.classList.toggle('active', on); t.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      root.querySelectorAll('[data-perm-panel]').forEach((p) => p.classList.toggle('hidden', p.dataset.permPanel !== key));
+    };
+    const count = () => root.querySelectorAll('[data-perm-panel]').forEach((p) => {
+      const n = p.querySelectorAll('input:checked').length;
+      root.querySelector(`[data-perm-count="${p.dataset.permPanel}"]`).textContent = n ? `(${n})` : '';
+    });
+    root.addEventListener('click', (e) => { const t = e.target.closest('[data-perm-tab]'); if (t) show(t.dataset.permTab); });
+    root.addEventListener('change', count);
+    count();
+  })();
+</script>

@@ -65,7 +65,11 @@ jobs:
           python-version: "3.13"
       - run: pip install pip-tools
       - name: Re-compile and compare
+        # Start from the committed pins: pip-compile keeps them and only changes what
+        # requirements.in requires. New upstream releases (e.g. boto3, almost daily) do not
+        # fail CI; Dependabot proposes those upgrades as pull requests.
         run: |
+          cp requirements.txt /tmp/requirements.txt
           pip-compile --quiet --generate-hashes --allow-unsafe --strip-extras \
             --output-file=/tmp/requirements.txt requirements.in
           diff <(grep -v '^#' requirements.txt | grep -v '^\s*$') <(grep -v '^#' /tmp/requirements.txt | grep -v '^\s*$') \

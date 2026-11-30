@@ -330,3 +330,24 @@ class FinanceGroupTests(BaseCase):
         services.submit(report, self.emp_user)
         self.assertIn(report, services.visible_reports(user))
         self.assertFalse(services.can_approve(user, report))
+
+
+class RolePermissionGroupsTests(BaseCase):
+    def test_grouped_like_netsuite_and_parts_follow_parent(self):
+        from .setup import RoleForm
+        admin = User.objects.create_superuser("root", "root@example.com", "pw")
+        self.client.force_login(admin)
+        from tenants.testing import switch
+        switch(self.client, self.tenant)
+        form = self.client.get(reverse("expenses:setup_add", args=["roles"])).context["form"]
+        groups = {g["label"]: [r["label"] for r in g["rows"]] for g in form.permission_grid}
+        self.assertEqual(list(groups)[:3], ["Transactions", "Lists", "Setup"])
+        self.assertIn("Expense reports", groups["Transactions"])
+        self.assertIn("Departments", groups["Lists"])
+        self.assertIn("Approval rules", groups["Setup"])
+        self.assertNotIn("Approval rule steps", sum(groups.values(), []))     # follows Approval rules
+        change_rule = Permission.objects.get(codename="change_approvalrule")
+        self.client.post(reverse("expenses:setup_add", args=["roles"]),
+                         {"name": "Routing", "permissions": [change_rule.pk]})
+        codenames = set(TenantRole.objects.get(name="Routing").permissions.values_list("codename", flat=True))
+        self.assertEqual(codenames, {"change_approvalrule", "change_approvalrulestep"})

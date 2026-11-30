@@ -273,25 +273,71 @@ class RoleForm(SetupForm):
         role.save()
         # Keep permissions the editor cannot see (they may not hand them out, nor take them away).
         kept = set(role.permissions.exclude(pk__in=self.allowed_ids).values_list("pk", flat=True))
-        role.permissions.set(kept | {p.pk for p in self.cleaned_data["permissions"]})
+        child_ids = set(Permission.objects.filter(
+            content_type__model__in=PERMISSION_CHILDREN).values_list("pk", flat=True))
+        kept -= child_ids                      # record parts are recalculated from their parents below
+        role.permissions.set(_with_children(kept | {p.pk for p in self.cleaned_data["permissions"]}))
         return role
 
 
+# Role editor, grouped like NetSuite's role permissions (subtabs Transactions / Lists / Setup).
+PERMISSION_GROUPS = [
+    ("transactions", "Transactions", {"expensereport": "Expense reports"}),
+    ("lists", "Lists", {
+        "employee": "Employees", "expensecategory": "Expense categories",
+        "expensetransactiontype": "Expense transaction types", "subsidiary": "Subsidiaries",
+        "department": "Departments", "nsclass": "Classes", "location": "Locations", "currency": "Currencies",
+        "currencyrate": "Exchange rates", "accountingperiod": "Accounting periods"}),
+    ("setup", "Setup", {
+        "approvalrule": "Approval rules", "approvalgroup": "Approval groups", "categorylimit": "Category limits",
+        "customfield": "Custom fields", "approvaldelegation": "Out-of-office delegations",
+        "membership": "Users", "tenantrole": "Roles", "netsuiteconnection": "NetSuite connection",
+        "integrationlog": "Integration log", "synclog": "Sync log"}),
+]
+# Parts of a record: not shown, they follow their parent's permissions.
+PERMISSION_CHILDREN = {"expenseline": "expensereport", "approvalrulestep": "approvalrule",
+                       "customfieldoption": "customfield"}
+
+
 def _permission_grid(permissions):
-    """Rows per model: {label, cells: {action: perm}, extra: [perm]} for the role editor."""
+    """[{key, label, rows: [{label, ordered: [perm per action], extra: [perm]}]}] for the role editor."""
+    known = {model: (gi, label) for gi, (_, _, models) in enumerate(PERMISSION_GROUPS)
+             for model, label in models.items()}
     rows = {}
     for p in permissions:
-        ct = p.content_type
-        row = rows.setdefault(ct.pk, {"label": ct.model_class()._meta.verbose_name_plural.capitalize()
-                                      if ct.model_class() else ct.model, "cells": {}, "extra": []})
+        model = p.content_type.model
+        if model in PERMISSION_CHILDREN:
+            continue
+        group_index, label = known.get(model, (2, None))     # anything new: Setup
+        if label is None:
+            cls = p.content_type.model_class()
+            label = cls._meta.verbose_name_plural.capitalize() if cls else model
+        row = rows.setdefault(model, {"label": label, "group": group_index, "cells": {}, "extra": []})
         action = p.codename.split("_", 1)[0]
-        if action in ACTIONS and p.codename == f"{action}_{ct.model}":
+        if action in ACTIONS and p.codename == f"{action}_{model}":
             row["cells"][action] = p
         else:
             row["extra"].append(p)
+    groups = [{"key": key, "label": label, "rows": []} for key, label, _ in PERMISSION_GROUPS]
     for row in rows.values():
         row["ordered"] = [row["cells"].get(a) for a in ACTIONS]
-    return sorted(rows.values(), key=lambda r: r["label"])
+        groups[row["group"]]["rows"].append(row)
+    for group in groups:
+        group["rows"].sort(key=lambda r: r["label"])
+    return [g for g in groups if g["rows"]]
+
+
+def _with_children(permission_ids):
+    """Add the permissions of record parts (lines, steps, options) matching their parent's."""
+    chosen = list(Permission.objects.filter(pk__in=permission_ids).select_related("content_type"))
+    wanted = set()
+    for p in chosen:
+        for child, parent in PERMISSION_CHILDREN.items():
+            if p.content_type.model == parent and p.codename == f"{p.codename.split('_', 1)[0]}_{parent}":
+                wanted.add((p.content_type.app_label, f"{p.codename.split('_', 1)[0]}_{child}"))
+    extra = [perm.pk for perm in Permission.objects.select_related("content_type")
+             if (perm.content_type.app_label, perm.codename) in wanted] if wanted else []
+    return set(permission_ids) | set(extra)
 
 
 class MemberForm(SetupForm):
