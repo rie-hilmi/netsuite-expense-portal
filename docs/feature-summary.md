@@ -1,0 +1,294 @@
+# NetSuite Expense Portal: feature summary
+
+**Repository:** `rie-hilmi/netsuite-expense-portal`, branch **`main`**. Everything below is on `main`; CI passes; 276 automated tests.
+
+**Stack:** Django 5.2 LTS, Django REST Framework (JWT), django-q2 background jobs, Tailwind CSS v4, PostgreSQL (SQLite locally), Docker.
+
+A web app (plus an API for a future mobile app) where employees enter **Expense Reports without a NetSuite licence**. Approvers approve in the portal. Approved reports are posted to NetSuite as native `expenseReport` transactions, and NetSuite reports payment status back. One installation serves many client companies ("accounts").
+
+---
+
+## 1. Accounts, logins and roles
+- **Accounts (multi-tenant):** each client company is an *account* with its own users, roles, NetSuite connection, data and settings.
+  - Separation is enforced in the data layer: with no account active, data can't be read at all.
+- **Managing accounts:** only the **system owner** (Django superuser) creates, changes and deactivates accounts, in the **Django admin** at `/admin/`. There's no account page in the portal.
+  - The Django admin, and its menu link, are available to superusers only.
+  - Accounts can be deactivated, not deleted.
+- **Login by email, NetSuite-style:**
+  - one login per email address, which can belong to several accounts and roles;
+  - after login you pick an **account + role** (default: the last one used) and can switch at any time.
+- **Roles per account** (Setup → Roles):
+  - **Permissions** in **Transactions / Lists / Setup** tabs (view, add, change, delete, plus *push to NetSuite*). Expense lines, approval rule steps and custom field options follow their parent record.
+  - **Restrictions** tab: which of **other people's** reports the role sees:
+
+    | Option | Sees |
+    |---|---|
+    | None | every report in the account |
+    | Own and unassigned | own department/class/location, plus reports where it's empty |
+    | Own and segment's subordinates | own segment and every segment below it |
+    | Own and employee's subordinates | everyone below the user in the supervisor hierarchy |
+
+    For the segment options, *restrict by* Department, Class and/or Location.
+  - **Permissions follow the active role only.** No one can grant permissions they don't hold themselves.
+- **Account administrator:** can do everything in their own account.
+- **Users** (Setup → Users): added by email. If the email already has a login from another account, that same login gets access. A shared login's name, email and password can't be changed by one account.
+- **Visibility:** you always see your own reports, reports you entered as an expense delegate, and reports you're asked to approve or have approved. Beyond that, the role's restriction applies. Members with no role follow the supervisor hierarchy.
+
+## 2. Entering expense reports
+- **One login, several subsidiaries:** a person with employee records in several subsidiaries picks which one to work in.
+- **Segments from the employee record:** the header's subsidiary, department, class and location come from the employee record and can't be changed; lines inherit them.
+- **NetSuite-style sublist** for lines, with *Add*, *Copy previous* and *Remove*.
+- **Receipts** from phone or desktop: HEIC/WebP converted to JPEG, resized, location and other metadata removed, optional ClamAV virus scan.
+- **Exchange rates from NetSuite:** filled in by currency and date; can be overridden.
+- **Transaction types:** Reimbursement (default), Petty Cash and Cash Advance, from a NetSuite custom record.
+- **Cash Advance Settlement:**
+  - starts as a copy of a paid advance; only the actual amounts (zero allowed) and receipts can change;
+  - the difference is paid out or returned; the approver is warned if a return has no payment date or proof.
+- **Expense delegates (entering on behalf):** set in Setup → Employees → *Expense delegates*.
+  - A delegate gets one **New report** button, with an *Employee* choice listing themselves and everyone they enter for. *My reports* gets an *Employee* filter.
+  - The report stays the employee's (segments, approval chain, reimbursement) and records **Entered by**.
+  - Delegates receive the status emails and never approve what they entered.
+- **Custom fields per account** (Setup → Custom fields):
+  - header fields or sublist columns;
+  - types: text, number, date, checkbox, a typed list, or a **list from NetSuite**;
+  - settings: required, default, help text, order, and which transaction types they apply to;
+  - each maps to a `custbody_…`/`custcol_…` field, chosen from a list read from NetSuite, with type checks.
+- **Search** by transaction number (portal `ER-…` or NetSuite number) and date range, on all lists and in the API.
+
+## 3. Checks before submitting (expense policy)
+- **Errors (block submitting):**
+  - missing receipt where the category requires one;
+  - expense or report date in the future, or older than the allowed age;
+  - report date in a closed or locked NetSuite period;
+  - missing required custom fields;
+  - lines over a *blocking* category limit.
+- **Warnings (shown to the approver):**
+  - over a *warning-only* category limit;
+  - exchange rate far from NetSuite's;
+  - possible duplicate claims.
+- **Category limits:** per category and currency, optionally narrowed to departments, classes and locations. The most specific limit wins; on a tie, the lower one.
+
+## 4. Approval
+- **Statuses:** Draft → Pending Approval → Approved → Paid.
+- **Configurable approval rules** (Setup → Approval rules):
+  - the first matching rule wins (by subsidiary, department, class, location, transaction type, settlement, and amount range);
+  - steps: a specific person, the supervisor (level N), an approval group (any one member), or the Finance group;
+  - amount thresholds per step;
+  - a tester shows who would approve a given case;
+  - reports already in progress keep their chain.
+- **Default** when no rule matches: the supervisor (escalating up the chain), then the **Finance approval group**. There is no "approve anything" override.
+- **Out-of-office delegation** of approvals, reminders after N days, and a fallback when an approver is unavailable. Nobody approves their own report.
+
+## 5. NetSuite integration
+- **NetSuite connection per account** (Setup → NetSuite connection):
+  - sign-in: OAuth 2.0 machine-to-machine (recommended), TBA, or Demo (simulated);
+  - secrets encrypted with `FIELD_ENCRYPTION_KEYS`;
+  - a *Test connection* button.
+- **Pulled nightly:** employees, categories, currencies, subsidiaries, departments, classes and locations (with their parents), transaction types, accounting periods, exchange rates, and the options of custom-field lists.
+- **Pushed on approval:** the expense report is created or updated by external ID, with receipts uploaded through a RESTlet. Failures are retried.
+- **From NetSuite:** Paid status (and its reversal) and deleted transactions. On deletion, the approver rejects the report, the employee fixes it, and re-approval creates a new transaction. Each account has its own inbound key, which also identifies the account.
+- **Integration logs on both sides:** every call in either direction is logged (portal and a NetSuite custom record), with a failed-and-queued view and *Send* (Setup → NetSuite integration).
+
+## 6. Interface
+- Light theme in the style of the Algolia docs, with self-hosted Inter and Sora fonts.
+- **Header (NetSuite-style):**
+  - the app logo, then the account's **logo and name** (tagged *Demo* or *SB*);
+  - your name at the top right; hovering shows **Log out**, **View my roles**, the roles in this account and **Switch to another account**.
+- **Left menu:**
+  - **Expense:** My reports, Approvals, Team reports, Out of office;
+  - **Setup:** each item shown only with a permission on it;
+  - collapses to icons (remembered); slides in on phones.
+- **Setup pages in the portal:** approval rules and groups, category limits, expense categories, custom fields, delegations, users, roles, employees, NetSuite data (read-only, with parents), NetSuite connection, account settings (name, logo, time zone).
+- **Time zone per account** for pages, dates and jobs.
+- **Audit trail:** each record shows who changed it and when.
+
+## 7. API (for the mobile app)
+- JWT login by email. An `X-Role` header chooses the account and role.
+- `/me/` returns the user's roles, employee records and `can_enter_for`.
+- Reports and lines with `custom_fields`; `GET /custom-fields/`.
+- Search filters; idempotency keys for safe retries.
+- Docs at `/api/v1/docs/`.
+
+## 8. Operations
+- Docker (web, worker and release roles); background jobs and schedules run per account.
+- Commands: `create_account`, `sync_netsuite_reference --account`, `push_expense_reports`, `load_demo_data`.
+- CI (GitHub Actions):
+  - tests on PostgreSQL;
+  - production settings check;
+  - dependency lock check (keeps committed pins);
+  - compiled CSS check;
+  - Docker build.
+- Dependabot proposes upgrades.
+
+---
+
+## Key decisions
+| Topic | Decision |
+|---|---|
+| Framework | Stay on **Django** (compared with Node.js on performance, security and cost) |
+| Hosting | e.g. Render (managed Postgres, worker, cron); IP allow-lists discussed |
+| Single sign-on | Later: a hub shipped with the product, **Keycloak** recommended (Zitadel has an AGPL licence; Supabase Auth's OAuth server is still in beta). Clients may connect their own login provider. |
+| Visibility vs approval | Approval comes only from rules and groups; visibility comes from the role's restriction |
+| Naming | "Account" (as in NetSuite's account/role switcher) for each client company |
+| Accounts | Managed by the system owner in the Django admin only |
+
+## Running it
+```bash
+python manage.py migrate
+python manage.py load_demo_data      # two demo accounts, simulated NetSuite
+python manage.py runserver
+```
+Every demo password is `demo1234`.
+
+| Login | What it shows |
+|---|---|
+| `admin@example.com` | administrator of both demo accounts |
+| `manager@example.com` | employee in one account, Finance in the other |
+| `finance@example.com` | Finance role (restriction None); expense delegate of Alex Manager |
+| `employee@`, `staff@`, `cfo@`, `sales.director@`, `eng.lead@`, `treasury@`, `country.manager@`, `engineer@example.com` | demo hierarchy and approvers |
+| `platform@example.com` | system owner (superuser): Django admin at `/admin/` |
+
+After every `git pull`, run `python manage.py migrate`. In production, set `FIELD_ENCRYPTION_KEYS`.
+
+## Connecting a real NetSuite account
+Step by step in the README, section *NetSuite sign-in step by step*:
+1. Enable REST Web Services, SuiteScript and OAuth 2.0.
+2. Create an integration record with Client Credentials (M2M) only; no Redirect URI is needed.
+3. Create a role and an integration user.
+4. Generate a key pair with `openssl`, and upload `public.pem` under *OAuth 2.0 Client Credentials (M2M) Setup*.
+5. In the portal, open **Setup → NetSuite connection**: enter the account ID, client ID and certificate ID, paste the private key, then **Test connection**.
+6. Run `python manage.py sync_netsuite_reference --account <slug>`.
+
+To receive payment status and deletions from NetSuite: create the inbound key on the connection page, store it as the API Secret in NetSuite, and deploy the User Event scripts in `netsuite_scripts/`. When testing locally, use a tunnel (e.g. cloudflared or ngrok).
+
+## Open items
+- Single sign-on hub (Keycloak) and an app launcher for the planned **inventory app**.
+- Check against a real NetSuite account:
+  - the metadata-catalog field picker;
+  - custom-list options;
+  - segment parent fields;
+  - payment status codes;
+  - the receipt RESTlet.
+- Possible next steps:
+  - custom fields as conditions in approval rules and limits;
+  - employees setting their own expense delegates.
+
+---
+
+# For an AI session continuing development
+
+Read this section first. It tells you how to work in this codebase without breaking what's already there.
+
+## Getting started
+```bash
+git clone https://github.com/rie-hilmi/netsuite-expense-portal.git && cd netsuite-expense-portal
+python -m venv .venv && . .venv/bin/activate
+pip install --require-hashes -r requirements.txt
+python manage.py migrate && python manage.py load_demo_data
+python manage.py test --parallel 2          # all ~276 tests must pass
+python manage.py runserver                   # http://localhost:8000, admin@example.com / demo1234
+```
+- Work on `main` unless the user asks for a branch. Commit and push only when the user asks.
+- Commit messages: a short imperative summary line, then the trailers the session gives you. Never put a model name in commits or code.
+- `db.sqlite3`, `media/`, `netsuite_expense.bundle` and `netsuite_expense.zip` in the working folder are local only (not in git). Don't commit them.
+
+## CI checks you must pass before pushing (`.github/workflows/ci.yml`)
+1. `python manage.py makemigrations --check --dry-run`: every model change needs a migration. Data migrations must use `apps.get_model` and the `all_tenants` manager (or a plain `objects`, because historical models aren't scoped).
+2. `python manage.py test --parallel 2` on PostgreSQL. Don't rely on SQLite-only behaviour.
+3. `python manage.py check --deploy --fail-level WARNING` with production-like environment variables.
+4. `python manage.py spectacular --validate --fail-on-warn`: every API view needs a serializer or `@extend_schema`. A warning fails CI.
+5. **Lock file:** `requirements.txt` must match `requirements.in`. After changing `requirements.in`, run `pip-compile --generate-hashes --allow-unsafe --output-file=requirements.txt requirements.in`.
+6. **CSS:** `npm ci && npm run build:css` must produce exactly the committed `static/css/app.css`. After changing any template classes or `assets/app.css`, rebuild and commit the CSS.
+   - Tailwind only generates classes it can find literally in templates. Classes built from string pieces or filters (e.g. `sm:col-span-2,`) aren't generated. Write full class names.
+7. Docker build.
+
+## Architecture map
+| Path | What it holds |
+|---|---|
+| `config/settings.py` | All settings from environment variables (`.env` is read in development); the `NETSUITE` dict holds product-wide defaults |
+| `tenants/` | Accounts, memberships, roles, the NetSuite connection, the login backend, middleware, scoping, jobs, account settings and the role switcher |
+| `tenants/context.py` | `_current` (active tenant) and `_role` context variables; `activate`, `tenant_context(tenant, user, role)`, `no_tenant()`; `NoActiveTenant` |
+| `tenants/scoping.py` | `TenantOwned`, `TenantScoped` (`TENANT_PATH`), `TenantManager`/`TenantQuerySet` (pending querysets), `all_tenants` |
+| `tenants/backends.py` | `EmailBackend`: email login and permissions from the active role (`admin`, `employee` or a role id; `*` means all roles) |
+| `tenants/middleware.py` | Activates tenant and role per request from the session (`tenant_role` = `tenant_id:role_key`) |
+| `tenants/jobs.py` | `enqueue` → `run_in_tenant`; `@per_tenant` for scheduled jobs |
+| `tenants/admin.py` | Django admin for superusers only (`superuser_only`); `TenantAdmin` creates the first admin; no delete |
+| `tenants/testing.py` | Test helpers: `TenantTestCase`, `grant`, `grant_permissions`, `restrict(user, restriction, *segments)`, `switch(client, tenant, role)`, `with_netsuite(...)` |
+| `expenses/models.py` | Reference data (`Segment` base with `parent` for Department/NsClass/Location), Employee, ExpenseReport/Line, approval, limits, custom fields, logs |
+| `expenses/services.py` | **The workflow, shared by web and API:** submit/approve/reject, `can_*`, `visible_reports`, `team_reports`, `reports_awaiting`, `acts_for`, `enterable_employees`, settlements, NetSuite status |
+| `expenses/visibility.py` | Role restrictions → `others_filter(user)` (Q, or None meaning everything) and `sees_all` |
+| `expenses/routing.py` | Approval rules: `match_rule`, `build_chain`, `approvers_for`, `preview` (rule tester) |
+| `expenses/policy.py` | Pre-submit checks (`check`, `check_many`), category limits with specificity |
+| `expenses/custom_fields.py` | Custom field definitions → form fields, validation and NetSuite payload values |
+| `expenses/setup.py` + `setup_views.py` | **The generic Setup framework:** a `Section(...)` registry in `SECTIONS` (list columns, form, permissions, search, family) plus forms (`RoleForm` with `PERMISSION_GROUPS`, `CustomFieldForm`, `MemberForm`, `ConnectionForm`…) |
+| `expenses/views.py`, `forms.py`, `templates/expenses/` | Report pages (list, form with sublist, detail, approvals, team, integration, out of office) |
+| `templates/base.html` | Layout: top bar, account logo/name, user hover menu, collapsible sidebar, checklist filter JS |
+| `api/` | DRF API: `views.py`, `serializers.py`, `authentication.py` (JWT + `X-Role`), `idempotency.py`, `netsuite_inbound.py` (calls from NetSuite) |
+| `netsuite/` | `auth.py` (OAuth 2.0 M2M/TBA), `client.py` (REST, SuiteQL, metadata, **mock data**), `sync.py` (push report, pull reference data), `integration_log.py` |
+| `netsuite_scripts/` | SuiteScript 2.1: receipt RESTlet, expense report and payment User Events, log library; `objects/` SDF XML (custom record and body fields) |
+| `expenses/demo.py` + `load_demo_data` | Demo data for two accounts; keep it working and extend it when you add features |
+
+## Rules that keep the code correct
+- **Every account-owned model** inherits `TenantOwned` (has `tenant`), or `TenantScoped` with `TENANT_PATH` (e.g. lines through `report__tenant`).
+  - Use `objects` (scoped) in app code.
+  - Use `all_tenants` only in platform code: the Django admin, migrations, loops over accounts.
+  - Never filter by tenant by hand in views.
+- **Module-level querysets** (form `queryset=`, DRF `queryset`) are *pending*. Always use a copy (`.all()`) at request time; running the original with no account active raises an error.
+- **Background work:** use `tenants.jobs.enqueue(...)` (never `async_task` directly), so the job runs in the right account. Scheduled jobs are decorated `@per_tenant`. Management commands take `--account <slug>`.
+- **Permissions:**
+  - Check with `user.has_perm("expenses.change_x")`. The backend computes permissions from the **active role only**.
+  - A new model with a Setup page gets a `Section` entry and appears automatically in the role permission tabs. Add its model to `PERMISSION_GROUPS` (Transactions/Lists/Setup), or to `PERMISSION_CHILDREN` if it's a child record.
+  - Keep "no one can grant permissions they don't hold".
+- **Visibility of reports:** always go through `services.visible_reports(user)` / `team_reports` / `reports_awaiting`. Don't add new ad-hoc visibility rules; extend `visibility.py`.
+- **Approval:** only rules/groups decide who approves (`routing.py`). Nobody approves their own report, or one they entered as a delegate.
+- **Web and API parity:** business rules live in `services.py`, `policy.py` and `custom_fields.py`, never in a view or serializer only. A feature added to the web form usually also needs the API serializer, `GET /me/` or a list endpoint, plus API tests.
+- **Performance:** list pages are tested for query counts (`expenses/test_performance.py`).
+  - Use `select_related`/`prefetch_related`.
+  - When you use `.only()`, include every field the template touches (e.g. `entered_by_id`).
+- **Time zones:** each account has `Tenant.time_zone`, activated per request and per job. Keep choices (`TIME_ZONES`) on the form only, never as model `choices`; otherwise migrations change between servers.
+- **Secrets:** use `EncryptedTextField` for anything secret; store inbound tokens hashed. Never log secrets (the integration log masks them).
+- **Audit:** models use django-simple-history. New models that users edit should get `history = audit_trail()`.
+- **NetSuite mock:** `auth_mode = mock` uses `netsuite/client.py` mock data. Add mock responses for any new NetSuite call so tests and the demo work without NetSuite.
+
+## Conventions and the user's preferences
+- **The UI imitates NetSuite** wherever NetSuite has an equivalent: account/role switcher, role permission tabs, Restrictions tab, sublists, field names. When in doubt, ask "how does NetSuite do it?".
+- Light Algolia-docs style using Tailwind component classes in `assets/app.css` (`btn`, `card`, `field`…) and Bootstrap Icons (`bi-…`), bundled locally with no CDN.
+- **Compact UI:**
+  - no button per item when a list can grow long; use one action plus a choice or a filter;
+  - checklist pickers have a filter box and a count.
+- Compact but accurate labels (e.g. "Expense delegates").
+- Only the system owner (superuser) manages accounts, in the Django admin. Everything an account admin does happens in the portal's Setup.
+- After a feature:
+  - update `README.md` (it's the user's main documentation) and the demo data;
+  - add tests;
+  - check the page in a browser (Playwright is installed; take screenshots to verify layouts).
+- The user is a NetSuite professional and writes short requests. Ask a question only when a decision is really theirs; otherwise pick the NetSuite-like option and say so.
+
+## How to add common things
+- **A Setup page:**
+  1. Write the model (with `TenantOwned`, history) and its migration.
+  2. Write a `ModelForm` in `setup.py`.
+  3. Add a `Section("key", "Label", "singular", "icon", Model, [col(...)], form=..., search=(...))` to `SECTIONS`.
+  4. Put the model in `PERMISSION_GROUPS`.
+  5. Write tests in `expenses/test_setup.py`.
+  - The menu item appears automatically for users with any permission on it.
+- **A NetSuite reference list:**
+  1. Write the model on the `NetSuiteRecord` (or `Segment`) base.
+  2. Add a SuiteQL query and upsert in `netsuite/sync.py`, plus mock data in `client.py`.
+  3. Add a `_reference(...)` Section (read-only).
+- **A field sent to NetSuite:**
+  1. Map it in `netsuite/sync.py` (payload building).
+  2. Add it to the README field-mapping table.
+  3. Add a test in `netsuite` or `expenses` tests using the mock client.
+- **A new restriction or visibility case:** extend `visibility.py` and `expenses/test_restrictions.py`.
+
+## Known gaps / things to verify against a real NetSuite account
+- **Metadata catalog** used for the custom-field picker: `/services/rest/record/v1/metadata-catalog`. Field names and types may differ per account.
+- **Field names in the SuiteQL queries:** the `parent` fields on department/classification/location, and custom list options.
+- **Payment status codes** sent by `customscript_exp_portal_payment_ue.js`, and the receipt RESTlet deployment.
+- Not built yet:
+  - SSO (a Keycloak hub);
+  - the inventory app;
+  - custom fields as rule/limit conditions;
+  - self-service expense delegates.
+- The README's API table still describes `scope=team` as "everyone below you in the hierarchy". It now follows the role restriction; update that row when you next touch the API docs.
