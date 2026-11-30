@@ -30,8 +30,9 @@ class QueryCountTests(TenantTestCase):
         self.emp = User.objects.create_user("sam", "employee@example.com", "pw")
         self.staff = User.objects.create_user("rina", "staff@example.com", "pw")
         self.fin = User.objects.create_user("fin", "fin@example.com", "pw")
-        grant_permissions(self.fin, Permission.objects.get(codename="view_all_expensereport"),
-                                      Permission.objects.get(codename="sync_expensereport"))
+        grant_permissions(self.fin, Permission.objects.get(codename="sync_expensereport"))
+        from tenants.testing import restrict
+        self.fin = restrict(self.fin, "none")       # role restriction None: sees every report
         pull_reference_data(client=MockNetSuiteClient())
         self.sam = Employee.objects.get(user=self.emp, subsidiary__ns_id="1")
         self.meals = ExpenseCategory.objects.get(name="Meals")

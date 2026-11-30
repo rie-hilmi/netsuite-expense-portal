@@ -88,8 +88,8 @@ class WorkflowTests(BaseCase):
         """Approving follows the rules: Finance only steps in when nobody else is available."""
         from .models import ApprovalGroup
         ApprovalGroup.finance().members.add(self.other_user)
-        grant_permissions(self.other_user, Permission.objects.get(codename="view_all_expensereport"))
-        self.other_user = User.objects.get(pk=self.other_user.pk)
+        from tenants.testing import restrict
+        self.other_user = restrict(self.other_user, "none")      # sees every report
         report = self.make_report()
         services.submit(report, self.emp_user)
         self.assertNotIn(report, services.reports_awaiting(self.other_user))
@@ -348,8 +348,8 @@ class HierarchyVisibilityTests(BaseCase):
         self.assertFalse(services.visible_reports(self.other_user).exists())
 
     def test_finance_sees_everything_submitted(self):
-        grant_permissions(self.other_user, Permission.objects.get(codename="sync_expensereport"))
-        finance = User.objects.get(pk=self.other_user.pk)
+        from tenants.testing import restrict
+        finance = restrict(self.other_user, "none")        # Finance role: restriction None
         report = self.submitted_report(self.staff_emp, self.staff_user)
         self.assertIn(report, services.team_reports(finance))
 

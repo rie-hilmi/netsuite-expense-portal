@@ -245,7 +245,9 @@ class RoleForm(SetupForm):
 
     class Meta:
         model = TenantRole
-        fields = ["name", "description", "permissions"]
+        fields = ["name", "description", "permissions", "restriction", "restrict_department", "restrict_class",
+                  "restrict_location"]
+        widgets = {"restriction": forms.RadioSelect}
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
@@ -254,6 +256,19 @@ class RoleForm(SetupForm):
         self.fields["permissions"].queryset = Permission.objects.filter(pk__in=self.allowed_ids)
         self.fields["permissions"].required = False
         self.permission_grid = _permission_grid(allowed)
+        self.fields["restriction"].required = False   # not sent (e.g. API, older forms): keep the current one
+
+    def clean_restriction(self):
+        return self.cleaned_data.get("restriction") or self.instance.restriction
+
+    def clean(self):
+        from tenants.models import SEGMENT_RESTRICTIONS
+
+        data = super().clean()
+        if data.get("restriction") in SEGMENT_RESTRICTIONS and not any(
+                data.get(f) for f in ("restrict_department", "restrict_class", "restrict_location")):
+            self.add_error("restriction", "Tick at least one segment to restrict by (department, class or location).")
+        return data
 
     def clean_name(self):
         name = self.cleaned_data["name"].strip()
@@ -777,9 +792,12 @@ SECTIONS = [
     # --- NetSuite reference data (read-only, shown as tabs on one page) ---------------
     _reference("subsidiaries", "Subsidiaries", "subsidiary", Subsidiary, extra=[col("Currency", "currency")],
                queryset=lambda: Subsidiary.objects.select_related("currency")),
-    _reference("departments", "Departments", "department", Department),
-    _reference("classes", "Classes", "class", NsClass),
-    _reference("locations", "Locations", "location", Location),
+    _reference("departments", "Departments", "department", Department, extra=[col("Parent", "parent")],
+               queryset=lambda: Department.objects.select_related("parent")),
+    _reference("classes", "Classes", "class", NsClass, extra=[col("Parent", "parent")],
+               queryset=lambda: NsClass.objects.select_related("parent")),
+    _reference("locations", "Locations", "location", Location, extra=[col("Parent", "parent")],
+               queryset=lambda: Location.objects.select_related("parent")),
     _reference("currencies", "Currencies", "currency", Currency, extra=[col("Symbol", "symbol")],
                search=("name", "symbol")),
     _reference("transaction-types", "Transaction types", "transaction type", ExpenseTransactionType,

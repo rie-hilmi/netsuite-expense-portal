@@ -115,7 +115,7 @@ class MeSerializer(serializers.ModelSerializer):
         return services.is_finance(user)
 
     def get_has_team(self, user) -> bool:
-        return services.is_finance(user) or bool(services.subordinate_employee_ids(user))
+        return services.has_team(user)
 
     def get_approval_count(self, user) -> int:
         return services.reports_awaiting(user).count()

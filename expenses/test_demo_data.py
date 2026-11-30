@@ -45,8 +45,8 @@ class DemoApprovalRulesTests(TestCase):
         self.assertEqual({r.transaction_type.kind for r in rules if r.transaction_type},
                          {"reimbursement", "petty_cash", "cash_advance"})
         self.assertTrue(rules.filter(settlement="only").exists())
-        self.assertEqual({r.department.name for r in rules if r.department}, set(
-            Department.objects.values_list("name", flat=True)))
+        self.assertEqual({r.department.name for r in rules if r.department}, set(   # top-level departments
+            Department.objects.filter(parent__isnull=True).values_list("name", flat=True)))
         self.assertEqual({r.subsidiary.name for r in rules if r.subsidiary} | {"Parent Company"},
                          set(Subsidiary.objects.values_list("name", flat=True)))
         self.assertTrue(ApprovalRule.objects.filter(is_active=False).exists())

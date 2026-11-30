@@ -257,7 +257,7 @@ request and NetSuite's answer are in **Setup → NetSuite integration** (integra
 * Add Finance staff to the **Finance approval group** (*Setup → Approval groups*; the
   database migration creates it) so they approve Finance steps and fallbacks. To let
   them see every report and re-send to NetSuite, give them a role (*Setup → Roles*) with
-  *view all expense reports* and *push expense reports to NetSuite*. `load_demo_data`
+  restriction *None* and *push expense reports to NetSuite*. `load_demo_data`
   sets up both for the `finance` user.
 
 ### Receipts from phones
@@ -529,18 +529,33 @@ Each email has a plain-text and an HTML version with a link to the report.
     employee record.
 
 ### Who can see what
-The NetSuite **supervisor** hierarchy, pulled with the employee records, decides access.
+Like NetSuite, each **role** has a **Restrictions** tab (*Setup → Roles → Restrictions*)
+that decides which of **other people's** expense reports it sees:
 
-| Who | Can see | Can approve |
-|---|---|---|
-| Everyone | Their own reports, in every subsidiary they belong to | – |
-| A manager | Their own reports, plus the submitted reports of **everyone below them in the hierarchy**: direct reports, their reports, and so on. See *Team reports*. | Only reports of their **direct** reports |
-| Users with *view all expense reports* (`view_all_expensereport`) or *push to NetSuite* (`sync_expensereport`) | All submitted reports | Only what the approval rules give them |
-| Finance approval group members | (as their role allows) | Finance steps, and reports whose approver is not available |
+| Restriction | Sees |
+|---|---|
+| **None** | every report in the account |
+| **Own and unassigned** | reports in the user's own department / class / location, plus reports where that segment is empty |
+| **Own and segment's subordinates** | reports in the user's own segment **and every segment below it** (e.g. Sales → Sales East, Sales West) |
+| **Own and employee's subordinates** | reports of everyone below the user in the NetSuite **supervisor** hierarchy, at any depth |
 
-* Nobody sees reports of their peers or of anyone above them.
+* **Restrict by** (for the two segment options): tick Department, Class and/or Location.
+  "Own" is the value on the user's employee record(s); with several ticked, a report must
+  match each of them. The segment tree comes from NetSuite's parent field (*Subdepartment
+  of*, …), pulled with the reference data and shown as *Parent* under *NetSuite data*.
+* **Always visible, whatever the restriction:** your own reports (every subsidiary),
+  reports you enter as an expense delegate, and reports you are asked to approve or
+  have approved.
+* **Which restriction applies:** the role you are working in. Members without a role
+  (*Employee*) get *own and employee's subordinates*; *Administrator* gets *None*. In
+  background jobs, everything a person's roles allow applies.
+* **Visibility is not approval:** approving follows the approval rules and the Finance
+  group only.
+* Upgrading: roles that had the former *view all expense reports* permission (or *push to
+  NetSuite*) become *None*; other roles keep *own and employee's subordinates*.
+
 * Drafts stay private to their author until they are submitted.
-* The hierarchy is followed **record by record**, as NetSuite defines it. For a
+* The supervisor hierarchy is followed **record by record**, as NetSuite defines it. For a
   person with records in several subsidiaries, each record's own supervisor decides
   who sees the reports filed under that record. Loops in the supervisor data are
   handled safely.
@@ -549,8 +564,8 @@ The NetSuite **supervisor** hierarchy, pulled with the employee records, decides
 * Receipts are never served as plain files. They can only be downloaded through the
   portal, which checks access first. In production, do **not** expose `MEDIA_ROOT`
   through the web server.
-* Django admin (`/admin`) is not restricted by the hierarchy. Give admin access only
-  to Finance and IT.
+* The Django admin (`/admin`) is not restricted by roles; only superusers (the system
+  owner) can open it.
 
 ### When a transaction is deleted in NetSuite
 If accounting finds a problem with an approved report, they **delete the expense
@@ -813,7 +828,8 @@ one item does. On the page:
 | delete | delete (records still in use are refused: deactivate them instead) |
 
 * **Roles** belong to the company: a name plus a permission grid (view / add / change /
-  delete per area, plus *view all expense reports* and *push to NetSuite*). People get
+  delete per area in Transactions / Lists / Setup tabs, plus *push to NetSuite*) and a
+  **Restrictions** tab (see [Who can see what](#who-can-see-what)). People get
   roles on the **Users** page (by e-mail address), which also sets the *Account
   administrator* flag and, for a login used by this account only, the password.
 * **No privilege escalation:** someone who is not an administrator can only grant

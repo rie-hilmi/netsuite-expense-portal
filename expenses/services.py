@@ -146,8 +146,24 @@ def reports_awaiting(user):
 
 
 def is_finance(user) -> bool:
-    """Sees every report (visibility only: approving follows the approval rules and the Finance group)."""
-    return user.has_perm("expenses.view_all_expensereport") or user.has_perm("expenses.sync_expensereport")
+    """Sees every report: the active role's restriction is None (visibility only; see visibility.py)."""
+    from .visibility import sees_all
+
+    return sees_all(user)
+
+
+def has_team(user) -> bool:
+    """Whether 'Team reports' applies to the user's role: anyone else's reports can be visible to them."""
+    from tenants.models import Restriction
+
+    from .visibility import role_restrictions
+    for restriction, segments in role_restrictions(user):
+        if restriction == Restriction.OWN_AND_EMPLOYEE_SUBORDINATES:
+            if subordinate_employee_ids(user):
+                return True
+        elif restriction == Restriction.NONE or segments:
+            return True
+    return False
 
 
 def subordinate_employee_ids(user) -> frozenset:
@@ -165,13 +181,16 @@ def subordinate_employee_ids(user) -> frozenset:
 
 def team_reports(user):
     """
-    Reports of everyone below the user in the hierarchy (all of them for
-    Finance), excluding the user's own. Drafts stay private to their author
-    until they are submitted.
+    Other people's reports that the user's role restriction lets them see
+    (see visibility.py), excluding the user's own. Drafts stay private to their
+    author until they are submitted.
     """
+    from .visibility import others_filter
+
     qs = ExpenseReport.objects.exclude(employee__user=user)
-    if not is_finance(user):
-        qs = qs.filter(employee_id__in=subordinate_employee_ids(user))
+    restriction = others_filter(user)
+    if restriction is not None:
+        qs = qs.filter(restriction)
     return qs.exclude(PRIVATE_DRAFT)
 
 
@@ -180,12 +199,15 @@ def visible_reports(user):
     The single access rule for reading a report (detail page, receipts):
     the user's own reports in any subsidiary, plus `team_reports`.
     """
+    from .visibility import others_filter
+
     if not user.is_authenticated:
         return ExpenseReport.objects.none()
-    if is_finance(user):
+    restriction = others_filter(user)
+    if restriction is None:          # role restriction "None"
         return ExpenseReport.objects.all()
     own = Q(employee__user=user) | Q(employee__expense_delegates=user) | Q(entered_by=user)
-    team = Q(employee_id__in=subordinate_employee_ids(user)) & ~PRIVATE_DRAFT
+    team = restriction & ~PRIVATE_DRAFT
     awaiting = Q(pk__in=reports_awaiting(user).values("pk"))  # e.g. as a delegate
     approved = Q(approved_by=user)                             # keeps access to what they approved
     from .models import ReportApprovalStep

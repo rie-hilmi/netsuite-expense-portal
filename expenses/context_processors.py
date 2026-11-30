@@ -11,10 +11,10 @@ def portal(request):
         "employee_choice_count": len(getattr(request, "employee_choices", [])),
     }
     if getattr(request, "user", None) and request.user.is_authenticated and getattr(request, "tenant", None):
-        from .services import is_finance, reports_awaiting, subordinate_employee_ids
+        from .services import has_team, reports_awaiting
 
         ctx["approval_count"] = reports_awaiting(request.user).count()
-        ctx["has_team"] = is_finance(request.user) or bool(subordinate_employee_ids(request.user))
+        ctx["has_team"] = has_team(request.user)
         from .setup import menu
 
         ctx["menu"] = menu(request, ctx["approval_count"], ctx["has_team"])

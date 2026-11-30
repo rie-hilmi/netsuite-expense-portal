@@ -12,7 +12,7 @@ from netsuite import client as ns_client
 from netsuite.client import MockNetSuiteClient
 from netsuite.sync import pull_reference_data
 from expenses.models import ApprovalGroup  # noqa: E402
-from tenants.testing import TenantTestCase, grant_permissions  # noqa: F401
+from tenants.testing import TenantTestCase, grant_permissions, restrict  # noqa: F401
 
 User = get_user_model()
 API = "/api/v1"
@@ -238,6 +238,7 @@ class VisibilityTests(APIBase):
         c = self.client_for(self.eve)
         self.assertEqual(c.get(f"{API}/integration/sync-logs/").status_code, 403)
         grant_permissions(self.eve, Permission.objects.get(codename="sync_expensereport"))
+        restrict(self.eve, "none")   # Finance role: sees every report
         c = self.client_for(User.objects.get(pk=self.eve.pk))
         self.assertEqual(c.get(f"{API}/integration/sync-logs/").status_code, 200)
         self.assertIn("employees", c.post(f"{API}/integration/refresh-reference-data/").data["counts"])
@@ -345,6 +346,7 @@ class NetSuiteInboundTests(APIBase):
         self.assertEqual(sam.patch(f"{API}/reports/{report.pk}/", {"purpose": "x"}, format="json").status_code, 403)
         finance = User.objects.create_user("fin", "fin@example.com", "pw")
         grant_permissions(finance, Permission.objects.get(codename="sync_expensereport"))
+        restrict(finance, "none")   # Finance role: sees every report
         resp = self.client_for(User.objects.get(pk=finance.pk)).post(f"{API}/reports/{report.pk}/sync/")
         self.assertEqual(resp.status_code, 400)  # paid reports are not re-sent
 
@@ -439,6 +441,7 @@ class IntegrationLogTests(APIBase):
         self.assertEqual(self.client_for(self.alex).get(f"{API}/integration/logs/").status_code, 403)
         fin = User.objects.create_user("fin2", "fin2@example.com", "pw")
         grant_permissions(fin, Permission.objects.get(codename="sync_expensereport"))
+        restrict(fin, "none")   # Finance role: sees every report
         c = self.client_for(User.objects.get(pk=fin.pk))
         data = c.get(f"{API}/integration/logs/", {"direction": "outbound", "activity": "Push expense report"}).data
         self.assertEqual(data["count"], 1)
@@ -699,6 +702,7 @@ class IdempotencyTests(APIBase):
 
         fin = User.objects.create_user("fin", "fin@example.com", "pw")
         grant_permissions(fin, Permission.objects.get(codename="sync_expensereport"))
+        restrict(fin, "none")   # Finance role: sees every report
         fin_client = self.client_for(User.objects.get(pk=fin.pk))
         rid = self.create_report()["id"]
         ExpenseReport.objects.filter(pk=rid).update(status="approved")

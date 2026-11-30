@@ -187,9 +187,9 @@ class EmailLoginTests(TenantTestCase):
 class RoleSwitchTests(TwoAccounts):
     def setUp(self):
         super().setUp()
-        self.finance = TenantRole.objects.create(name="Finance")
+        self.finance = TenantRole.objects.create(name="Finance", restriction="none")
         self.finance.permissions.add(*__import__("django.contrib.auth.models", fromlist=["Permission"]).Permission
-                                     .objects.filter(codename__in=["view_all_expensereport", "view_approvalrule"]))
+                                     .objects.filter(codename__in=["sync_expensereport", "view_approvalrule"]))
         self.clerk = TenantRole.objects.create(name="Clerk")
         m = Membership.objects.get(user=self.alice)
         m.roles.add(self.finance, self.clerk)
@@ -239,10 +239,10 @@ class RoleSwitchTests(TwoAccounts):
         from .context import activate_role
         token = activate_role(self.alice, str(self.clerk.pk))
         try:
-            self.assertFalse(self.alice.has_perm("expenses.view_all_expensereport"))
+            self.assertFalse(self.alice.has_perm("expenses.sync_expensereport"))
             other = User.objects.create_user("carol@a.example", "carol@a.example", "pw")
             Membership.objects.get(user=other).roles.add(self.finance)
-            self.assertTrue(User.objects.get(pk=other.pk).has_perm("expenses.view_all_expensereport"))
+            self.assertTrue(User.objects.get(pk=other.pk).has_perm("expenses.sync_expensereport"))
         finally:
             from .context import _role
             _role.reset(token)

@@ -11,6 +11,7 @@
     <button type="button" class="tab{% if forloop.first %} active{% endif %}" role="tab" data-perm-tab="{{ group.key }}"
             aria-selected="{% if forloop.first %}true{% else %}false{% endif %}">{{ group.label }} <span class="ml-1 text-xs text-slate-400" data-perm-count="{{ group.key }}"></span></button>
     {% endfor %}
+    <button type="button" class="tab" role="tab" data-perm-tab="restrictions" aria-selected="false">Restrictions</button>
   </nav>
   {% for group in form.permission_grid %}
   <div class="card overflow-x-auto rounded-t-none border-t-0{% if not forloop.first %} hidden{% endif %}" role="tabpanel" data-perm-panel="{{ group.key }}">
@@ -29,6 +30,26 @@
   </div>
   {% endfor %}
   {% endwith %}
+  <div class="card card-body hidden rounded-t-none border-t-0" role="tabpanel" data-perm-panel="restrictions">
+    <p class="mb-3 text-sm text-slate-600">Which of <strong>other people's</strong> expense reports this role sees (Team reports, report pages, the API). Everyone always sees their own reports, those they enter as an expense delegate, and those they are asked to approve.</p>
+    {% if form.restriction.errors %}<div class="field-error mb-2">{{ form.restriction.errors|striptags }}</div>{% endif %}
+    <fieldset class="space-y-2.5">
+      <legend class="label">Restriction</legend>
+      {% for radio in form.restriction %}
+      <label class="flex items-start gap-2.5 text-sm">{{ radio.tag }}
+        <span><span class="font-medium text-slate-800">{{ radio.choice_label }}</span>
+          <span class="block text-xs text-slate-500">{% cycle "Every report in the account." "Reports in the user's own department/class/location, plus reports where that segment is empty." "Reports in the user's own segment and every segment below it (e.g. Sales → Sales East, Sales West)." "Reports of everyone below the user in the NetSuite supervisor hierarchy." %}</span></span></label>
+      {% endfor %}
+    </fieldset>
+    <fieldset class="mt-5" data-restrict-by>
+      <legend class="label">Restrict by (for the two segment options)</legend>
+      <p class="mb-1.5 text-xs text-slate-500">"Own" is the segment on the user's employee record. With several ticked, a report must match each of them.</p>
+      <div class="flex flex-wrap gap-5 text-sm">
+        {% for field in form %}{% if field.name == "restrict_department" or field.name == "restrict_class" or field.name == "restrict_location" %}
+        <label class="flex items-center gap-2">{{ field }} {{ field.label|capfirst }}</label>{% endif %}{% endfor %}
+      </div>
+    </fieldset>
+  </div>
   <p class="mt-2 text-xs text-slate-500">Expense lines, approval rule steps and custom field options follow their record (expense reports, approval rules, custom fields).</p>
 </div>
 <script>
@@ -42,9 +63,19 @@
       root.querySelectorAll('[data-perm-panel]').forEach((p) => p.classList.toggle('hidden', p.dataset.permPanel !== key));
     };
     const count = () => root.querySelectorAll('[data-perm-panel]').forEach((p) => {
+      const badge = root.querySelector(`[data-perm-count="${p.dataset.permPanel}"]`);
+      if (!badge) return;
       const n = p.querySelectorAll('input:checked').length;
-      root.querySelector(`[data-perm-count="${p.dataset.permPanel}"]`).textContent = n ? `(${n})` : '';
+      badge.textContent = n ? `(${n})` : '';
     });
+    const restrictBy = root.querySelector('[data-restrict-by]');
+    const syncRestrict = () => {
+      const chosen = root.querySelector('input[name$="restriction"]:checked');
+      const segmentOption = chosen && ['own_unassigned', 'segment_subordinates'].includes(chosen.value);
+      if (restrictBy) restrictBy.classList.toggle('opacity-50', !segmentOption);
+    };
+    root.addEventListener('change', syncRestrict);
+    syncRestrict();
     root.addEventListener('click', (e) => { const t = e.target.closest('[data-perm-tab]'); if (t) show(t.dataset.permTab); });
     root.addEventListener('change', count);
     count();

@@ -219,6 +219,8 @@ class MockNetSuiteClient:
             {"id": "1", "name": "Sales", "isinactive": "F"},
             {"id": "2", "name": "Engineering", "isinactive": "F"},
             {"id": "3", "name": "Finance", "isinactive": "F"},
+            {"id": "4", "name": "Sales East", "parent": "1", "isinactive": "F"},
+            {"id": "5", "name": "Sales West", "parent": "1", "isinactive": "F"},
         ],
         "classification": [
             {"id": "1", "name": "Product A", "isinactive": "F"},
@@ -227,6 +229,7 @@ class MockNetSuiteClient:
         "location": [
             {"id": "1", "name": "Headquarters", "isinactive": "F"},
             {"id": "2", "name": "Jakarta Office", "isinactive": "F"},
+            {"id": "3", "name": "Jakarta Warehouse", "parent": "2", "isinactive": "F"},
         ],
         "expensecategory": [
             {"id": "1", "name": "Airfare", "description": "Flights", "isinactive": "F"},

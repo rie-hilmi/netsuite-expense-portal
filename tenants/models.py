@@ -59,12 +59,39 @@ class Tenant(models.Model):
         return conn
 
 
+class Restriction(models.TextChoices):
+    """
+    Which of other people's expense reports a role sees (NetSuite: Role → Restrictions).
+    Own reports, reports entered as an expense delegate and reports to approve are always visible.
+    """
+
+    NONE = "none", "None"
+    OWN_AND_UNASSIGNED = "own_unassigned", "Own and unassigned"
+    OWN_AND_SEGMENT_SUBORDINATES = "segment_subordinates", "Own and segment's subordinates"
+    OWN_AND_EMPLOYEE_SUBORDINATES = "employee_subordinates", "Own and employee's subordinates"
+
+
+SEGMENT_RESTRICTIONS = {Restriction.OWN_AND_UNASSIGNED, Restriction.OWN_AND_SEGMENT_SUBORDINATES}
+
+
 class TenantRole(TenantOwned):
     """A named set of permissions within one account (e.g. 'Finance', 'Approver admin')."""
 
     name = models.CharField(max_length=100)
     description = models.CharField(max_length=255, blank=True)
     permissions = models.ManyToManyField(Permission, blank=True, related_name="+")
+    restriction = models.CharField(
+        max_length=24, choices=Restriction.choices, default=Restriction.OWN_AND_EMPLOYEE_SUBORDINATES,
+        help_text="Which of other people's expense reports this role sees.")
+    restrict_department = models.BooleanField("department", default=True)
+    restrict_class = models.BooleanField("class", default=False)
+    restrict_location = models.BooleanField("location", default=False)
+
+    @property
+    def restricted_segments(self):
+        """For the segment options: which segments the report must match (all of them)."""
+        return [name for name, on in (("department", self.restrict_department), ("ns_class", self.restrict_class),
+                                      ("location", self.restrict_location)) if on]
 
     class Meta:
         ordering = ["name"]

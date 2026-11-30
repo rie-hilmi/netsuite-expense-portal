@@ -34,6 +34,8 @@ class StyledFieldsMixin:
             widget = field.widget
             if isinstance(widget, forms.CheckboxInput):
                 widget.attrs.setdefault("class", "size-4 rounded border-slate-300")
+            elif isinstance(widget, (forms.RadioSelect, forms.CheckboxSelectMultiple)):
+                widget.attrs.setdefault("class", "size-4 border-slate-300")
             elif isinstance(widget, forms.Select):
                 widget.attrs.setdefault("class", "select")
             else:

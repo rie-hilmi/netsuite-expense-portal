@@ -32,6 +32,20 @@ def grant_permissions(user, *permissions):
     return user
 
 
+def restrict(user, restriction, *segments):
+    """Set the restriction of the user's personal test role, e.g. restrict(u, "none")."""
+    membership, _ = Membership.objects.get_or_create(user=user)
+    role, _ = TenantRole.objects.get_or_create(name=f"Test role {user.pk}")
+    role.restriction = restriction
+    role.restrict_department = "department" in segments
+    role.restrict_class = "ns_class" in segments
+    role.restrict_location = "location" in segments
+    role.save()
+    membership.roles.add(role)
+    fresh = get_user_model().objects.get(pk=user.pk)
+    return fresh
+
+
 def grant(user, *codenames):
     """grant_permissions by codename; returns a fresh user object."""
     grant_permissions(user, *Permission.objects.filter(codename__in=codenames))
@@ -105,4 +119,4 @@ class TenantTestCase(TestCase):
         return Tenant.objects.create(name=name, slug=slug)
 
 
-__all__ = ["TenantTestCase", "grant", "grant_permissions", "tenant_context", "with_netsuite", "switch"]
+__all__ = ["TenantTestCase", "grant", "grant_permissions", "restrict", "tenant_context", "with_netsuite", "switch"]

@@ -72,8 +72,10 @@ class Command(BaseCommand):
 def finance_role(tenant):
     role, _ = TenantRole.objects.get_or_create(
         name="Finance", defaults={"description": "Sees every report, re-sends to NetSuite, manages routing and limits."})
+    role.restriction = "none"          # Restrictions tab: every report in the account
+    role.save(update_fields=["restriction"])
     role.permissions.add(
-        *Permission.objects.filter(codename__in=["view_all_expensereport", "sync_expensereport",
+        *Permission.objects.filter(codename__in=["sync_expensereport",
                                                  "view_expensecategory"]),
         *Permission.objects.filter(content_type__app_label="expenses", content_type__model__in=FINANCE_MODELS),
     )

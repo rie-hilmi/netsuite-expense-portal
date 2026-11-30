@@ -33,9 +33,10 @@ logger = logging.getLogger("netsuite")
 SIMPLE_QUERIES = [
     # (model, SuiteQL, extra field mapping)
     (Currency, "SELECT id, name, symbol, isinactive FROM currency", {"symbol": "symbol"}),
-    (Department, "SELECT id, name, isinactive FROM department", {}),
-    (NsClass, "SELECT id, name, isinactive FROM classification", {}),
-    (Location, "SELECT id, name, isinactive FROM location", {}),
+    # Segments come with their parent ("Subdepartment of" …), used by role restrictions
+    (Department, "SELECT id, name, parent, isinactive FROM department", {}),
+    (NsClass, "SELECT id, name, parent, isinactive FROM classification", {}),
+    (Location, "SELECT id, name, parent, isinactive FROM location", {}),
     (ExpenseCategory, "SELECT id, name, description, isinactive FROM expensecategory", {"description": "description"}),
 ]
 SUBSIDIARY_QUERY = "SELECT id, name, currency, isinactive FROM subsidiary"
@@ -132,6 +133,9 @@ def pull_reference_data(client=None, stdout=None) -> dict:
             for row in rows:
                 _upsert(model, row, **{f: (row.get(c) or "") for f, c in mapping.items()})
             counts[str(model._meta.verbose_name_plural)] = len(rows)
+            if model in (Department, NsClass, Location):   # parents once every row exists
+                for row in rows:
+                    model.objects.filter(ns_id=str(row["id"])).update(parent=_fk(model, row.get("parent")))
         if subsidiaries is not None:
             for row in subsidiaries:
                 _upsert(Subsidiary, row, currency=_fk(Currency, row.get("currency")))

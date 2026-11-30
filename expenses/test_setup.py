@@ -323,9 +323,11 @@ class FinanceGroupTests(BaseCase):
         self.client.force_login(admin)
         self.assertContains(self.client.get(reverse("expenses:approval_rules")), "has no active members")
 
-    def test_view_all_is_visibility_only(self):
+    def test_restriction_none_is_visibility_only(self):
+        from tenants.testing import restrict
+
         from . import services
-        user = grant(self.other_user, "view_all_expensereport")
+        user = restrict(self.other_user, "none")
         report = self.make_report()
         services.submit(report, self.emp_user)
         self.assertIn(report, services.visible_reports(user))

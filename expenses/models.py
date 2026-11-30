@@ -50,17 +50,39 @@ class Subsidiary(NetSuiteRecord):
         verbose_name_plural = "subsidiaries"
 
 
-class Department(NetSuiteRecord):
+class Segment(NetSuiteRecord):
+    """Department, class or location: a tree (NetSuite's 'Subdepartment of' / parent), used by role restrictions."""
+
+    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="children",
+                               help_text="The parent in NetSuite (e.g. Sales East is under Sales).")
+
+    class Meta(NetSuiteRecord.Meta):
+        abstract = True
+
+    @classmethod
+    def with_descendants(cls, ids) -> set:
+        """The given segments and every segment below them (one query, cycles tolerated)."""
+        children = {}
+        for pk, parent_id in cls.objects.values_list("pk", "parent_id"):
+            children.setdefault(parent_id, []).append(pk)
+        seen, frontier = set(ids), set(ids)
+        while frontier:
+            frontier = {c for p in frontier for c in children.get(p, []) if c not in seen}
+            seen |= frontier
+        return seen
+
+
+class Department(Segment):
     pass
 
 
-class NsClass(NetSuiteRecord):
-    class Meta(NetSuiteRecord.Meta):
+class NsClass(Segment):
+    class Meta(Segment.Meta):
         verbose_name = "class"
         verbose_name_plural = "classes"
 
 
-class Location(NetSuiteRecord):
+class Location(Segment):
     pass
 
 
@@ -247,7 +269,6 @@ class ExpenseReport(TenantOwned):
     class Meta:
         ordering = ["-tran_date", "-id"]
         permissions = [
-            ("view_all_expensereport", "Can view all expense reports"),
             ("sync_expensereport", "Can push expense reports to NetSuite"),
         ]
 
