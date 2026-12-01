@@ -8,7 +8,7 @@ git clone https://github.com/rie-hilmi/netsuite-expense-portal.git && cd netsuit
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt
 python manage.py migrate && python manage.py load_demo_data
-python manage.py test --parallel 2          # all ~292 tests must pass
+python manage.py test --parallel 2          # all ~297 tests must pass
 python manage.py runserver                   # http://localhost:8000, admin@example.com / demo1234
 ```
 - Work on `main` unless the user asks for a branch. Commit and push only when the user asks.
@@ -79,7 +79,8 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 - Light Algolia-docs style using Tailwind component classes in `assets/app.css` (`btn`, `card`, `field`…) and Bootstrap Icons (`bi-…`), bundled locally with no CDN.
 - **Compact UI:**
   - no button per item when a list can grow long; use one action plus a choice or a filter;
-  - checklist pickers have a filter box and a count.
+  - checklist pickers have a filter box and a count;
+  - hierarchies (subsidiaries, departments, classes, locations) are shown as indented trees, in lists and checklists (`tree_order` in `expenses/models.py`, `tree_choices` in `expenses/setup.py`).
 - Compact but accurate labels (e.g. "Expense delegates").
 - Only the system owner (superuser) manages accounts, in the Django admin. Everything an account admin does happens in the portal's Setup.
 - After a feature:

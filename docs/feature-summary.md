@@ -1,6 +1,6 @@
 # NetSuite Expense Portal: feature summary
 
-**Repository:** `rie-hilmi/netsuite-expense-portal`, branch **`main`**. Everything below is on `main`; CI passes; 292 automated tests.
+**Repository:** `rie-hilmi/netsuite-expense-portal`, branch **`main`**. Everything below is on `main`; CI passes; 297 automated tests.
 
 **Stack:** Django 5.2 LTS, Django REST Framework (JWT), django-q2 background jobs, Tailwind CSS v4, PostgreSQL (SQLite locally), Docker.
 
@@ -93,7 +93,7 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
   - over a *warning-only* category limit;
   - exchange rate far from NetSuite's;
   - possible duplicate claims.
-- **Category limits:** per category and currency, optionally narrowed to departments, classes and locations. The most specific limit wins; on a tie, the lower one.
+- **Category limits:** per category and currency, optionally narrowed to departments, classes and locations (picked from tree checklists, children indented under their parent). The most specific limit wins; on a tie, the lower one.
 
 ## 4. Approval
 - **Statuses:** Draft → Pending Approval → Approved → Paid.
@@ -127,6 +127,7 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
   - **Setup:** each item shown only with a permission on it;
   - collapses to icons (remembered); slides in on phones.
 - **Setup pages in the portal:** approval rules and groups, category limits, expense categories, document numbering, custom fields, delegations, users, roles, employees, NetSuite data (read-only except the document number prefix; subsidiaries, departments, classes and locations listed as an indented tree), NetSuite connection, account settings (name, logo, time zone).
+- **Checklist pickers** for fields that take several records (category limit segments, custom field transaction types, approval group members, expense delegates, user roles): a filter box, an "*n* selected" count and two columns. Department, class and location checklists are shown as a tree in one column, each child under its parent.
 - **Time zone per account** for pages, dates and jobs.
 - **Audit trail:** each record shows who changed it and when.
 
@@ -214,7 +215,7 @@ git clone https://github.com/rie-hilmi/netsuite-expense-portal.git && cd netsuit
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt
 python manage.py migrate && python manage.py load_demo_data
-python manage.py test --parallel 2          # all ~292 tests must pass
+python manage.py test --parallel 2          # all ~297 tests must pass
 python manage.py runserver                   # http://localhost:8000, admin@example.com / demo1234
 ```
 - Work on `main` unless the user asks for a branch. Commit and push only when the user asks.
@@ -285,7 +286,8 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 - Light Algolia-docs style using Tailwind component classes in `assets/app.css` (`btn`, `card`, `field`…) and Bootstrap Icons (`bi-…`), bundled locally with no CDN.
 - **Compact UI:**
   - no button per item when a list can grow long; use one action plus a choice or a filter;
-  - checklist pickers have a filter box and a count.
+  - checklist pickers have a filter box and a count;
+  - hierarchies (subsidiaries, departments, classes, locations) are shown as indented trees, in lists and checklists (`tree_order` in `expenses/models.py`, `tree_choices` in `expenses/setup.py`).
 - Compact but accurate labels (e.g. "Expense delegates").
 - Only the system owner (superuser) manages accounts, in the Django admin. Everything an account admin does happens in the portal's Setup.
 - After a feature:
