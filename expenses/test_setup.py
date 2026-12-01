@@ -372,3 +372,14 @@ class SegmentTreeTests(BaseCase):
         east = Department.objects.get(name="Sales East")
         Department.objects.filter(name="Sales").update(parent=east)
         self.assertEqual([d.tree_depth for d in tree_order(Department, [east])], [1])
+
+    def test_segment_checklists_are_indented_trees(self):
+        from .models import CategoryLimit  # noqa: F401  (the form's model)
+
+        self.client.force_login(User.objects.create_superuser("root2", "root2@example.com", "pw"))
+        html = self.client.get(reverse("expenses:setup_add", args=["category-limits"])).content.decode()
+        order = [html.index(f"{name}</span>") for name in ("Engineering", "Finance", "Sales", "Sales East", "Sales West")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('bi-arrow-return-right', html)
+        self.assertEqual(html.count("checklist checklist-tree"), 3)          # one column for each segment
+        self.assertLess(html.index("Jakarta Office"), html.index("Jakarta Warehouse"))

@@ -16,7 +16,7 @@
       <div class="relative mb-2"><i class="bi bi-search pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400"></i>
         <input type="search" class="input pl-9" placeholder="Filter {{ field.label|lower }}…" data-checklist-filter aria-label="Filter {{ field.label|lower }}"></div>
       {% endif %}
-      <div class="checklist">
+      <div class="checklist{% if field.field.tree %} checklist-tree{% endif %}">
         {% for option in field %}<label class="checklist-item" title="{{ option.choice_label|striptags }}">{{ option.tag }} <span class="min-w-0 flex-1">{{ option.choice_label }}</span></label>
         {% empty %}<span class="text-sm text-slate-500">Nothing to choose from.</span>{% endfor %}
       </div>

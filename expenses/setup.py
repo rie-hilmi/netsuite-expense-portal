@@ -90,6 +90,30 @@ def _user_label(u):
     return f"{name} ({u.email})" if u.email else name
 
 
+def tree_choices(field, model):
+    """Active records of a segment in hierarchy order, children indented (checklists and selects)."""
+    from django.db.models import Case, IntegerField, When
+    from django.utils.html import format_html
+
+    from .models import tree_order
+
+    ordered = tree_order(model, _active(model))
+    depth = {o.pk: o.tree_depth for o in ordered}
+    field.queryset = model.objects.filter(pk__in=depth).order_by(
+        Case(*[When(pk=o.pk, then=n) for n, o in enumerate(ordered)], output_field=IntegerField()))
+
+    def label(obj):
+        level = depth.get(obj.pk, 0)
+        if not level:
+            return obj.name
+        return format_html('<span class="inline-flex items-center gap-1.5" style="padding-left: {}px">'
+                           '<i class="bi bi-arrow-return-right text-xs text-slate-400" aria-hidden="true"></i>{}'
+                           '</span>', (level - 1) * 20, obj.name)
+
+    field.label_from_instance = label
+    field.tree = True     # one column in the checklist, so children sit under their parent
+
+
 class CategoryLimitForm(SetupForm):
     class Meta:
         model = CategoryLimit
@@ -101,7 +125,7 @@ class CategoryLimitForm(SetupForm):
         self.fields["category"].queryset = _active(ExpenseCategory)
         self.fields["currency"].queryset = _active(Currency)
         for name, model in (("departments", Department), ("classes", NsClass), ("locations", Location)):
-            self.fields[name].queryset = _active(model)
+            tree_choices(self.fields[name], model)
 
 
 class ApprovalGroupForm(SetupForm):
