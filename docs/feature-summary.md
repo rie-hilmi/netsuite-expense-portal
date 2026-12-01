@@ -1,6 +1,6 @@
 # NetSuite Expense Portal: feature summary
 
-**Repository:** `rie-hilmi/netsuite-expense-portal`, branch **`main`**. Everything below is on `main`; CI passes; 276 automated tests.
+**Repository:** `rie-hilmi/netsuite-expense-portal`, branch **`main`**. Everything below is on `main`; CI passes; 292 automated tests.
 
 **Stack:** Django 5.2 LTS, Django REST Framework (JWT), django-q2 background jobs, Tailwind CSS v4, PostgreSQL (SQLite locally), Docker.
 
@@ -53,13 +53,33 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
   - types: text, number, date, checkbox, a typed list, or a **list from NetSuite**;
   - settings: required, default, help text, order, and which transaction types they apply to;
   - each maps to a `custbody_…`/`custcol_…` field, chosen from a list read from NetSuite, with type checks.
-- **Document numbering** (Setup → Document numbering), per document type (Reimbursement, Petty Cash, Cash Advance, Settlement):
-  - prefix and suffix with parameters `{subsidiary}` `{department}` `{class}` `{location}` `{yyyy}` `{yy}` `{mm}` `{dd}`, and a minimum number of digits;
-  - an unknown parameter is reported when you leave the field; the page shows an example and when numbering restarts;
-  - the parameters used decide when numbering restarts at 1 (year, month, day, separately per segment prefix);
-  - numbers are given on the first save (like NetSuite) and never repeat;
-  - subsidiaries, departments, classes and locations have a *Document number prefix*; for subsidiaries and locations it comes from NetSuite's Transaction Prefix and can be overridden;
-  - optionally sent to NetSuite as the Transaction Number (`tranId`).
+- **Document numbering** (Setup → Document numbering): like NetSuite's Auto-Generated Numbers, exactly **one row per document type**: **Cash Advance**, **Petty Cash**, **Reimbursement** and **Settlement** (a settlement has its own numbering, not the Cash Advance's). Rows are created with the account and cannot be added or deleted, only edited.
+  - **Settings:** *Use this numbering* (off for a new account), Prefix, Suffix and Minimum digits (zero padding, e.g. 4 → `0001`).
+  - **Parameters** in the prefix or suffix:
+    - `{subsidiary}` `{department}` `{class}` `{location}`: the record's *Document number prefix* (the report's segments, which follow the employee);
+    - `{yyyy}` `{yy}` `{mm}` `{dd}`: the report date.
+  - **Checked when you leave the field:** an unknown parameter shows "{dddd} is invalid. Valid parameters are: {subsidiary}, {department}, {class}, {location}, {yyyy}, {yy}, {mm}, {dd}."; a stray brace is also rejected. The same check runs on save.
+  - The page shows a live **example** number and **when numbering restarts**; the list shows both per type.
+  - **The parameters used decide when numbering restarts at 1:**
+
+    | Parameter used | Restarts |
+    |---|---|
+    | `{yyyy}` or `{yy}` | every year |
+    | `{mm}` | every month |
+    | `{dd}` | every day |
+    | `{subsidiary}` `{department}` `{class}` `{location}` | a separate sequence per prefix value |
+    | none | never |
+
+    Example: `RB/{subsidiary}/{yy}{mm}/` with 4 digits gives `RB/PC/2611/0001`, then `RB/PC/2612/0001` in December.
+  - **Numbers never repeat:** types with the same prefix and suffix share one sequence, and a number already in use is skipped (e.g. `{mm}` without a year).
+  - **When a report gets its number:** on its first save, like NetSuite (*To Be Generated* until then). A draft never submitted is renumbered if its type or date calls for another prefix; once submitted, the number never changes.
+  - **Types not in use**, and reports created before a type was put in use, keep the portal reference `ER-00012`.
+  - The document number is the report's reference everywhere: lists, e-mails, receipt file names, search and the API.
+  - **Document number prefix** on subsidiaries, departments, classes and locations (Setup → NetSuite data → open the record; the other NetSuite fields stay read-only):
+    - subsidiaries and locations take NetSuite's **Transaction Prefix** (`tranprefix`) at every refresh; an override in the portal is kept, and entering NetSuite's value again follows NetSuite again;
+    - departments and classes have no such field in NetSuite: the prefix is set in the portal;
+    - a record without a prefix adds nothing to the number.
+  - **Optional:** *Send the document number to NetSuite* (on the NetSuite connection, off by default) posts it as the Transaction Number (`tranId`). NetSuite must have *Allow Override* on Expense Report auto-numbering.
 - **Search** by transaction number (document number, portal `ER-…` or NetSuite number) and date range, on all lists and in the API.
 
 ## 3. Checks before submitting (expense policy)
@@ -90,9 +110,10 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
 - **NetSuite connection per account** (Setup → NetSuite connection):
   - sign-in: OAuth 2.0 machine-to-machine (recommended), TBA, or Demo (simulated);
   - secrets encrypted with `FIELD_ENCRYPTION_KEYS`;
-  - a *Test connection* button.
-- **Pulled nightly:** employees, categories, currencies, subsidiaries, departments, classes and locations (with their parents), transaction types, accounting periods, exchange rates, and the options of custom-field lists.
-- **Pushed on approval:** the expense report is created or updated by external ID, with receipts uploaded through a RESTlet. Failures are retried.
+  - a *Test connection* button;
+  - *Send the document number to NetSuite* (as `tranId`), off by default.
+- **Pulled nightly:** employees, categories, currencies, subsidiaries and locations (with NetSuite's Transaction Prefix), departments, classes and locations (with their parents), transaction types, accounting periods, exchange rates, and the options of custom-field lists.
+- **Pushed on approval:** the expense report is created or updated by external ID, with receipts uploaded through a RESTlet. Failures are retried. With the option on, the document number is sent as `tranId`.
 - **From NetSuite:** Paid status (and its reversal) and deleted transactions. On deletion, the approver rejects the report, the employee fixes it, and re-approval creates a new transaction. Each account has its own inbound key, which also identifies the account.
 - **Integration logs on both sides:** every call in either direction is logged (portal and a NetSuite custom record), with a failed-and-queued view and *Send* (Setup → NetSuite integration).
 
@@ -105,14 +126,14 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
   - **Expense:** My reports, Approvals, Team reports, Out of office;
   - **Setup:** each item shown only with a permission on it;
   - collapses to icons (remembered); slides in on phones.
-- **Setup pages in the portal:** approval rules and groups, category limits, expense categories, custom fields, delegations, users, roles, employees, NetSuite data (read-only, with parents), NetSuite connection, account settings (name, logo, time zone).
+- **Setup pages in the portal:** approval rules and groups, category limits, expense categories, document numbering, custom fields, delegations, users, roles, employees, NetSuite data (read-only with parents, except the document number prefix), NetSuite connection, account settings (name, logo, time zone).
 - **Time zone per account** for pages, dates and jobs.
 - **Audit trail:** each record shows who changed it and when.
 
 ## 7. API (for the mobile app)
 - JWT login by email. An `X-Role` header chooses the account and role.
 - `/me/` returns the user's roles, employee records and `can_enter_for`.
-- Reports and lines with `custom_fields`; `GET /custom-fields/`.
+- Reports and lines with `custom_fields`; `GET /custom-fields/`. Reports include `document_number` (read-only) and `reference`.
 - Search filters; idempotency keys for safe retries.
 - Docs at `/api/v1/docs/`.
 
@@ -138,6 +159,7 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
 | Visibility vs approval | Approval comes only from rules and groups; visibility comes from the role's restriction |
 | Naming | "Account" (as in NetSuite's account/role switcher) for each client company |
 | Accounts | Managed by the system owner in the Django admin only |
+| Document numbers | Given on the first save like NetSuite; fixed once submitted; restarts follow the parameters used; never repeated |
 
 ## Running it
 ```bash
@@ -192,7 +214,7 @@ git clone https://github.com/rie-hilmi/netsuite-expense-portal.git && cd netsuit
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt
 python manage.py migrate && python manage.py load_demo_data
-python manage.py test --parallel 2          # all ~276 tests must pass
+python manage.py test --parallel 2          # all ~292 tests must pass
 python manage.py runserver                   # http://localhost:8000, admin@example.com / demo1234
 ```
 - Work on `main` unless the user asks for a branch. Commit and push only when the user asks.
@@ -226,6 +248,7 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 | `expenses/visibility.py` | Role restrictions → `others_filter(user)` (Q, or None meaning everything) and `sees_all` |
 | `expenses/routing.py` | Approval rules: `match_rule`, `build_chain`, `approvers_for`, `preview` (rule tester) |
 | `expenses/policy.py` | Pre-submit checks (`check`, `check_many`), category limits with specificity |
+| `expenses/numbering.py` | Document numbering: parameter validation, rendering, restart keys, `assign(report)` (called from `ExpenseReport.save`), `next_number` with a locked `DocumentNumberSequence` |
 | `expenses/custom_fields.py` | Custom field definitions → form fields, validation and NetSuite payload values |
 | `expenses/setup.py` + `setup_views.py` | **The generic Setup framework:** a `Section(...)` registry in `SECTIONS` (list columns, form, permissions, search, family) plus forms (`RoleForm` with `PERMISSION_GROUPS`, `CustomFieldForm`, `MemberForm`, `ConnectionForm`…) |
 | `expenses/views.py`, `forms.py`, `templates/expenses/` | Report pages (list, form with sublist, detail, approvals, team, integration, out of office) |

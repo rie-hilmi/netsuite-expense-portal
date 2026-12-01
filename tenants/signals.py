@@ -9,7 +9,7 @@ def set_up_new_account(sender, instance, created, raw=False, **kwargs):
     """Every account starts with a NetSuite connection (demo mode) and a Finance approval group."""
     if not created or raw:
         return
-    from expenses.models import ApprovalGroup
+    from expenses.models import ApprovalGroup, DocumentNumbering
 
     from .context import tenant_context
 
@@ -19,3 +19,4 @@ def set_up_new_account(sender, instance, created, raw=False, **kwargs):
             ApprovalGroup.objects.create(
                 name="Finance", is_finance=True,
                 description="Approves 'Finance' steps and reports whose approver is not available.")
+        DocumentNumbering.ensure_all()

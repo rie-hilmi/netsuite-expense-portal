@@ -147,3 +147,18 @@ class ManyEmployeesTests(DelegateBase):
         self.assertEqual(everyone, {own.pk, for_alex.pk})
         only_alex = {r.pk for r in self.client.get("/", {"for": self.alex.pk}).context["reports"]}
         self.assertEqual(only_alex, {for_alex.pk})
+
+
+class FormRedisplayTests(DelegateBase):
+    def test_form_with_errors_and_a_new_receipt_is_shown_again(self):
+        """Regression: a new line's receipt has no saved line yet, so it cannot be linked (NoReverseMatch)."""
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from .test_receipts import photo
+
+        data = self.form_data(purpose="")                                       # invalid: purpose missing
+        data["lines-0-receipt"] = SimpleUploadedFile("taxi.jpg", photo(size=(40, 30)), content_type="image/jpeg")
+        resp = self.client.post(reverse("expenses:report_create"), data)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Attach again")
+        self.assertFalse(ExpenseReport.objects.exists())

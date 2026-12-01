@@ -181,7 +181,8 @@ def load(stdout=None):
                             (NsClass, {"Product A": "PRA", "Services": "SVC"})):
         for name, prefix in prefixes.items():
             model.objects.filter(name=name, doc_number_prefix="").update(doc_number_prefix=prefix)
+    DocumentNumbering.ensure_all()
     for doc_type, prefix, suffix, digits in DOCUMENT_NUMBERING:
-        DocumentNumbering.objects.get_or_create(document_type=doc_type, defaults={
-            "prefix": prefix, "suffix": suffix, "min_digits": digits})
+        DocumentNumbering.objects.filter(document_type=doc_type, enabled=False).update(
+            enabled=True, prefix=prefix, suffix=suffix, min_digits=digits)
     say("  document numbering: " + ", ".join(p + "…" + s for _, p, s, _ in DOCUMENT_NUMBERING))

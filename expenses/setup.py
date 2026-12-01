@@ -124,9 +124,11 @@ class ExpenseCategoryForm(SetupForm):
 
 
 class DocumentNumberingForm(SetupForm):
+    """One row per document type (created automatically); the type itself cannot change."""
+
     class Meta:
         model = DocumentNumbering
-        fields = ["document_type", "min_digits", "prefix", "suffix"]
+        fields = ["document_type", "enabled", "prefix", "suffix", "min_digits"]
         help_texts = {
             "prefix": "Text and parameters, e.g. ER/{subsidiary}/{yy}{mm}/",
             "suffix": "Text and parameters after the number, e.g. /{location}",
@@ -135,23 +137,13 @@ class DocumentNumberingForm(SetupForm):
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
-        taken = set(DocumentNumbering.objects.exclude(pk=self.instance.pk).values_list("document_type", flat=True))
-        doc_type = self.fields["document_type"]
-        doc_type.choices = [c for c in doc_type.choices if c[0] and c[0] not in taken]
-        if self.instance.pk:
-            doc_type.disabled = True   # one setup per type: change the prefix instead
+        self.fields["document_type"].disabled = True
+        self.fields["document_type"].required = False
         for name in ("prefix", "suffix"):
             self.fields[name].widget.attrs.update({
                 "data-numbering-template": "", "autocomplete": "off", "spellcheck": "false",
                 "class": self.fields[name].widget.attrs.get("class", "") + " font-mono"})
-        self.fields["min_digits"].widget.attrs.update({"min": 1, "max": 10})
-        self.fields["min_digits"].widget.attrs["data-numbering-digits"] = ""
-
-    def clean_document_type(self):
-        value = self.cleaned_data["document_type"]
-        if DocumentNumbering.objects.exclude(pk=self.instance.pk).filter(document_type=value).exists():
-            raise forms.ValidationError("This document type already has a numbering setup.")
-        return value
+        self.fields["min_digits"].widget.attrs.update({"min": 1, "max": 10, "data-numbering-digits": ""})
 
 
 def prefix_form(model):
@@ -830,14 +822,16 @@ SECTIONS = [
             help="Categories come from NetSuite. The portal adds the receipt rule; limits are under "
                  "Category limits."),
     Section("document-numbering", "Document numbering", "document numbering", "123", DocumentNumbering,
-            [col("Document type", "document_type"), col("Prefix", "prefix", "font-mono text-xs"),
+            [col("Document type", "document_type"), col("In use", "enabled"),
+             col("Prefix", "prefix", "font-mono text-xs"),
              col("Suffix", "suffix", "font-mono text-xs"), col("Minimum digits", "min_digits", "tabular-nums"),
-             col("Example", lambda d: numbering.example(d), "font-mono text-xs"),
-             col("Restarts at 1", lambda d: numbering.restart_description(d.prefix, d.suffix))],
-            form=DocumentNumberingForm, search=("prefix", "suffix"),
-            help="How expense reports are numbered, by document type. Parameters: " + numbering.VALID_LIST
-                 + ". The parameters used decide when numbering restarts at 1, e.g. {yy}: every year. "
-                 "Types without a setup keep the ER-00012 numbers."),
+             col("Example", lambda d: numbering.example(d) if d.enabled else "ER-00012", "font-mono text-xs"),
+             col("Restarts at 1", lambda d: numbering.restart_description(d.prefix, d.suffix) if d.enabled else "–")],
+            form=DocumentNumberingForm, can_add=False, can_delete=False, search=(),
+            queryset=lambda: DocumentNumbering.objects.order_by("document_type"),
+            help="How expense reports are numbered: one row per document type, like NetSuite's Auto-Generated "
+                 "Numbers. Parameters: " + numbering.VALID_LIST + ". The parameters used decide when numbering "
+                 "restarts at 1, e.g. {yy}: every year. A type not in use keeps the ER-00012 reference."),
     Section("delegations", "Out-of-office delegations", "delegation", "calendar-range", ApprovalDelegation,
             [col("Approver", lambda d: d.delegator.get_full_name() or d.delegator.username),
              col("Approves for them", lambda d: d.delegate.get_full_name() or d.delegate.username),

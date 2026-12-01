@@ -12,7 +12,7 @@
   <td class="receipt-cell">
     <input type="file" name="{{ line.receipt.html_name }}" id="{{ line.receipt.id_for_label }}" accept="image/*,.pdf,.heic,.heif" class="sr-only" data-file>
     <label for="{{ line.receipt.id_for_label }}" class="sublist-btn attach" title="Attach receipt"><i class="bi bi-paperclip"></i></label>
-    <span class="file-name" data-file-name>{% if line.instance.receipt %}<a href="{% url 'expenses:receipt_download' line.instance.pk %}" target="_blank" title="{{ line.instance.receipt_filename }}">{{ line.instance.receipt_filename }}</a>{% else %}<span class="text-slate-400">None</span>{% endif %}</span>
+    <span class="file-name" data-file-name>{% if line.instance.receipt and line.instance.pk %}<a href="{% url 'expenses:receipt_download' line.instance.pk %}" target="_blank" title="{{ line.instance.receipt_filename }}">{{ line.instance.receipt_filename }}</a>{% elif line.instance.receipt %}<span class="text-amber-700" title="The page was shown again because of an error: choose the file again">Attach again</span>{% else %}<span class="text-slate-400">None</span>{% endif %}</span>
     {% if line.receipt.errors %}<div class="cell-err">{{ line.receipt.errors|striptags }}</div>{% endif %}
   </td>
   <td class="text-center">

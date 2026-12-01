@@ -16,6 +16,15 @@ from .models import (
 from .tests import BaseCase
 
 
+def configure(document_type, **fields):
+    """Put a document type's numbering in use (its row exists from the account's creation)."""
+    row = DocumentNumbering.objects.get(document_type=document_type)
+    for name, value in {"enabled": True, **fields}.items():
+        setattr(row, name, value)
+    row.save()
+    return row
+
+
 class TemplateTests(BaseCase):
     def test_invalid_parameter_message_lists_the_valid_ones(self):
         errors = numbering.template_errors("ER/{dddd}/{yy}")
@@ -35,8 +44,7 @@ class TemplateTests(BaseCase):
 class NumberingTests(BaseCase):
     def setUp(self):
         super().setUp()
-        self.config = DocumentNumbering.objects.create(document_type="reimbursement",
-                                                       prefix="RB/{subsidiary}/{yy}/", min_digits=4)
+        self.config = configure("reimbursement", prefix="RB/{subsidiary}/{yy}/", min_digits=4)
 
     def test_number_given_on_first_save(self):
         report = self.make_report(tran_date=date(2026, 3, 5))
@@ -79,7 +87,7 @@ class NumberingTests(BaseCase):
         self.assertEqual(report.reference, f"ER-{report.pk:05d}")
 
     def test_draft_renumbered_when_type_changes_but_never_after_submit(self):
-        DocumentNumbering.objects.create(document_type="petty_cash", prefix="PC-", min_digits=3)
+        configure("petty_cash", prefix="PC-", min_digits=3)
         report = self.make_report(tran_date=date(2026, 3, 1))
         self.assertEqual(report.document_number, "RB/PC/26/0001")
         report.transaction_type = ExpenseTransactionType.objects.get(kind="petty_cash")
@@ -93,18 +101,25 @@ class NumberingTests(BaseCase):
         report.save()
         self.assertEqual(report.document_number, "PC-001")                  # submitted once: kept
 
+    def test_type_not_in_use_keeps_portal_reference(self):
+        self.config.enabled = False
+        self.config.save()
+        report = self.make_report()
+        self.assertEqual((report.document_number, report.reference), ("", f"ER-{report.pk:05d}"))
+
     def test_existing_reports_keep_their_numbers(self):
-        self.config.delete()
+        self.config.enabled = False
+        self.config.save()
         report = self.make_report()
         ExpenseReport.objects.filter(pk=report.pk).update(status="approved", submitted_at=report.created_at)
-        DocumentNumbering.objects.create(document_type="reimbursement", prefix="NEW-")
+        configure("reimbursement", prefix="NEW-")
         report.refresh_from_db()
         report.save()
         self.assertEqual(report.document_number, "")
 
     def test_settlement_has_its_own_numbering(self):
-        DocumentNumbering.objects.create(document_type="cash_advance", prefix="CA-", min_digits=3)
-        DocumentNumbering.objects.create(document_type="settlement", prefix="ST-", min_digits=3)
+        configure("cash_advance", prefix="CA-", min_digits=3)
+        configure("settlement", prefix="ST-", min_digits=3)
         advance = self.make_report(transaction_type=ExpenseTransactionType.objects.get(kind="cash_advance"))
         self.assertEqual(advance.document_number, "CA-001")
         ExpenseReport.objects.filter(pk=advance.pk).update(status="paid")
@@ -139,20 +154,32 @@ class SetupPageTests(BaseCase):
         Membership.objects.filter(user=user).update(is_admin=True)
         switch(self.client, self.tenant, "admin")
 
+    def test_one_row_per_type_no_add_or_delete(self):
+        listing = self.client.get(reverse("expenses:setup_list", args=["document-numbering"]))
+        self.assertEqual(DocumentNumbering.objects.count(), 4)              # created with the account
+        self.assertNotContains(listing, "New document numbering")
+        row = DocumentNumbering.objects.get(document_type="reimbursement")
+        self.assertFalse(row.enabled)
+        self.assertEqual(self.client.get(reverse("expenses:setup_add", args=["document-numbering"])).status_code, 403)
+        self.assertEqual(self.client.post(reverse("expenses:setup_delete", args=["document-numbering", row.pk]))
+                         .status_code, 403)
+        page = self.client.get(reverse("expenses:setup_edit", args=["document-numbering", row.pk]))
+        self.assertNotContains(page, "Delete document numbering")
+
     def test_admin_configures_numbering(self):
-        url = reverse("expenses:setup_add", args=["document-numbering"])
-        page = self.client.get(url)
-        self.assertContains(page, "data-numbering-template")
-        resp = self.client.post(url, {"document_type": "reimbursement", "prefix": "ER/{dddd}/", "suffix": "",
-                                      "min_digits": "5"})
+        row = DocumentNumbering.objects.get(document_type="reimbursement")
+        url = reverse("expenses:setup_edit", args=["document-numbering", row.pk])
+        self.assertContains(self.client.get(url), "data-numbering-template")
+        resp = self.client.post(url, {"enabled": "on", "prefix": "ER/{dddd}/", "suffix": "", "min_digits": "5",
+                                      "document_type": "settlement"})
         self.assertContains(resp, "{dddd} is invalid. Valid parameters are: {subsidiary}")
-        resp = self.client.post(url, {"document_type": "reimbursement", "prefix": "ER/{subsidiary}/{yy}/",
-                                      "suffix": "", "min_digits": "5"})
+        resp = self.client.post(url, {"enabled": "on", "prefix": "ER/{subsidiary}/{yy}/", "suffix": "",
+                                      "min_digits": "5", "document_type": "settlement"})
         self.assertEqual(resp.status_code, 302)
+        row.refresh_from_db()
+        self.assertEqual((row.document_type, row.enabled, row.prefix), ("reimbursement", True, "ER/{subsidiary}/{yy}/"))
         listing = self.client.get(reverse("expenses:setup_list", args=["document-numbering"]))
         self.assertContains(listing, "Every year; separately per subsidiary")
-        page = self.client.get(url).content.decode()           # a type is configured once
-        self.assertNotIn('value="reimbursement"', page)
 
     def test_prefix_from_netsuite_can_be_overridden(self):
         sub = Subsidiary.objects.get(ns_id="1")

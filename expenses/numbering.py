@@ -110,10 +110,10 @@ class Format:
 
 
 def format_for(report):
-    """The rendered prefix/suffix and counter key for a report, or None when its type has no numbering."""
+    """The rendered prefix/suffix and counter key for a report, or None when its type's numbering is not in use."""
     from .models import DocumentNumbering
 
-    config = DocumentNumbering.objects.filter(document_type=document_type(report)).first()
+    config = DocumentNumbering.objects.filter(document_type=document_type(report), enabled=True).first()
     if config is None:
         return None
     values = values_for(report)

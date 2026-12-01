@@ -906,12 +906,15 @@ Each account can add its own fields to expense reports, without code changes:
   sublist fields come from the `expense` sublist's item schema.
 
 ## Document numbering
-**Setup → Document numbering** sets how expense reports are numbered, one setup per
-document type: **Reimbursement**, **Petty Cash**, **Cash Advance** and **Settlement**
-(a settlement has its own numbering, not the Cash Advance's).
+**Setup → Document numbering** sets how expense reports are numbered. Like NetSuite's
+Auto-Generated Numbers, it has exactly **one row per document type**: **Cash Advance**,
+**Petty Cash**, **Reimbursement** and **Settlement** (a settlement has its own numbering,
+not the Cash Advance's). Rows are created with the account; they cannot be added or
+deleted, only edited.
 
 | Setting | Meaning |
 |---|---|
+| Use this numbering | Unticked (the default for a new account): reports of this type keep the portal reference `ER-00012` |
 | Prefix | Text and parameters before the number, e.g. `RB/{subsidiary}/{yy}{mm}/` |
 | Suffix | Text and parameters after the number, e.g. `/{department}` |
 | Minimum digits | The number is padded with zeros, e.g. 4 → `0001` (it grows past that when needed) |
@@ -941,8 +944,8 @@ Parameters (in curly braces):
   shows *To Be Generated*). While a draft has never been submitted, it gets a new number
   if its type or date calls for another prefix or suffix. Once submitted, the number
   never changes.
-* **Types without a setup**, and reports created before the setup existed, keep the
-  portal reference `ER-00012`. Drafts never submitted get a number at their next save.
+* **Types not in use**, and reports created before a type was put in use, keep the portal
+  reference `ER-00012`. Drafts never submitted get a number at their next save.
 * **Document number prefix** is a field on subsidiaries, departments, classes and
   locations (Setup → NetSuite data → open a record):
   * **Subsidiaries and locations** take NetSuite's **Transaction Prefix** (`tranprefix`)

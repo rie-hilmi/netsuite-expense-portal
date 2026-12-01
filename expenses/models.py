@@ -958,6 +958,9 @@ class DocumentNumbering(TenantOwned):
         SETTLEMENT = "settlement", "Settlement"
 
     document_type = models.CharField(max_length=20, choices=DocumentType.choices)
+    enabled = models.BooleanField(
+        "use this numbering", default=False,
+        help_text="Unticked: reports of this type keep the portal reference (ER-00012).")
     prefix = models.CharField(max_length=60, blank=True)
     suffix = models.CharField(max_length=60, blank=True)
     min_digits = models.PositiveSmallIntegerField(
@@ -974,6 +977,16 @@ class DocumentNumbering(TenantOwned):
 
     def __str__(self):
         return self.get_document_type_display()
+
+    @classmethod
+    def ensure_all(cls):
+        """One row per document type, like NetSuite's Auto-Generated Numbers (new rows are not in use)."""
+        from tenants.context import require_tenant
+
+        tenant = require_tenant()
+        existing = set(cls.objects.values_list("document_type", flat=True))
+        cls.objects.bulk_create([cls(tenant=tenant, document_type=t)
+                                 for t in cls.DocumentType.values if t not in existing])
 
     def clean(self):
         from .numbering import template_errors

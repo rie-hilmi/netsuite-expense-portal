@@ -31,6 +31,9 @@ def setup_list(request, key):
     from .views import _page
 
     section = _section(key, request.user)
+    if key == "document-numbering":
+        from .models import DocumentNumbering
+        DocumentNumbering.ensure_all()
     qs = section.get_queryset()
     q = request.GET.get("q", "").strip()
     if q and section.search:
