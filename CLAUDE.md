@@ -80,7 +80,7 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 - **Compact UI:**
   - no button per item when a list can grow long; use one action plus a choice or a filter;
   - checklist pickers have a filter box and a count;
-  - hierarchies (subsidiaries, departments, classes, locations) are shown as indented trees, in lists and checklists (`tree_order` in `expenses/models.py`, `tree_choices` in `expenses/setup.py`).
+  - hierarchies (subsidiaries, departments, classes, locations) are shown as indented trees, in lists, checklists and dropdowns (`tree_order` in `expenses/models.py`, `tree_choices` in `expenses/setup.py`).
 - Compact but accurate labels (e.g. "Expense delegates").
 - Only the system owner (superuser) manages accounts, in the Django admin. Everything an account admin does happens in the portal's Setup.
 - After a feature:

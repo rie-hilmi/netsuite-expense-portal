@@ -383,3 +383,11 @@ class SegmentTreeTests(BaseCase):
         self.assertIn('bi-arrow-return-right', html)
         self.assertEqual(html.count("checklist checklist-tree"), 3)          # one column for each segment
         self.assertLess(html.index("Jakarta Office"), html.index("Jakarta Warehouse"))
+
+    def test_segment_dropdowns_are_indented_trees(self):
+        self.client.force_login(User.objects.create_superuser("root3", "root3@example.com", "pw"))
+        html = self.client.get(reverse("expenses:setup_add", args=["approval-rules"])).content.decode()
+        sales, east = html.index(">Sales</option>"), html.index("  ↳ Sales East</option>")
+        self.assertLess(sales, east)
+        self.assertLess(html.index(">Parent Company</option>"), html.index("↳ Indonesia Operations</option>"))
+        self.assertIn("↳ Jakarta Warehouse</option>", html)

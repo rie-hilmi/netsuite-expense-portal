@@ -127,7 +127,7 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
   - **Setup:** each item shown only with a permission on it;
   - collapses to icons (remembered); slides in on phones.
 - **Setup pages in the portal:** approval rules and groups, category limits, expense categories, document numbering, custom fields, delegations, users, roles, employees, NetSuite data (read-only except the document number prefix; subsidiaries, departments, classes and locations listed as an indented tree), NetSuite connection, account settings (name, logo, time zone).
-- **Checklist pickers** for fields that take several records (category limit segments, custom field transaction types, approval group members, expense delegates, user roles): a filter box, an "*n* selected" count and two columns. Department, class and location checklists are shown as a tree in one column, each child under its parent.
+- **Checklist pickers** for fields that take several records (category limit segments, custom field transaction types, approval group members, expense delegates, user roles): a filter box, an "*n* selected" count and two columns. Department, class and location checklists are shown as a tree in one column, each child under its parent; their dropdowns (approval rules) are indented the same way.
 - **Time zone per account** for pages, dates and jobs.
 - **Audit trail:** each record shows who changed it and when.
 
@@ -287,7 +287,7 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 - **Compact UI:**
   - no button per item when a list can grow long; use one action plus a choice or a filter;
   - checklist pickers have a filter box and a count;
-  - hierarchies (subsidiaries, departments, classes, locations) are shown as indented trees, in lists and checklists (`tree_order` in `expenses/models.py`, `tree_choices` in `expenses/setup.py`).
+  - hierarchies (subsidiaries, departments, classes, locations) are shown as indented trees, in lists, checklists and dropdowns (`tree_order` in `expenses/models.py`, `tree_choices` in `expenses/setup.py`).
 - Compact but accurate labels (e.g. "Expense delegates").
 - Only the system owner (superuser) manages accounts, in the Django admin. Everything an account admin does happens in the portal's Setup.
 - After a feature:

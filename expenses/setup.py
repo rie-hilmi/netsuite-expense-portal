@@ -102,16 +102,20 @@ def tree_choices(field, model):
     field.queryset = model.objects.filter(pk__in=depth).order_by(
         Case(*[When(pk=o.pk, then=n) for n, o in enumerate(ordered)], output_field=IntegerField()))
 
+    checklist = isinstance(field.widget, forms.CheckboxSelectMultiple)
+
     def label(obj):
         level = depth.get(obj.pk, 0)
         if not level:
             return obj.name
+        if not checklist:   # a dropdown option is plain text: indent with non-breaking spaces
+            return "\u00a0" * (4 * level - 2) + "↳ " + obj.name
         return format_html('<span class="inline-flex items-center gap-1.5" style="padding-left: {}px">'
                            '<i class="bi bi-arrow-return-right text-xs text-slate-400" aria-hidden="true"></i>{}'
                            '</span>', (level - 1) * 20, obj.name)
 
     field.label_from_instance = label
-    field.tree = True     # one column in the checklist, so children sit under their parent
+    field.tree = checklist     # one column in the checklist, so children sit under their parent
 
 
 class CategoryLimitForm(SetupForm):
@@ -273,9 +277,11 @@ class ApprovalRuleForm(SetupForm):
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
         for name, model in (("subsidiary", Subsidiary), ("department", Department), ("ns_class", NsClass),
-                            ("location", Location), ("transaction_type", ExpenseTransactionType)):
-            self.fields[name].queryset = _active(model)
+                            ("location", Location)):
+            tree_choices(self.fields[name], model)     # indented like NetSuite's hierarchy
             self.fields[name].empty_label = "Any"
+        self.fields["transaction_type"].queryset = _active(ExpenseTransactionType)
+        self.fields["transaction_type"].empty_label = "Any"
 
     def clean(self):
         data = super().clean()
