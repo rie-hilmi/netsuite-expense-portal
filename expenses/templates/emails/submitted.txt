@@ -1,2 +1,5 @@
 {% autoescape off %}{{ report.employee.name }} submitted expense report {{ report.reference }} for your approval.
-{% include "emails/_details.txt" %}{% endautoescape %}
+{% if approve_url %}
+Approve: {{ approve_url }}
+Reject (with a reason): {{ reject_url }}
+{% endif %}{% include "emails/_details.txt" %}{% endautoescape %}

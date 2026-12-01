@@ -257,12 +257,74 @@ Every account has four **ready-made saved searches**: *Pending approval by appro
 
 **Result:** ☐ Pass ☐ Fail · Notes:
 
+#### AUTH-06 · Two-factor authentication
+**Login:** `joko@example.com`
+| # | Step | Expected result |
+|---|---|---|
+| 1 | User menu → **Security** → **Set up two-factor authentication** | A QR code and a key to type in |
+| 2 | Scan it with an authenticator app; enter the code; **Turn on** | "Two-factor authentication is on"; 10 recovery codes shown once |
+| 3 | Log out and sign in again | After the password: "Enter the 6-digit code…". The right code signs in; a wrong one says so; 5 wrong codes send you back to sign in |
+| 4 | Sign in with a recovery code instead | Works once; using the same code again fails |
+| 5 | API: `POST /api/v1/auth/token/` without `otp` | 400 with `otp`; with the current code: tokens |
+| 6 | Security → enter a code → **Turn off** | Off (unless an account requires it) |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### AUTH-07 · Account security rules
+**Login:** `admin@example.com` (Demo Company – Administrator)
+| # | Step | Expected result |
+|---|---|---|
+| 1 | Account settings → tick **Require two-factor authentication**, Save, without 2FA yourself | Refused: "Set up two-factor authentication for yourself first…" |
+| 2 | Set up 2FA (AUTH-06), then tick it and save | Saved |
+| 3 | Sign in as `citra@example.com` (no 2FA) | Every page goes to **Security** with "Demo Company requires two-factor authentication"; the API answers 403 |
+| 4 | Minimum password length 14 and complexity on; as Citra change password to `short1` | "at least 14 characters" and "upper-case letter, a lower-case letter and a digit" |
+| 5 | Log out after 5 minutes; stay idle 6 minutes | Signed out |
+| 6 | Untick everything again | – |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### AUTH-08 · Forgot password
+| # | Step | Expected result |
+|---|---|---|
+| 1 | Sign-in page → **Forgot your password?** → `employee@example.com` | "If that address has a login, an e-mail … is on its way"; the console shows the e-mail with a link |
+| 2 | An unknown address | The same message; no e-mail |
+| 3 | Open the link, set a password that breaks the rules, then a good one | Rules shown; then signed in |
+| 4 | Open the link again | "This link can't be used" |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
 #### AUTH-05 · No access to an account
 **Login:** `platform@example.com`
 | # | Step | Expected result |
 |---|---|---|
 | 1 | Log in | A "no access" page (the system owner is not a member of any account) |
 | 2 | Open `/admin/` | The Django admin opens (see UI-02) |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### MT-03 · Getting started and invitations
+**Login:** `admin@second.example.com` (Second Company)
+| # | Step | Expected result |
+|---|---|---|
+| 1 | Any page | Banner "Finish setting up Second Company: n of 5 steps done"; menu **Getting started** with a counter |
+| 2 | **Getting started** | Steps with ticks: Name/logo/time zone, Connect NetSuite (*Demo mode*), Pull the data, Finance approval group, Give employees a login ("n of m employees can sign in"); then Recommended |
+| 3 | Add yourself to the Finance group, come back | That step is ticked |
+| 4 | **Invite everyone without a login** | "Invited n employee(s)…"; console e-mails: new logins get "Set your password", existing logins "You already have a login" |
+| 5 | Open a "Set your password" link in a private window | Set a password → signed in to Second Company |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### MT-04 · Plans and usage (system owner)
+**Login:** `platform@example.com` → `/admin/`
+| # | Step | Expected result |
+|---|---|---|
+| 1 | **Plans** | Starter (49, 10 users included, +5, max 25), Business (199, 50, +4), Enterprise (990, 300, +3) |
+| 2 | **Accounts** | Columns Plan, Trial ends on (Second Company: in 14 days), Members, Active users (this month), Estimated bill |
+| 3 | Open **Demo Company** | Usage by month at the bottom |
+| 4 | **Usage by month** → select rows → **Export the selected rows to CSV** | A CSV with account, month, plan, active users, reports and estimated bill |
+| 5 | Set Second Company's plan to one with **max users** = its current number of members; as its admin add a user | Refused: "The … plan allows N users…" |
+| 6 | As `admin@example.com` → Account settings | **Plan and usage** card: Business, users, active this month, reports submitted |
+| 7 | `python manage.py record_usage --account demo` | Prints the active users and reports |
 
 **Result:** ☐ Pass ☐ Fail · Notes:
 
@@ -406,6 +468,20 @@ Every account has four **ready-made saved searches**: *Pending approval by appro
 | 1 | Open a Draft → Delete (confirm) | Report removed from My reports |
 | 2 | Open a **Pending Approval** report | No Edit or Delete buttons |
 | 3 | Type its edit URL (`/reports/<id>/edit/`) | Refused (not editable) |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### ER-10 · Mileage and per diem
+**Login:** `andi@example.com` (Parent Company, USD)
+| # | Step | Expected result |
+|---|---|---|
+| 1 | New report; on a line choose **Mileage / per diem: Car (0.58 USD/km)**, Qty `120` | Category **Mileage**, currency USD, amount **69.60** (locked), base amount 69.60 |
+| 2 | Add a line: **Domestic (45 USD/day)**, Qty `3` | Category Meals, amount **135.00**. No limit warning even though Meals is limited to 100/150 |
+| 3 | Leave both without receipts; Cost center; **Save & submit for approval** | Submitted: no "receipt is required" for these lines |
+| 4 | Open the report | Under the category: "Car: 120 km × 0.58" and "Domestic: 3 days × 45" |
+| 5 | A rate without Qty | "Enter the kilometres." (or days) |
+| 6 | As admin, Setup → **Mileage and per diem** | Six demo rates with "Used on lines" counts; adding "car" again is refused ("already a rate with this name") |
+| 7 | Approve it (as Andi's approver) and open NetSuite integration → the push | Each line has `quantity` and `rate` besides the amounts |
 
 **Result:** ☐ Pass ☐ Fail · Notes:
 
@@ -682,6 +758,43 @@ The report page shows the approval chain: each step's approver, status and who a
 
 **Result:** ☐ Pass ☐ Fail · Notes:
 
+#### APR-15 · Approve from the e-mail
+**Pre:** console e-mails visible (`runserver` terminal)
+| # | Step | Expected result |
+|---|---|---|
+| 1 | As Sam submit a reimbursement of USD 150 | The console shows **one e-mail per approver** ("… needs your approval") with *Approve:* and *Reject (with a reason):* links |
+| 2 | Open the Approve link in a **private window** (not logged in) | A page with the account logo, "Signed in by this e-mail link as Alex Manager", the lines, total and any policy warnings, and **Approve ER…** / **Reject…** buttons. Nothing has changed yet |
+| 3 | Click **Approve** | "Approved. … is fully approved." The report is Approved, by Alex |
+| 4 | Open the same link again | "This link can't be used: … has moved on since this e-mail was sent" |
+| 5 | Submit another report; open its **Reject** link; press **Reject and return** with an empty reason | "Please give a reason for the rejection." |
+| 6 | Enter a reason and press it again | Returned to the employee with that reason |
+| 7 | Change one character in a link | "This link is not valid." |
+| 8 | Multi-step report (e.g. Sam USD 300: Alex → Dewi): use Alex's link, then Alex's link again | First approves step 1; the second time it has moved on. Dewi gets her own e-mail with her own links |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### APR-16 · Approve or reject several at once
+**Login:** `eng.lead@example.com` (Eka, who has many demo reports waiting)
+| # | Step | Expected result |
+|---|---|---|
+| 1 | **Approvals** | A bar "Tick reports to approve or reject several at once", a checkbox on each row and one in the header |
+| 2 | Tick two reports | "2 selected"; **Approve selected** enabled; **Reject selected** stays disabled until a reason is typed |
+| 3 | **Approve selected**, confirm | "Approved 2 reports: …"; they leave the list (or move to their next step) |
+| 4 | Tick one, type a reason, **Reject selected** | "Returned 1 report: …"; the employee gets the reason |
+| 5 | Header checkbox | Ticks every report on the page |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### APR-17 · Communication
+| # | Step | Expected result |
+|---|---|---|
+| 1 | As Sam open one of his pending reports → **Communication**, write "The taxi was shared", **Add comment** | The comment shows with his name, an *Employee* tag and the time; the approver gets an e-mail "New comment on …" with the text |
+| 2 | As the approver open the report and reply | Sam gets the reply by e-mail (the author never gets their own comment) |
+| 3 | Open a demo report that was returned (e.g. *[Demo] Trip: returned for a missing detail*) | An exchange between the approver and the employee |
+| 4 | As someone who cannot open the report, post to `/reports/<id>/comments/` | 404 |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
 ---
 
 ## 9. Cash Advance and settlement (CA)
@@ -721,6 +834,29 @@ The report page shows the approval chain: each step's approver, status and who a
 | # | Step | Expected result |
 |---|---|---|
 | 1 | On another paid advance, create a settlement with every actual amount 0, a return date and proof; submit and approve | Approved; **"Nothing to post"**: no expense report is created in NetSuite (the whole advance is returned) |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### CA-05 · Cash advance policy
+**Login:** `admin@example.com`, then `employee@example.com`
+| # | Step | Expected result |
+|---|---|---|
+| 1 | Setup → **Cash advance policy** | One row: Maximum open advances 3, Maximum outstanding IDR 45,000,000.00, USD 3,000.00; Settle within 30 days; Blocks submission; Reminders after 30, 60, 90 days |
+| 2 | Open it; type `soon` in *Remind after (days)*; Save | Refused: "Enter whole numbers of days separated by commas…" |
+| 3 | As Sam (Parent Company), open his Cash Advance draft *Advance: … (planning)* | Expense policy in red: "already has N open Cash Advances (…); the maximum is 3", "would total … over the maximum of 3,000.00 USD", and "… was paid N days ago and is not settled yet (settle within 30 days)" |
+| 4 | Try **Submit for approval** | Not submitted; the same messages |
+| 5 | As admin untick **Block submission**, save; as Sam submit again | Submitted; the messages are now warnings, and the approver sees them on Approvals and on the report |
+| 6 | As an approver of a pending advance, open it | The same facts shown as warnings (they never block an approver) |
+| 7 | Tick **Block submission** again | – |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### CA-06 · Settlement reminders (technical tester)
+| # | Step | Expected result |
+|---|---|---|
+| 1 | Run `python manage.py shell -c "from expenses.tasks import send_settlement_reminders; print(send_settlement_reminders())"` | One e-mail per open advance that passed a new threshold: "Please settle your Cash Advance …", to the employee (and delegate). For advances older than the last threshold (90 days) the supervisor is copied |
+| 2 | Run it again | No new reminders (each threshold once) |
+| 3 | Hand in a settlement for one of them (submit it) and move another day | That advance gets no more reminders |
 
 **Result:** ☐ Pass ☐ Fail · Notes:
 
@@ -1205,7 +1341,9 @@ Check the `runserver` console after each step.
 | MAIL-03 | Rejected | "…was returned to you for changes", with the reason |
 | MAIL-04 | Paid / payment reversed (NS-04) | "…has been paid on … (payment BP-77)" / "payment was reversed" |
 | MAIL-05 | Deleted in NetSuite (NS-05) | To the employee, naming who deleted it |
-| MAIL-06 | Reminder (APR-13) | "…has been waiting for your approval since…" |
+| MAIL-06 | Reminder (APR-13) | "…has been waiting for your approval since…", with Approve / Reject links |
+| MAIL-07 | New comment (APR-17) | "New comment on …" to everyone involved except the author |
+| MAIL-08 | Settlement reminder (CA-06) | "Please settle your Cash Advance …"; the last one copies the supervisor |
 
 Each e-mail has a plain-text and an HTML part; the link opens the report.
 
@@ -1232,11 +1370,11 @@ Each e-mail has a plain-text and an HTML part; the link opens the report.
 
 | Area | Cases | Passed | Failed | Tester | Date |
 |---|---|---|---|---|---|
-| Login and accounts (AUTH, MT, UI) | 9 | | | | |
-| Report entry and custom fields (ER, CF) | 13 | | | | |
+| Login and accounts (AUTH, MT, UI) | 14 | | | | |
+| Report entry and custom fields (ER, CF) | 14 | | | | |
 | Policy checks (POL) | 8 | | | | |
-| Approval (APR) | 14 | | | | |
-| Cash Advance (CA) | 4 | | | | |
+| Approval (APR) | 17 | | | | |
+| Cash Advance (CA) | 6 | | | | |
 | Delegates and visibility (DEL, VIS) | 7 | | | | |
 | Document numbering and segments (DN, SEG) | 12 | | | | |
 | Setup (SET) | 6 | | | | |

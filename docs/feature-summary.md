@@ -1,6 +1,6 @@
 # NetSuite Expense Portal: feature summary
 
-**Repository:** `rie-hilmi/netsuite-expense-portal`, branch **`main`**. Everything below is on `main`; CI passes; 321 automated tests.
+**Repository:** `rie-hilmi/netsuite-expense-portal`, branch **`main`**. Everything below is on `main`; CI passes; 370 automated tests.
 
 **Stack:** Django 5.2 LTS, Django REST Framework (JWT), django-q2 background jobs, Tailwind CSS v4, PostgreSQL (SQLite locally), Docker.
 
@@ -80,6 +80,7 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
     - departments and classes have no such field in NetSuite: the prefix is set in the portal;
     - a record without a prefix adds nothing to the number.
   - **Optional:** *Send the document number to NetSuite* (on the NetSuite connection, off by default) posts it as the Transaction Number (`tranId`). NetSuite must have *Allow Override* on Expense Report auto-numbering.
+- **Mileage and per diem:** rates per km or per day (Setup → Mileage and per diem); choose the rate and enter the quantity on a line: category, currency and amount follow, no receipt needed, no category limit; NetSuite gets quantity and rate.
 - **Search** by transaction number (document number, portal `ER-…` or NetSuite number) and date range, on all lists and in the API.
 
 - **Saved searches** (Searches → Saved searches), like NetSuite's:
@@ -91,6 +92,7 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
   - Ready-made in every account: *Pending approval by approver*, *Spending by department this month*, *Failed NetSuite postings*, **Cash Advance Aging** (days since payment, buckets 0–30 / 31–60 / 61–90 / over 90).
 
 ## 3. Checks before submitting (expense policy)
+- **Cash advance policy** (Setup → Cash advance policy): maximum open advances and maximum outstanding amount per employee (per currency), a settle-within deadline (no new advance while one is overdue), block or warn, and settlement reminders at chosen days (the last one copies the supervisor). Approvers see the same facts as warnings.
 - **Errors (block submitting):**
   - missing receipt where the category requires one;
   - expense or report date in the future, or older than the allowed age;
@@ -113,7 +115,20 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
   - reports already in progress keep their chain.
 - **Default** when no rule matches: the supervisor (escalating up the chain), then the **Finance approval group**. There is no "approve anything" override.
 - **Out-of-office delegation** of approvals, reminders after N days, and a fallback when an approver is unavailable. Nobody approves their own report, and an expense delegate never approves what they entered.
+- **Approve from the e-mail:** personal, signed Approve / Reject buttons in approval e-mails (confirmation page, no login; valid 7 days and only while the report is still at that step).
+- **Bulk approval:** tick reports on Approvals → Approve selected / Reject selected (one reason); API `bulk-approve` / `bulk-reject`.
+- **Communication:** comments on every report, e-mailed to everyone involved (employee, delegate, approvers, earlier commenters); API.
 - **Never stuck:** when that leaves a step with nobody (e.g. the only Finance member entered the report), it goes up the employee's supervisor chain, then to the account administrators.
+
+## 4b. Security, onboarding and plans
+- **Two-factor authentication:** authenticator app (QR code) with 10 recovery codes; asked at every sign-in (web and API `otp`).
+- **Account security settings:** require 2FA, minimum password length, complexity, inactivity timeout. The strictest rules apply to people in several accounts.
+- **Security page** (user menu): change password, manage 2FA. **Forgot your password?** sends a single-use link.
+- **Getting started** (administrators): steps detected from the data, a banner and a menu counter until done, and **Invite everyone without a login** (e-mail with a set-password link).
+- **Plans and usage** (system owner, Django admin):
+  - plans (price, included users, extra-user price, user limit), each account's plan and trial;
+  - monthly usage (active users, reports…) with the estimated bill and CSV export;
+  - a daily *Record usage* job; user limit enforced; account admins see their plan read-only.
 
 ## 5. NetSuite integration
 - **NetSuite connection per account** (Setup → NetSuite connection):
@@ -226,7 +241,7 @@ git clone https://github.com/rie-hilmi/netsuite-expense-portal.git && cd netsuit
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt
 python manage.py migrate && python manage.py load_demo_data
-python manage.py test --parallel 2          # all ~321 tests must pass
+python manage.py test --parallel 2          # all ~370 tests must pass
 python manage.py runserver                   # http://localhost:8000, admin@example.com / demo1234
 ```
 - Work on `main` unless the user asks for a branch. Commit and push only when the user asks.
@@ -261,6 +276,11 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 | `expenses/routing.py` | Approval rules: `match_rule`, `build_chain`, `approvers_for`, `preview` (rule tester) |
 | `expenses/policy.py` | Pre-submit checks (`check`, `check_many`), category limits with specificity |
 | `expenses/searches.py` + `search_views.py` | Saved searches: field registry per search type (`fields_for`), criteria (`_condition`), `run` (detail in the database, summaries in Python), CSV, audience (`available`, `can_change`), `READY_MADE` definitions |
+| `expenses/advances.py` | Cash advance policy: open advances per employee (`open_advances`), the checks used by `policy.py` (`problems`), settlement reminders |
+| `expenses/email_actions.py` + `approval_views.py` | Signed Approve / Reject links in approval e-mails (`links`, `resolve`; token bound to user, report and step) and bulk approval (`services.decide_many`) |
+| `tenants/security.py` + `auth_views.py` | TOTP two-factor (`verify`, recovery codes), account password rules (`check_password`: strictest of the person's accounts), login code step, Security page, set/forgot password; `AccountSecurityMiddleware` enforces required 2FA and the inactivity timeout |
+| `expenses/onboarding.py` | Getting started steps (detected from data), invitations (`invite_employees`, set-password links) |
+| `tenants/usage.py` | Plans and usage: monthly figures (`compute`, `record`), estimated bill, user limit (`user_limit_problem`); admin views in `tenants/admin.py` |
 | `expenses/numbering.py` | Document numbering: parameter validation, rendering, restart keys, `assign(report)` (called from `ExpenseReport.save`), `next_number` with a locked `DocumentNumberSequence` |
 | `expenses/custom_fields.py` | Custom field definitions → form fields, validation and NetSuite payload values |
 | `expenses/setup.py` + `setup_views.py` | **The generic Setup framework:** a `Section(...)` registry in `SECTIONS` (list columns, form, permissions, search, family) plus forms (`RoleForm` with `PERMISSION_GROUPS`, `CustomFieldForm`, `MemberForm`, `ConnectionForm`…) |

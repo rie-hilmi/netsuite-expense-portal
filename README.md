@@ -427,6 +427,43 @@ translated in NetSuite. The type is sent in the custom body field
   difference is recorded (for example a deposit). The portal only carries the amounts
   and references.
 
+#### Cash advance policy
+**Setup → Cash advance policy** (one page per account) limits the Cash Advances an employee can have open.
+An advance is **open** when it is submitted, approved or paid and its settlement is not approved yet.
+
+| Setting | Effect |
+|---|---|
+| Maximum open advances | A new advance is refused when the employee already has this many open |
+| Maximum outstanding (per currency) | A new advance is refused when the open advances would total more |
+| Settle within (days) | A paid advance not settled after this many days is **overdue**; no new advance while one is |
+| Block submission | Unticked: the same checks are warnings only |
+| Remind after (days) | E.g. `30, 60, 90`: after each, the employee (and their delegate) gets an e-mail to settle; the last one also goes to their supervisor. A settlement handed in (pending approval) stops the reminders |
+
+* The checks run with the other [expense policy](#expense-policy) checks: on the report
+  page, when submitting, and in the API.
+* Approvers see the same facts as **warnings** on advances waiting for them, e.g.
+  "already has 5 open Cash Advances", even if the limits were set after it was submitted.
+* Every setting is off until an administrator fills it in. The demo uses: 3 open, USD 3,000
+  / IDR 45,000,000, settle within 30 days, block, reminders at 30, 60 and 90 days.
+* Reminders are sent by the daily job *Send settlement reminders* (07:15). Use the
+  **Cash Advance Aging** saved search to see every open advance by age.
+
+#### Mileage and per diem
+**Setup → Mileage and per diem** holds rates per kilometre (mileage) or per day (per diem), each
+with a currency and the NetSuite expense category it is posted to (e.g. Car 0.58 USD/km →
+*Mileage*; Domestic 45 USD/day → *Meals*).
+
+* On an expense line, choose the rate in **Mileage / per diem** and enter the kilometres or days
+  in **Qty**. The category, currency and amount (quantity × rate) are filled in, and the amount
+  is locked.
+* The server always recalculates the amount, so the web form and the API can never disagree.
+* These lines need **no receipt** and are **not** checked against category limits: the rate is
+  the policy.
+* NetSuite receives the line's `quantity` and `rate` as well as the amount.
+* API: `GET /allowance-rates/`; on lines, send `allowance_rate` and `quantity` instead of
+  `category`, `currency` and `amount`.
+* Rates in use cannot be deleted: deactivate them (lines keep their rate).
+
 ### Who approves
 **Approval rules** (managed in the portal) decide who approves which reports. When no
 rule matches, the **default** applies:
@@ -510,16 +547,47 @@ rule matches, the **default** applies:
 * **Reminders:** approvers get an email when a report has been waiting at their step for
   `APPROVAL_REMINDER_DAYS` (default 3) days, repeated every 3 days.
 
+#### Approving from the e-mail and several at once
+* **From the e-mail:** each approver's "needs your approval" and reminder e-mails have
+  personal **Approve** and **Reject** buttons, so approvers who rarely log in can decide
+  straight from their inbox.
+  * A button opens a page showing the report (lines, total, policy warnings). The action
+    happens only when they press **Approve** there, or **Reject** with a reason, so e-mail
+    scanners that open links approve nothing.
+  * The link is signed for that person, that report and that approval step. It works for
+    `EMAIL_ACTION_DAYS` days (default 7), and stops working as soon as the report moves on
+    (approved, returned, next step, resubmitted).
+  * The usual rules still apply when the button is pressed: nobody approves their own
+    report, out-of-office delegates can use their own links, and so on.
+  * No login is needed: the link itself identifies the approver.
+* **Several at once:** on **Approvals**, tick reports (or all on the page) and click
+  **Approve selected**, or type one reason and click **Reject selected**.
+  * Each report is checked on its own; the page lists what was done and what could not be.
+  * API: `POST /reports/bulk-approve/` and `POST /reports/bulk-reject/` with `ids`
+    (and `reason`), returning a result per report.
+
+### Communication (comments)
+Every report has a **Communication** section, like NetSuite's Communication subtab.
+* **Who can comment:** everyone who can open the report, i.e. the employee, their expense
+  delegates, approvers and Finance. They can ask questions and answer them.
+* **Who is told:** a new comment is e-mailed to the employee, the delegate who entered the
+  report, the current approvers, whoever approved it and everyone who commented before,
+  except its author.
+* Comments are kept as written (no editing or deleting), next to the report's history.
+* API: `GET` / `POST /reports/{id}/comments/`.
+
 ### Email notifications
 Emails are sent by the background worker, so a slow mail server never delays a page.
 Each email has a plain-text and an HTML version with a link to the report.
 
 | Event | Sent to |
 |---|---|
-| Report submitted | the approver and any active delegates (see [Who approves](#who-approves)) |
+| Report submitted | the approver and any active delegates (see [Who approves](#who-approves)), one e-mail each with personal Approve / Reject buttons |
 | Still pending after `APPROVAL_REMINDER_DAYS` | the same people, repeated every N days |
 | Approved / returned (with the reason) | the employee |
 | Paid / payment reversed (reported by NetSuite) | the employee |
+| New comment | everyone involved in the report except its author (see [Communication](#communication-comments)) |
+| Cash Advance not settled after the *Remind after* days | the employee and their delegate; the last reminder also goes to their supervisor |
 
 * **Setup:** set `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
   `DEFAULT_FROM_EMAIL` and `PORTAL_BASE_URL` (used for links). Any SMTP service works,
@@ -749,6 +817,70 @@ Redis is needed.
   process (`TASKS_SYNC`), so the demo works without a worker.
 * **Without a worker,** you can still use cron with the management commands
   `push_expense_reports`, `sync_netsuite_reference` and `purge_integration_logs`.
+
+## Security: two-factor authentication and password rules
+* **Two-factor authentication (per person):** *user menu → Security → Set up two-factor
+  authentication*.
+  * Scan the QR code with any authenticator app (Google Authenticator, Microsoft
+    Authenticator, 1Password…), enter a code, and save the 10 single-use **recovery codes**.
+  * From then on every sign-in asks for a code after the password, in the portal and in the
+    API (`otp` on `POST /auth/token/`).
+  * A code works once. After 5 wrong codes the person signs in again from the start.
+* **Account rules** (*Setup → Account settings → Security*, administrators):
+
+  | Setting | Effect |
+  |---|---|
+  | Require two-factor authentication | Everyone working in the account must use it. People without it are sent to set it up before anything else, and the API refuses them. An administrator must set it up for themselves first |
+  | Minimum password length | At least 8 |
+  | Require upper and lower case and a digit | For new passwords |
+  | Log out after (minutes of inactivity) | Ends idle sessions |
+
+  People who work in several accounts get the **strictest** password rules among them. Turning
+  two-factor off is refused while an account they work in requires it.
+* **Passwords:** everyone can change theirs on *Security*. *Forgot your password?* on the sign-in
+  page e-mails a link to set a new one; the page never says whether an address exists.
+  Links work for `PASSWORD_LINK_DAYS` days (default 14) and only once.
+
+## Getting started (new accounts)
+**Setup → Getting started** guides a new account's administrator. Each step is ticked by itself
+once the data shows it is done:
+1. Name, logo and time zone.
+2. Connect NetSuite (out of demo mode).
+3. Pull the data.
+4. Finance approval group with members.
+5. Logins for employees.
+6. Recommended: approval rules, document numbering, expense policy, security.
+
+* Until the required steps are done, administrators see a banner and a counter (e.g. *4/5*) in the menu.
+* **Invite everyone without a login:**
+  * every active NetSuite employee with an e-mail address and no login gets one, plus an
+    invitation e-mail with a link to set a password;
+  * people who already have a login (from another account) get access with it and an e-mail
+    saying so;
+  * the plan's user limit is respected.
+
+## Plans and usage (system owner)
+In the **Django admin** (system owner only):
+* **Plans:** name, monthly price and currency, included users, price per extra user, and an
+  optional user limit.
+* **Accounts:** a plan and an optional trial end date. The list shows members, active users and
+  the estimated bill this month. Opening an account shows its usage month by month.
+* **Usage by month:** every account's figures per month (active users, members, reports
+  created, submitted, approved and posted to NetSuite, plan, estimated bill), with
+  **Export to CSV** for invoicing.
+  * *Active users* are people who worked in that account that month: entered, submitted,
+    approved or commented on a report there, or opened the account.
+  * Estimated bill = monthly price + active users above the included number × price per extra
+    user.
+  * Usage is recorded by the daily job *Record usage* (03:45). Run it any time with
+    `python manage.py record_usage [--account slug] [--month YYYY-MM]`, or with the action on
+    the accounts list.
+* **User limit:** adding users (Setup → Users) or inviting employees beyond the plan's limit is
+  refused with a message.
+* Account administrators see their plan, users and this month's usage, read-only, at the
+  bottom of *Account settings*.
+* The demo has three plans (Starter, Business, Enterprise): *Demo Company* is on Business,
+  *Second Company* on a Starter trial.
 
 ## Accounts (multi-tenant)
 One installation serves many client accounts. Each account has its own users, roles,
@@ -1107,6 +1239,9 @@ call the same `expenses/services.py`.
 | `GET /expense-categories/`, `GET /currencies/` | Active reference data for pickers |
 | `GET /reports/?scope=mine\|team\|approvals&status=&employee=&number=&date_from=&date_to=` | Paginated lists: own reports, everyone below you in the hierarchy (drafts excluded), or reports waiting for your approval |
 | `GET /custom-fields/` | The account's custom fields (key, type, options, which types they apply to) |
+| `GET /allowance-rates/` | Active mileage and per diem rates |
+| `GET/POST /reports/{id}/comments/` | Read and add comments (Communication) |
+| `POST /reports/bulk-approve/`, `POST /reports/bulk-reject/` | Approve or reject several reports (`ids`, `reason`), one result per report |
 | `POST /reports/` | Create a draft, optionally with `lines` in the same request (both accept `custom_fields`) |
 | `GET/PATCH/PUT/DELETE /reports/{id}/` | Read; edit (drafts and rejected reports, author only); delete (drafts only). A `lines` list on update replaces the lines: with `id` = update, without = create, missing = delete. |
 | `POST /reports/{id}/submit/` · `approve/` · `reject/` (`reason`) · `sync/` | Workflow actions. `sync` is Finance only. |

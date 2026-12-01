@@ -9,6 +9,7 @@ from rest_framework import serializers
 
 from expenses import services
 from expenses.models import (
+    AllowanceRate,
     ApprovalDelegation, Currency, ExpenseTransactionType, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, SyncLog,
 )
 
@@ -179,8 +180,16 @@ class ExpenseLineSerializer(serializers.ModelSerializer):
     # Writable so that nested `lines` on a report update can address existing lines.
     id = serializers.IntegerField(required=False, help_text="Omit for a new line.")
     custom_fields = custom_fields_field()
-    category = serializers.PrimaryKeyRelatedField(queryset=ExpenseCategory.objects.filter(is_active=True))
-    currency = serializers.PrimaryKeyRelatedField(queryset=Currency.objects.filter(is_active=True))
+    category = serializers.PrimaryKeyRelatedField(queryset=ExpenseCategory.objects.filter(is_active=True),
+                                                  required=False, help_text="Not needed with allowance_rate")
+    currency = serializers.PrimaryKeyRelatedField(queryset=Currency.objects.filter(is_active=True),
+                                                  required=False, help_text="Not needed with allowance_rate")
+    allowance_rate = serializers.PrimaryKeyRelatedField(
+        queryset=AllowanceRate.objects.filter(is_active=True),
+        required=False, allow_null=True,
+        help_text="Mileage / per diem rate (GET /allowance-rates/): amount = quantity × rate, no receipt needed")
+    quantity = serializers.DecimalField(max_digits=10, decimal_places=2, required=False, allow_null=True,
+                                        min_value=Decimal("0.01"), help_text="Kilometres or days, with allowance_rate")
     category_name = serializers.CharField(source="category.name", read_only=True)
     currency_symbol = serializers.CharField(source="currency.symbol", read_only=True)
     base_amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True,
@@ -196,10 +205,23 @@ class ExpenseLineSerializer(serializers.ModelSerializer):
     class Meta:
         model = ExpenseLine
         fields = ["id", "expense_date", "category", "category_name", "memo", "currency", "currency_symbol",
+                  "allowance_rate", "quantity",
                   "amount", "advance_amount", "exchange_rate", "base_amount", "receipt", "custom_fields"]
-        extra_kwargs = {"memo": {"required": False}}
+        extra_kwargs = {"memo": {"required": False}, "amount": {"required": False}}
 
     def validate(self, attrs):
+        rate = attrs.get("allowance_rate", getattr(self.instance, "allowance_rate", None) if self.partial else None)
+        if rate:
+            quantity = attrs.get("quantity", getattr(self.instance, "quantity", None))
+            if not quantity:
+                raise serializers.ValidationError({"quantity": "Enter the kilometres or days."})
+            attrs.update(category=rate.category, currency=rate.currency, amount=rate.amount_for(quantity))
+        elif not self.partial or "allowance_rate" in attrs:
+            attrs["quantity"] = None
+            missing = {name: "This field is required." for name in ("category", "currency", "amount")
+                       if attrs.get(name) is None and getattr(self.instance, name, None) in (None, "")}
+            if missing:
+                raise serializers.ValidationError(missing)
         return validate_custom(self, attrs, "line")
 
     @extend_schema_field(ReceiptSerializer(allow_null=True))
@@ -661,3 +683,61 @@ class SearchResultSerializer(serializers.Serializer):
     page = serializers.IntegerField()
     pages = serializers.IntegerField()
     truncated = serializers.BooleanField(help_text="Summary limited to the first 20,000 records")
+
+
+class ReportCommentSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    author = serializers.SerializerMethodField()
+    author_id = serializers.IntegerField(read_only=True, allow_null=True)
+    text = serializers.CharField(max_length=4000)
+    created_at = serializers.DateTimeField(read_only=True)
+
+    def get_author(self, comment) -> str:
+        a = comment.author
+        return (a.get_full_name() or a.email) if a else ""
+
+
+class BulkDecisionSerializer(serializers.Serializer):
+    ids = serializers.ListField(child=serializers.IntegerField(), min_length=1, max_length=200,
+                                help_text="Report ids from GET /reports/?scope=approvals")
+    reason = serializers.CharField(required=False, allow_blank=True, help_text="Required to reject")
+
+
+class BulkResultSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    reference = serializers.CharField(allow_null=True)
+    ok = serializers.BooleanField()
+    error = serializers.CharField(allow_blank=True)
+
+
+class AllowanceRateSerializer(serializers.ModelSerializer):
+    unit = serializers.CharField(read_only=True, help_text="km or day")
+    currency_symbol = serializers.CharField(source="currency.symbol", read_only=True)
+
+    class Meta:
+        from expenses.models import AllowanceRate
+
+        model = AllowanceRate
+        fields = ["id", "kind", "name", "rate", "unit", "currency", "currency_symbol", "category"]
+
+
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer  # noqa: E402
+
+
+class LoginSerializer(TokenObtainPairSerializer):
+    """E-mail and password, plus `otp` (authenticator or recovery code) when the login has two-factor on."""
+
+    otp = serializers.CharField(required=False, allow_blank=True, write_only=True,
+                                help_text="6-digit authenticator code or a recovery code (two-factor logins)")
+
+    def validate(self, attrs):
+        data = super().validate(attrs)
+        from tenants import security
+
+        if security.has_two_factor(self.user):
+            code = self.initial_data.get("otp", "")
+            if not code:
+                raise serializers.ValidationError({"otp": "This login uses two-factor authentication: send otp."})
+            if not security.verify(self.user, code):
+                raise serializers.ValidationError({"otp": "The code is not right."})
+        return data

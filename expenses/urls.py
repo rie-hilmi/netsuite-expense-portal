@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import search_views, setup_views, views
+from . import approval_views, search_views, setup_views, views
 
 app_name = "expenses"
 
@@ -16,8 +16,11 @@ urlpatterns = [
     path("reports/<int:pk>/delete/", views.report_delete, name="report_delete"),
     path("reports/<int:pk>/approve/", views.report_approve, name="report_approve"),
     path("reports/<int:pk>/reject/", views.report_reject, name="report_reject"),
+    path("reports/<int:pk>/comments/", views.report_comment, name="report_comment"),
     path("reports/<int:pk>/sync/", views.report_sync, name="report_sync"),
     path("approvals/", views.approval_list, name="approval_list"),
+    path("approvals/bulk/", approval_views.approve_many, name="approve_many"),
+    path("email/<slug:action>/<str:token>/", approval_views.email_action, name="email_action"),
     path("out-of-office/", views.delegations, name="delegations"),
     path("approval-rules/", views.approval_rules, name="approval_rules"),
     path("team/", views.team_list, name="team_list"),
@@ -30,6 +33,7 @@ urlpatterns = [
     path("searches/<int:pk>/edit/", search_views.search_edit, name="search_edit"),
     path("searches/<int:pk>/delete/", search_views.search_delete, name="search_delete"),
     path("searches/<int:pk>/csv/", search_views.search_csv, name="search_csv"),
+    path("setup/getting-started/", views.getting_started, name="getting_started"),
     path("setup/netsuite-connection/", setup_views.netsuite_connection, name="netsuite_connection"),
     path("setup/<slug:key>/", setup_views.setup_list, name="setup_list"),
     path("setup/<slug:key>/new/", setup_views.setup_edit, name="setup_add"),

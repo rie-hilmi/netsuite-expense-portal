@@ -113,7 +113,7 @@
   <tbody>
   {% for line in lines %}
   <tr>
-    <td class="whitespace-nowrap">{{ line.expense_date }}</td><td>{{ line.category }}</td><td>{{ line.memo }}</td>
+    <td class="whitespace-nowrap">{{ line.expense_date }}</td><td>{{ line.category }}{% if line.allowance_rate_id %}<span class="block text-xs text-slate-500"><i class="bi bi-speedometer2"></i> {{ line.allowance_rate.name }}: {{ line.quantity|floatformat:"-2" }} {{ line.allowance_rate.unit }}{% if line.allowance_rate.unit == "day" %}{{ line.quantity|pluralize }}{% endif %} × {{ line.allowance_rate.rate|floatformat:"-4" }}</span>{% endif %}</td><td>{{ line.memo }}</td>
     {% if report.is_settlement %}<td class="text-right whitespace-nowrap tabular-nums text-slate-500">{{ line.advance_line.amount|default_if_none:"–"|intcomma }} {{ line.currency }}</td>{% endif %}
     <td class="text-right whitespace-nowrap tabular-nums">{{ line.amount|intcomma }} {{ line.currency }}</td>
     <td class="text-right tabular-nums">{{ line.exchange_rate|floatformat:"-6" }}</td>
@@ -138,6 +138,29 @@
   </div>
 </div>
 {% endif %}
+
+<div class="card mb-4" id="comments">
+  <div class="card-header flex items-center gap-2"><i class="bi bi-chat-left-text"></i> Communication{% if comments %} <span class="text-slate-400">({{ comments|length }})</span>{% endif %}</div>
+  {% if comments %}
+  <ol class="divide-y divide-slate-100">
+    {% for c in comments %}
+    <li class="px-4 py-3">
+      <div class="flex flex-wrap items-baseline gap-x-2 text-sm">
+        <strong>{% if c.author %}{{ c.author|person }}{% else %}Former user{% endif %}</strong>
+        {% if c.author_id == report.employee.user_id %}<span class="badge badge-draft">Employee</span>{% endif %}
+        <span class="tabular-nums text-xs text-slate-500">{{ c.created_at|date:"Y-m-d H:i" }}</span>
+      </div>
+      <p class="mt-1 text-sm whitespace-pre-line text-slate-800">{{ c.text }}</p>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+  <form method="post" action="{% url 'expenses:report_comment' report.pk %}" class="flex flex-col gap-2 border-t border-slate-100 p-4">{% csrf_token %}
+    <label class="sr-only" for="comment-text">Comment</label>
+    <textarea id="comment-text" name="text" rows="2" maxlength="4000" class="input" placeholder="Ask a question or add a note. Everyone involved in this report gets it by e-mail." required></textarea>
+    <button class="btn btn-secondary self-start"><i class="bi bi-send"></i> Add comment</button>
+  </form>
+</div>
 
 {% if history %}
 <details class="card mb-4" {% if request.GET.history %}open{% endif %}>

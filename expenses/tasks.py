@@ -86,3 +86,24 @@ def send_approval_reminders():
     from expenses.services import send_approval_reminders as run
 
     return f"{run()} reminder(s) sent"
+
+
+@per_tenant
+def send_settlement_reminders():
+    from expenses.advances import send_settlement_reminders as run
+
+    return f"{run()} settlement reminder(s) sent"
+
+
+def record_usage():
+    """Every account's usage this month (and last month on the 1st, to close it); see tenants/usage.py."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from tenants.usage import record_all
+
+    today = timezone.localdate()
+    if today.day == 1:
+        record_all(today - timedelta(days=1))
+    return f"usage recorded for {record_all(today)} account(s)"

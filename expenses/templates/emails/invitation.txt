@@ -1,0 +1,11 @@
+{% autoescape off %}Hello {{ user.first_name|default:user.email }},
+
+{% if inviter %}{{ inviter.get_full_name|default:inviter.email }} invited you{% else %}You are invited{% endif %} to enter your expense reports for {{ tenant.name }} in the Expense Portal.
+{% if new_login %}
+Set your password here (the link works for {{ days }} days):
+{{ link }}
+
+Then sign in with {{ user.email }}.{% else %}
+You already have a login for the Expense Portal: sign in with {{ user.email }} and your usual password, then choose {{ tenant.name }} in the menu at the top right.
+{{ link }}{% endif %}
+{% endautoescape %}

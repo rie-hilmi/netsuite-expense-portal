@@ -51,6 +51,18 @@ class _Context:
         self._rates = {}
         self.lines = {r.pk: _lines(r) for r in reports}
         self.duplicates = _duplicate_index(reports, self.lines)
+        # Cash advance controls: the employees' other open advances, in one query
+        advances = [r for r in reports if r.is_cash_advance and not r.is_settlement
+                    and r.status in (ExpenseReport.Status.DRAFT, ExpenseReport.Status.PENDING_APPROVAL)]
+        self.advance_policy = None
+        self.open_advances = {}
+        if advances:
+            from .advances import open_advances
+            from .models import AdvancePolicy
+
+            self.advance_policy = AdvancePolicy.objects.first()
+            if self.advance_policy and self.advance_policy.is_active:
+                self.open_advances = open_advances({r.employee_id for r in advances})
 
     def period(self, day):
         return next((p for p in self.periods if p.start_date <= day <= p.end_date), None)
@@ -175,10 +187,12 @@ def _check(report: ExpenseReport, ctx: _Context) -> PolicyResult:
         elif check_dates and max_age and line.expense_date < today - timedelta(days=max_age):
             result.errors.append(f"{label}: expenses older than {max_age} days cannot be claimed.")
         if line.category.requires_receipt and not line.receipt and line.amount > 0 \
+                and not line.allowance_rate_id \
                 and not report.is_cash_advance:  # receipts come with the settlement, not the advance
             result.errors.append(f"{label}: a receipt is required.")
 
-        limit = applicable_limit(ctx.limits.get((line.category_id, base.pk if base else None), ()), report)
+        limit = None if line.allowance_rate_id else \
+            applicable_limit(ctx.limits.get((line.category_id, base.pk if base else None), ()), report)
         if limit is not None and line.base_amount > limit.max_amount:
             scope = f" ({limit.scope})" if limit.scope else ""
             message = (f"{label}: {_money(line.base_amount, base)} is over the {line.category} limit{scope} of "
@@ -194,6 +208,20 @@ def _check(report: ExpenseReport, ctx: _Context) -> PolicyResult:
                 result.warnings.append(
                     f"{label}: exchange rate {line.exchange_rate.normalize():f} differs from NetSuite's "
                     f"{ns.rate.normalize():f} by more than {settings.EXPENSE_RATE_TOLERANCE:.0%}.")
+
+    # --- cash advance controls (Setup → Cash advance policy) ---------------------------
+    if ctx.advance_policy is not None and report.is_cash_advance and not report.is_settlement \
+            and report.status in (ExpenseReport.Status.DRAFT, ExpenseReport.Status.PENDING_APPROVAL):
+        from .advances import problems
+
+        others = [a for a in ctx.open_advances.get(report.employee_id, []) if a.pk != report.pk]
+        amount = sum((line.base_amount for line in lines), Decimal("0"))
+        found = problems(report, ctx.advance_policy, others, amount, base, today, _money)
+        # Before submitting they block (when the policy says so); approvers see them as information.
+        if ctx.advance_policy.blocking and report.status == ExpenseReport.Status.DRAFT:
+            result.errors.extend(found)
+        else:
+            result.warnings.extend(found)
 
     # --- custom fields required by the account (e.g. mandatory in NetSuite) ----------
     from . import custom_fields as cf

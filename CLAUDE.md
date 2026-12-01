@@ -8,7 +8,7 @@ git clone https://github.com/rie-hilmi/netsuite-expense-portal.git && cd netsuit
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt
 python manage.py migrate && python manage.py load_demo_data
-python manage.py test --parallel 2          # all ~321 tests must pass
+python manage.py test --parallel 2          # all ~370 tests must pass
 python manage.py runserver                   # http://localhost:8000, admin@example.com / demo1234
 ```
 - Work on `main` unless the user asks for a branch. Commit and push only when the user asks.
@@ -43,6 +43,11 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 | `expenses/routing.py` | Approval rules: `match_rule`, `build_chain`, `approvers_for`, `preview` (rule tester) |
 | `expenses/policy.py` | Pre-submit checks (`check`, `check_many`), category limits with specificity |
 | `expenses/searches.py` + `search_views.py` | Saved searches: field registry per search type (`fields_for`), criteria (`_condition`), `run` (detail in the database, summaries in Python), CSV, audience (`available`, `can_change`), `READY_MADE` definitions |
+| `expenses/advances.py` | Cash advance policy: open advances per employee (`open_advances`), the checks used by `policy.py` (`problems`), settlement reminders |
+| `expenses/email_actions.py` + `approval_views.py` | Signed Approve / Reject links in approval e-mails (`links`, `resolve`; token bound to user, report and step) and bulk approval (`services.decide_many`) |
+| `tenants/security.py` + `auth_views.py` | TOTP two-factor (`verify`, recovery codes), account password rules (`check_password`: strictest of the person's accounts), login code step, Security page, set/forgot password; `AccountSecurityMiddleware` enforces required 2FA and the inactivity timeout |
+| `expenses/onboarding.py` | Getting started steps (detected from data), invitations (`invite_employees`, set-password links) |
+| `tenants/usage.py` | Plans and usage: monthly figures (`compute`, `record`), estimated bill, user limit (`user_limit_problem`); admin views in `tenants/admin.py` |
 | `expenses/numbering.py` | Document numbering: parameter validation, rendering, restart keys, `assign(report)` (called from `ExpenseReport.save`), `next_number` with a locked `DocumentNumberSequence` |
 | `expenses/custom_fields.py` | Custom field definitions → form fields, validation and NetSuite payload values |
 | `expenses/setup.py` + `setup_views.py` | **The generic Setup framework:** a `Section(...)` registry in `SECTIONS` (list columns, form, permissions, search, family) plus forms (`RoleForm` with `PERMISSION_GROUPS`, `CustomFieldForm`, `MemberForm`, `ConnectionForm`…) |
@@ -67,6 +72,9 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
   - Keep "no one can grant permissions they don't hold".
 - **Visibility of reports:** always go through `services.visible_reports(user)` / `team_reports` / `reports_awaiting`. Don't add new ad-hoc visibility rules; extend `visibility.py`.
 - **Approval:** only rules/groups decide who approves (`routing.py`). Nobody approves their own report, or one they entered as a delegate. When that leaves nobody, `OrgChart.last_resort` sends it up the supervisor chain, then to account administrators (`routing.default_approvers` for reports without a rule); keep a report from ever waiting for nobody.
+- **E-mail approval links act as the approver without a login:** keep every action behind `services.approve` / `reject` (they re-check `can_approve`), keep the GET confirmation step, and include anything that changes the approval state in `email_actions._step_key` so old links stop working.
+- **Passwords:** always validate with `tenants.security.check_password` (account rules + Django's), never `validate_password` alone.
+- **Mileage / per diem lines:** `ExpenseLine.save` sets category, currency and amount from the rate; keep it there so every path agrees.
 - **Posting to NetSuite never breaks the action that triggered it:** `tasks.push_report` records any failure on the report.
 - **Web and API parity:** business rules live in `services.py`, `policy.py` and `custom_fields.py`, never in a view or serializer only. A feature added to the web form usually also needs the API serializer, `GET /me/` or a list endpoint, plus API tests.
 - **Performance:** list pages are tested for query counts (`expenses/test_performance.py`).

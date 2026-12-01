@@ -565,3 +565,78 @@ def approval_chain(report, chart=None):
             "acted_at": step.acted_at, "note": step.note, "rule": step.rule_name,
         })
     return rows
+
+
+# ---------------------------------------------------------------------------
+# Comments (Communication)
+# ---------------------------------------------------------------------------
+def can_comment(user, report) -> bool:
+    """Anyone who may open the report: the employee, their delegates, approvers, Finance."""
+    return user.is_authenticated and visible_reports(user).filter(pk=report.pk).exists()
+
+
+def add_comment(report, user, text):
+    from .models import ReportComment
+
+    text = (text or "").strip()
+    if not text:
+        raise ValidationError("Write a comment first.")
+    if len(text) > 4000:
+        raise ValidationError("A comment can have at most 4,000 characters.")
+    if not can_comment(user, report):
+        raise PermissionDenied
+    comment = ReportComment.objects.create(report=report, author=user, text=text)
+    notify("comment", report, comment_id=comment.pk, author_id=user.pk)
+    return comment
+
+
+def comment_participants(report, author_id=None):
+    """Who hears about a new comment: the employee, the delegate who entered it, current approvers,
+    whoever approved it and earlier commenters, minus the author."""
+    users = []
+    if report.employee.user_id:
+        users.append(report.employee.user)
+    if report.entered_by_id:
+        users.append(report.entered_by)
+    if report.status == S.PENDING_APPROVAL:
+        users += approval_recipients(report)
+    if report.approved_by_id:
+        users.append(report.approved_by)
+    users += [c.author for c in report.comments.select_related("author") if c.author_id]
+    seen, out = set(), []
+    for u in users:
+        if u and u.is_active and u.pk != author_id and u.pk not in seen and u.email:
+            seen.add(u.pk)
+            out.append(u)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Bulk approval
+# ---------------------------------------------------------------------------
+def decide_many(user, report_ids, action, reason=""):
+    """Approve or reject several reports; each one is checked on its own. Returns
+    [{"report", "ok", "error"}] in the order given (unknown ids are reported, not skipped)."""
+    if action not in ("approve", "reject"):
+        raise ValidationError("Choose approve or reject.")
+    if action == "reject" and not (reason or "").strip():
+        raise ValidationError("Please give a reason for the rejection.")
+    awaiting = {r.pk: r for r in reports_awaiting(user).filter(pk__in=list(report_ids))}
+    results = []
+    for pk in dict.fromkeys(report_ids):
+        report = awaiting.get(pk)
+        if report is None:
+            results.append({"report": None, "id": pk, "ok": False, "error": "Not waiting for your approval."})
+            continue
+        try:
+            if action == "approve":
+                approve(report, user)
+            else:
+                reject(report, user, reason)
+            report.refresh_from_db()          # e.g. posted to NetSuite meanwhile: its current reference
+            results.append({"report": report, "id": pk, "ok": True, "error": ""})
+        except PermissionDenied:
+            results.append({"report": report, "id": pk, "ok": False, "error": "You may not approve this report."})
+        except ValidationError as exc:
+            results.append({"report": report, "id": pk, "ok": False, "error": " ".join(exc.messages)})
+    return results

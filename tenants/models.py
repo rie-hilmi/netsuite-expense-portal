@@ -11,7 +11,7 @@ import zoneinfo
 
 from django.conf import settings
 from django.contrib.auth.models import Permission
-from django.core.validators import RegexValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 
 from .crypto import EncryptedTextField
@@ -19,6 +19,34 @@ from .scoping import TenantManager, TenantOwned
 
 
 TIME_ZONES = [(tz, tz) for tz in sorted(zoneinfo.available_timezones()) if "/" in tz and not tz.startswith("Etc/")]
+
+
+class Plan(models.Model):
+    """A subscription plan (system owner, Django admin). Usage is recorded per account in UsageMonth."""
+
+    name = models.CharField(max_length=80, unique=True)
+    description = models.CharField(max_length=255, blank=True)
+    currency = models.CharField(max_length=3, default="USD")
+    monthly_price = models.DecimalField(max_digits=12, decimal_places=2, default=0,
+                                        help_text="Includes the users below.")
+    included_users = models.PositiveIntegerField(default=10, help_text="Active users included in the price.")
+    price_per_extra_user = models.DecimalField(max_digits=10, decimal_places=2, default=0,
+                                               help_text="Per active user above the included number, per month.")
+    max_users = models.PositiveIntegerField(null=True, blank=True,
+                                            help_text="Hard limit on the account's users (members). Empty: no limit.")
+    is_active = models.BooleanField(default=True, help_text="Inactive plans cannot be given to accounts.")
+
+    class Meta:
+        ordering = ["monthly_price", "name"]
+
+    def __str__(self):
+        return self.name
+
+    def bill(self, active_users) -> "Decimal":
+        from decimal import Decimal
+
+        extra = max(0, active_users - self.included_users)
+        return (self.monthly_price + extra * self.price_per_extra_user).quantize(Decimal("0.01"))
 
 
 class Tenant(models.Model):
@@ -32,6 +60,20 @@ class Tenant(models.Model):
     logo = models.TextField(blank=True, editable=False,
                             help_text="Small PNG shown next to the application logo (stored as a data URI).")
     created_at = models.DateTimeField(auto_now_add=True)
+    # Subscription (system owner)
+    plan = models.ForeignKey(Plan, null=True, blank=True, on_delete=models.PROTECT, related_name="accounts")
+    trial_ends_on = models.DateField(null=True, blank=True, help_text="Empty: not on trial.")
+    # Security (Account settings → Security)
+    require_two_factor = models.BooleanField(
+        "require two-factor authentication", default=False,
+        help_text="Everyone working in this account must use an authenticator app code at login.")
+    min_password_length = models.PositiveSmallIntegerField(
+        "minimum password length", default=8, validators=[MinValueValidator(8), MaxValueValidator(64)])
+    password_complexity = models.BooleanField(
+        "require upper and lower case and a digit", default=False)
+    session_timeout_minutes = models.PositiveSmallIntegerField(
+        "log out after (minutes of inactivity)", null=True, blank=True,
+        validators=[MinValueValidator(5), MaxValueValidator(24 * 60)], help_text="Empty: the server default.")
 
     class Meta:
         ordering = ["name"]
@@ -210,4 +252,51 @@ class NetSuiteConnection(models.Model):
         }
 
 
-__all__ = ["Tenant", "TenantRole", "Membership", "NetSuiteConnection", "TenantManager", "hash_token"]
+class TwoFactor(models.Model):
+    """A login's authenticator app (TOTP, see tenants/security.py). One per login, for every account."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="two_factor")
+    secret = EncryptedTextField()
+    confirmed_at = models.DateTimeField(null=True, blank=True, help_text="Empty: set up but not confirmed yet.")
+    last_step = models.BigIntegerField(default=0, help_text="Last 30-second step used (a code works once).")
+    recovery_codes = models.JSONField(default=list, blank=True, help_text="Hashes of the unused recovery codes.")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "two-factor authentication"
+
+    def __str__(self):
+        return f"2FA for {self.user}"
+
+    @property
+    def active(self) -> bool:
+        return self.confirmed_at is not None
+
+
+class UsageMonth(models.Model):
+    """Usage of one account in one month (recorded daily by tenants.usage.record); the basis for billing."""
+
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="usage", verbose_name="account")
+    month = models.DateField(help_text="First day of the month.")
+    active_users = models.PositiveIntegerField(default=0, help_text="People who worked in the account this month.")
+    members = models.PositiveIntegerField(default=0, help_text="Active members at the end of the month (so far).")
+    reports_created = models.PositiveIntegerField(default=0)
+    reports_submitted = models.PositiveIntegerField(default=0)
+    reports_approved = models.PositiveIntegerField(default=0)
+    reports_posted = models.PositiveIntegerField("posted to NetSuite", default=0)
+    plan_name = models.CharField(max_length=80, blank=True)
+    estimated_bill = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    currency = models.CharField(max_length=3, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-month", "tenant__name"]
+        verbose_name = "usage (month)"
+        verbose_name_plural = "usage by month"
+        constraints = [models.UniqueConstraint(fields=["tenant", "month"], name="unique_usage_month")]
+
+    def __str__(self):
+        return f"{self.tenant} {self.month:%Y-%m}"
+
+
+__all__ = ["Plan", "UsageMonth", "TwoFactor", "Tenant", "TenantRole", "Membership", "NetSuiteConnection", "TenantManager", "hash_token"]

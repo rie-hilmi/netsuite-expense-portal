@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Security · Expense Portal{% endblock %}
+{% block content %}
+<div class="page-header"><div>
+  <div class="eyebrow">{{ user.email }}</div>
+  <h1 class="page-title">Security</h1>
+  <p class="page-lead">Your password and two-factor authentication. They apply to every account you work in.</p>
+</div></div>
+
+<div class="grid max-w-5xl gap-6 lg:grid-cols-2">
+  <div class="card">
+    <div class="card-header"><i class="bi bi-shield-lock"></i> Two-factor authentication
+      {% if active %}<span class="badge badge-paid ml-2">On</span>{% else %}<span class="badge badge-draft ml-2">Off</span>{% endif %}</div>
+    <div class="card-body space-y-4 text-sm">
+      {% if required and not active %}<div class="alert alert-warning"><div>An account you work in <strong>requires</strong> two-factor authentication. Set it up to continue.</div></div>{% endif %}
+      {% if code_error %}<div class="alert alert-error"><div>{{ code_error }}</div></div>{% endif %}
+
+      {% if recovery_codes %}
+      <div class="rounded-md border border-amber-300 bg-amber-50 p-4">
+        <p class="font-semibold text-amber-900">Your recovery codes – save them now</p>
+        <p class="mt-1 text-amber-900">Each works once, if you lose your phone. They are not shown again.</p>
+        <ul class="mt-3 grid grid-cols-2 gap-1 font-mono text-base">{% for c in recovery_codes %}<li>{{ c }}</li>{% endfor %}</ul>
+      </div>
+      {% endif %}
+
+      {% if active %}
+        <p>At login you enter a code from your authenticator app. Unused recovery codes: <strong>{{ recovery_left }}</strong>.</p>
+        <form method="post" class="space-y-2">{% csrf_token %}
+          <label class="label" for="code-manage">Current code (to change anything below)</label>
+          <input id="code-manage" name="code" class="input w-48 font-mono" inputmode="numeric" autocomplete="one-time-code">
+          <div class="flex flex-wrap gap-2">
+            <button name="action" value="new_codes" class="btn btn-secondary btn-sm">New recovery codes</button>
+            {% if not required %}<button name="action" value="disable" class="btn btn-danger btn-sm" onclick="return confirm('Turn off two-factor authentication?')">Turn off</button>{% endif %}
+          </div>
+        </form>
+      {% elif setup_qr %}
+        <ol class="list-decimal space-y-3 pl-5">
+          <li>Open an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password…) and scan this code:
+            <img src="{{ setup_qr }}" alt="QR code for your authenticator app" class="mt-2 h-44 w-44 rounded border border-slate-200 bg-white">
+            <span class="mt-1 block text-xs text-slate-500">Can't scan? Enter this key: <code class="select-all">{{ setup_secret }}</code></span></li>
+          <li>Enter the 6-digit code the app shows:
+            <form method="post" class="mt-2 flex gap-2">{% csrf_token %}
+              <input name="code" class="input w-40 font-mono" inputmode="numeric" autocomplete="one-time-code" required aria-label="Code">
+              <button name="action" value="confirm" class="btn btn-primary">Turn on</button>
+            </form></li>
+        </ol>
+      {% else %}
+        <p>Protect your login with a code from an authenticator app on your phone, as well as your password.</p>
+        <form method="post">{% csrf_token %}<button name="action" value="start" class="btn btn-primary"><i class="bi bi-qr-code"></i> Set up two-factor authentication</button></form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><i class="bi bi-key"></i> Change password</div>
+    <form method="post" class="card-body space-y-4" novalidate>{% csrf_token %}
+      <input type="hidden" name="action" value="password">
+      {% for field in form %}{% include "expenses/setup/_field.html" %}{% endfor %}
+      <button class="btn btn-primary">Change password</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

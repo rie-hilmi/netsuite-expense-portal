@@ -171,9 +171,13 @@ def report_edit(request, pk=None):
             messages.success(request, f"{report.reference} saved as draft.")
         return redirect("expenses:report_detail", pk=report.pk)
 
+    from .models import AllowanceRate
+
     return render(request, "expenses/report_form.html", {
         "form": form, "formset": formset, "report": report,
         "line_fields": [(f, ",".join(str(i) for i in sorted(f.type_ids))) for f in line_fields],
+        "allowance_rates": {str(r.pk): {"rate": float(r.rate), "currency": r.currency_id, "category": r.category_id,
+                                        "unit": r.unit} for r in AllowanceRate.objects.all()},
     })
 
 
@@ -240,7 +244,7 @@ def report_detail(request, pk):
     from . import custom_fields as cf
     from .models import CustomField
 
-    lines = list(report.lines.select_related("category", "currency", "advance_line"))
+    lines = list(report.lines.select_related("category", "currency", "advance_line", "allowance_rate"))
     line_fields = [f for f in cf.definitions(CustomField.Scope.LINE, active_only=False)
                    if (f.is_active and f.applies_to(report.transaction_type_id))
                    or any(f.key in line.custom_values for line in lines)]
@@ -273,7 +277,20 @@ def report_detail(request, pk):
         "reject_form": RejectForm(),
         "can_create_settlement": services.can_create_settlement(request.user, report),
         "settlement": getattr(report, "settlement", None) if report.is_cash_advance else None,
+        "comments": report.comments.select_related("author"),
     })
+
+
+@login_required
+@require_POST
+def report_comment(request, pk):
+    report = get_object_or_404(services.visible_reports(request.user), pk=pk)
+    try:
+        services.add_comment(report, request.user, request.POST.get("text", ""))
+        messages.success(request, "Comment added.")
+    except ValidationError as exc:
+        messages.error(request, " ".join(exc.messages))
+    return redirect(reverse("expenses:report_detail", args=[report.pk]) + "#comments")
 
 
 @login_required
@@ -545,3 +562,30 @@ def approval_rules(request):
         "can_add": request.user.has_perm("expenses.add_approvalrule"),
         "can_groups": has_any_perm(request.user, ApprovalGroup),
     })
+
+
+@login_required
+def getting_started(request):
+    """Setup → Getting started (account administrators)."""
+    from . import onboarding
+    from .setup import is_account_admin
+
+    if request.tenant is None or not is_account_admin(request.user):
+        raise PermissionDenied
+    if request.method == "POST" and request.POST.get("action") == "invite":
+        result = onboarding.invite_employees(request.user)
+        onboarding.forget_progress(request)
+        if result["created"] or result["joined"]:
+            messages.success(request, f"Invited {result['created'] + result['joined']} employee(s): "
+                                      f"{result['created']} new login(s) got an e-mail to set a password; "
+                                      f"{result['joined']} already had a login and can sign in with it.")
+        elif not result["skipped"]:
+            messages.info(request, "Every employee with an e-mail address already has a login.")
+        if result["skipped"]:
+            messages.warning(request, f"{result['skipped']} employee(s) were not invited. {result['limit']}")
+        return redirect("expenses:getting_started")
+    onboarding.forget_progress(request)
+    steps = onboarding.steps(request.tenant)
+    required = [s for s in steps if s.required]
+    return render(request, "expenses/getting_started.html", {
+        "steps": steps, "done": sum(1 for s in required if s.done), "total": len(required)})

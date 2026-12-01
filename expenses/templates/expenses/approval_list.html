@@ -24,12 +24,22 @@
 {% for d in covering_for %}
 <div class="alert alert-info"><div>You are approving on behalf of <strong>{{ d.delegator|person }}</strong> until {{ d.end_date|date:"DATE_FORMAT" }}{% if d.reason %} ({{ d.reason }}){% endif %}.</div></div>
 {% endfor %}
+<form method="post" action="{% url 'expenses:approve_many' %}" id="bulk-form">{% csrf_token %}
+{% if reports %}
+<div class="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2" data-bulk-bar>
+  <span class="text-sm text-slate-600" data-bulk-count>Tick reports to approve or reject several at once.</span>
+  <button name="action" value="approve" class="btn btn-primary btn-sm ml-auto" data-bulk-button disabled><i class="bi bi-check-lg"></i> Approve selected</button>
+  <input type="text" name="reason" class="input w-56" placeholder="Reason (to reject)" aria-label="Reason for rejecting" data-bulk-reason>
+  <button name="action" value="reject" class="btn btn-danger btn-sm" data-bulk-button data-bulk-reject disabled>Reject selected</button>
+</div>
+{% endif %}
 <div class="card overflow-x-auto">
 <table class="table">
-  <thead><tr><th>Reference</th><th>Employee</th><th>Subsidiary</th><th>Date</th><th>Type</th><th>Purpose</th><th class="text-right">Total</th><th>Waiting</th><th>Policy</th><th>Your role</th><th></th></tr></thead>
+  <thead><tr><th class="w-8"><input type="checkbox" class="size-4 rounded border-slate-300" data-bulk-all aria-label="Select all on this page"></th><th>Reference</th><th>Employee</th><th>Subsidiary</th><th>Date</th><th>Type</th><th>Purpose</th><th class="text-right">Total</th><th>Waiting</th><th>Policy</th><th>Your role</th><th></th></tr></thead>
   <tbody>
   {% for report in reports %}
   <tr>
+    <td><input type="checkbox" name="report" value="{{ report.pk }}" class="size-4 rounded border-slate-300" data-bulk-item aria-label="Select {{ report.reference }}"></td>
     <td class="font-semibold">{{ report.reference }}</td><td>{{ report.employee.name }}</td><td>{{ report.subsidiary|default:report.employee.subsidiary }}</td>
     <td class="whitespace-nowrap">{{ report.tran_date }}</td>
     <td>{% include "expenses/_type.html" %}</td><td>{{ report.purpose|truncatechars:50 }}</td><td class="text-right whitespace-nowrap tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</td>
@@ -38,10 +48,40 @@
     <td class="text-xs text-slate-600">{{ report.my_role }}</td>
     <td class="text-right"><a href="{% url 'expenses:report_detail' report.pk %}" class="btn btn-sm btn-primary">Review</a></td>
   </tr>
-  {% empty %}<tr><td colspan="11" class="py-8 text-center text-slate-500">{% if search.active %}No reports match your search.{% else %}Nothing to approve.{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="12" class="py-8 text-center text-slate-500">{% if search.active %}No reports match your search.{% else %}Nothing to approve.{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>
 </div>
+</form>
 {% include "expenses/_pagination.html" %}
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const form = document.getElementById('bulk-form'); if (!form) return;
+  const items = () => [...form.querySelectorAll('[data-bulk-item]')];
+  const all = form.querySelector('[data-bulk-all]');
+  const count = form.querySelector('[data-bulk-count]');
+  const reason = form.querySelector('[data-bulk-reason]');
+  const update = () => {
+    const n = items().filter((i) => i.checked).length;
+    if (count) count.textContent = n ? `${n} selected` : 'Tick reports to approve or reject several at once.';
+    form.querySelectorAll('[data-bulk-button]').forEach((b) => { b.disabled = !n; });
+    const rej = form.querySelector('[data-bulk-reject]'); if (rej && n) rej.disabled = !reason.value.trim();
+    if (all) all.checked = n && n === items().length;
+  };
+  form.addEventListener('change', (e) => {
+    if (e.target === all) items().forEach((i) => { i.checked = all.checked; });
+    update();
+  });
+  if (reason) reason.addEventListener('input', update);
+  form.addEventListener('submit', (e) => {
+    const n = items().filter((i) => i.checked).length;
+    const verb = e.submitter && e.submitter.value === 'reject' ? 'Reject and return' : 'Approve';
+    if (!confirm(`${verb} ${n} report${n === 1 ? '' : 's'}?`)) e.preventDefault();
+  });
+  update();
+})();
+</script>
 {% endblock %}

@@ -1,0 +1,6 @@
+{% load portal_extras %}{% autoescape off %}{{ comment.author|person }} commented on expense report {{ report.reference }} from {{ report.employee.name }}:
+
+{{ comment.text }}
+
+Reply in the portal: {{ url }}#comments
+{% include "emails/_details.txt" %}{% endautoescape %}

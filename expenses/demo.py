@@ -120,6 +120,16 @@ def rule_definitions():
     ]
 
 
+DEMO_ALLOWANCES = [
+    # kind, name, currency, rate, NetSuite category
+    ("mileage", "Car", "USD", "0.58", "Mileage"),
+    ("mileage", "Motorcycle", "USD", "0.25", "Mileage"),
+    ("mileage", "Car (Indonesia)", "IDR", "3500", "Mileage"),
+    ("per_diem", "Domestic", "USD", "45", "Meals"),
+    ("per_diem", "International", "USD", "90", "Meals"),
+    ("per_diem", "Jakarta", "IDR", "600000", "Meals"),
+]
+
 DOCUMENT_NUMBERING = [
     ("reimbursement", "RB/{subsidiary}/{yy}{mm}/", "", 4),
     ("petty_cash", "PC/{location}/{yyyy}/", "", 4),
@@ -181,6 +191,19 @@ def load(stdout=None):
                             (NsClass, {"Product A": "PRA", "Services": "SVC"})):
         for name, prefix in prefixes.items():
             model.objects.filter(name=name, doc_number_prefix="").update(doc_number_prefix=prefix)
+    from .models import AllowanceRate, Currency, ExpenseCategory
+    cats = {c.name: c for c in ExpenseCategory.objects.all()}
+    curs = {c.symbol: c for c in Currency.objects.all()}
+    for kind, name, symbol, rate, category in DEMO_ALLOWANCES:
+        AllowanceRate.objects.get_or_create(kind=kind, name=name, defaults={
+            "currency": curs[symbol], "rate": Decimal(rate), "category": cats[category]})
+    from .models import AdvancePolicy
+    policy = AdvancePolicy.current()
+    if not policy.is_active:
+        policy.max_open, policy.settle_within_days, policy.blocking = 3, 30, True
+        policy.max_outstanding = {"USD": "3000", "IDR": "45000000"}
+        policy.reminder_days = "30, 60, 90"
+        policy.save()
     DocumentNumbering.ensure_all()
     for doc_type, prefix, suffix, digits in DOCUMENT_NUMBERING:
         DocumentNumbering.objects.filter(document_type=doc_type, enabled=False).update(

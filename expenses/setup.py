@@ -15,6 +15,7 @@ The Django admin stays available at /admin/ as a fallback.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Callable
 
 from django import forms
@@ -31,7 +32,7 @@ from .forms import StyledFieldsMixin
 from .models import (
     CustomField, CustomFieldOption,
     AccountingPeriod, ApprovalDelegation, ApprovalGroup, ApprovalRule, ApprovalRuleStep, ApproverType,
-    CategoryLimit, Currency, CurrencyRate, Department, DocumentNumbering, Employee, ExpenseCategory,
+    AdvancePolicy, AllowanceRate, CategoryLimit, Currency, CurrencyRate, Department, DocumentNumbering, Employee, ExpenseCategory,
     ExpenseTransactionType, IntegrationLog, Location, NetSuiteDocPrefix, NsClass, Subsidiary,
 )
 from . import numbering
@@ -149,6 +150,62 @@ class ExpenseCategoryForm(SetupForm):
         model = ExpenseCategory
         fields = ["requires_receipt"]
         help_texts = {"requires_receipt": "Lines in this category cannot be submitted without a receipt."}
+
+
+class AllowanceRateForm(SetupForm):
+    class Meta:
+        model = AllowanceRate
+        fields = ["kind", "name", "currency", "rate", "category", "is_active"]
+        labels = {"rate": "Rate per km or per day"}
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.fields["currency"].queryset = _active(Currency)
+        self.fields["category"].queryset = _active(ExpenseCategory)
+
+    def clean(self):
+        data = super().clean()
+        if data.get("kind") and data.get("name") and AllowanceRate.objects.exclude(pk=self.instance.pk).filter(
+                kind=data["kind"], name__iexact=data["name"]).exists():
+            self.add_error("name", "There is already a rate with this name.")
+        return data
+
+
+class AdvancePolicyForm(SetupForm):
+    """One page per account; the outstanding limit has one box per active currency."""
+
+    class Meta:
+        model = AdvancePolicy
+        fields = ["max_open", "settle_within_days", "blocking", "reminder_days"]
+        widgets = {"reminder_days": forms.TextInput(attrs={"placeholder": "e.g. 30, 60, 90"})}
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        stored = self.instance.max_outstanding or {}
+        self.currency_fields = []
+        for currency in Currency.objects.filter(is_active=True).order_by("symbol"):
+            name = f"max_outstanding_{currency.symbol}"
+            self.fields[name] = forms.DecimalField(
+                label=f"Maximum outstanding ({currency.symbol})", required=False, min_value=Decimal("0.01"),
+                max_digits=16, decimal_places=2, initial=stored.get(currency.symbol),
+                help_text=f"Per employee, for employees paid in {currency.symbol}. Empty: no limit.")
+            self.currency_fields.append((name, currency.symbol))
+        self._style()
+
+    def clean_reminder_days(self):
+        value = self.cleaned_data["reminder_days"].strip()
+        parts = [p.strip() for p in value.replace(";", ",").split(",") if p.strip()]
+        if any(not p.isdigit() or int(p) == 0 for p in parts):
+            raise forms.ValidationError("Enter whole numbers of days separated by commas, e.g. 30, 60, 90.")
+        return ", ".join(str(d) for d in sorted({int(p) for p in parts}))
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        obj.max_outstanding = {symbol: str(self.cleaned_data[name]) for name, symbol in self.currency_fields
+                               if self.cleaned_data.get(name) is not None}
+        if commit:
+            obj.save()
+        return obj
 
 
 class DocumentNumberingForm(SetupForm):
@@ -412,6 +469,7 @@ PERMISSION_GROUPS = [
     ("setup", "Setup", {
         "approvalrule": "Approval rules", "approvalgroup": "Approval groups", "categorylimit": "Category limits",
         "customfield": "Custom fields", "documentnumbering": "Document numbering",
+        "advancepolicy": "Cash advance policy", "allowancerate": "Mileage and per diem rates",
         "approvaldelegation": "Out-of-office delegations",
         "membership": "Users", "tenantrole": "Roles", "netsuiteconnection": "NetSuite connection",
         "integrationlog": "Integration log", "synclog": "Sync log"}),
@@ -530,8 +588,12 @@ class MemberForm(SetupForm):
             if p1 != p2:
                 self.add_error("password2", "The passwords do not match.")
             else:
-                try:
-                    validate_password(p1, self.login)
+                from tenants.context import get_current_tenant
+                from tenants.security import accounts_of, check_password
+
+                accounts = {*accounts_of(self.login), get_current_tenant()} - {None}
+                try:   # Django's rules plus the strictest password rules of the person's accounts
+                    check_password(p1, self.login, tenants=accounts)
                 except forms.ValidationError as exc:
                     self.add_error("password1", exc)
         editor = self.request.user if self.request else None
@@ -543,6 +605,16 @@ class MemberForm(SetupForm):
         if editor and self.instance.pk and not is_account_admin(editor):
             self._hidden_roles = set(self.instance.roles.exclude(
                 pk__in=self.fields["roles"].queryset).values_list("pk", flat=True))
+        # the plan's user limit: adding someone, or making an inactive member active again
+        becomes_active = data.get("is_active", True) and not (self.instance.pk and self.instance.is_active)
+        if becomes_active:
+            from tenants.context import get_current_tenant
+            from tenants.usage import user_limit_problem
+
+            tenant = get_current_tenant()
+            problem = user_limit_problem(tenant) if tenant else ""
+            if problem:
+                self.add_error(None, problem)
         return data
 
     def save(self, commit=True):
@@ -882,6 +954,29 @@ SECTIONS = [
             help="How expense reports are numbered: one row per document type, like NetSuite's Auto-Generated "
                  "Numbers. Parameters: " + numbering.VALID_LIST + ". The parameters used decide when numbering "
                  "restarts at 1, e.g. {yy}: every year. A type not in use keeps the ER-00012 reference."),
+    Section("mileage-per-diem", "Mileage and per diem", "mileage / per diem rate", "speedometer2", AllowanceRate,
+            [col("Name", "name"), col("Kind", "kind"),
+             col("Rate", lambda r: f"{r.rate.normalize():,f} {r.currency.symbol} per {r.unit}", "tabular-nums"),
+             col("Category", "category"), col("Used on lines", lambda r: r.line_count or "", "tabular-nums"),
+             col("Active", "is_active")],
+            form=AllowanceRateForm, search=("name",),
+            queryset=lambda: AllowanceRate.objects.select_related("currency", "category").annotate(
+                line_count=Count("lines")),
+            help="Rates for mileage (per kilometre) and per diem (per day). On an expense line, choose the rate and "
+                 "enter the kilometres or days: the amount is calculated and no receipt is needed. Rates in use "
+                 "cannot be deleted: deactivate them instead.",
+            filters=[("kind", "Kind", {"mileage": Q(kind="mileage"), "per_diem": Q(kind="per_diem")},
+                      {"mileage": "Mileage", "per_diem": "Per diem"})]),
+    Section("cash-advance-policy", "Cash advance policy", "cash advance policy", "cash-coin", AdvancePolicy,
+            [col("Maximum open advances", lambda p: p.max_open or "No limit"),
+             col("Maximum outstanding", lambda p: ", ".join(f"{k} {Decimal(v):,.2f}" for k, v in
+                                                            sorted((p.max_outstanding or {}).items())) or "No limit"),
+             col("Settle within", lambda p: f"{p.settle_within_days} days" if p.settle_within_days else "No deadline"),
+             col("Action", lambda p: "Blocks submission" if p.blocking else "Warning"),
+             col("Reminders", lambda p: f"after {p.reminder_days} days" if p.reminder_days else "Off")],
+            form=AdvancePolicyForm, can_add=False, can_delete=False, search=(),
+            help="Limits on Cash Advances each employee may have open (submitted, approved or paid and not yet "
+                 "settled), a settlement deadline, and settlement reminders. Empty settings are switched off."),
     Section("delegations", "Out-of-office delegations", "delegation", "calendar-range", ApprovalDelegation,
             [col("Approver", lambda d: d.delegator.get_full_name() or d.delegator.username),
              col("Approves for them", lambda d: d.delegate.get_full_name() or d.delegate.username),
@@ -966,7 +1061,7 @@ def family_tabs(section, user):
 # ---------------------------------------------------------------------------
 # Sidebar menu
 # ---------------------------------------------------------------------------
-def menu(request, approval_count=0, has_team=False):
+def menu(request, approval_count=0, has_team=False, onboarding=None):
     """[{label, items: [{label, url, icon, active, badge}]}] for the sidebar."""
     user = request.user
     match = getattr(request, "resolver_match", None)
@@ -988,6 +1083,10 @@ def menu(request, approval_count=0, has_team=False):
     expense.append(item("Out of office", reverse("expenses:delegations"), "calendar-x", url_name == "delegations"))
 
     setup = []
+    if onboarding is not None:
+        done, total = onboarding
+        setup.append(item("Getting started", reverse("expenses:getting_started"), "rocket-takeoff",
+                          url_name == "getting_started", f"{done}/{total}" if done < total else None))
     for s in SECTIONS:
         if s.family or not s.allowed(user):
             continue

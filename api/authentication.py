@@ -25,6 +25,12 @@ def activate_for(request, user):
         choice = roles.default_choice(user, choices)
     if choice is None:
         raise exceptions.PermissionDenied("This login has no access to any account.")
+    if choice.tenant.require_two_factor:
+        from tenants.security import has_two_factor
+
+        if not has_two_factor(user):
+            raise exceptions.PermissionDenied(f"{choice.tenant.name} requires two-factor authentication: "
+                                              "set it up in the portal (user menu → Security) first.")
     _current.set(choice.tenant)   # reset by TenantMiddleware when the request ends
     from tenants.context import activate_time_zone
 

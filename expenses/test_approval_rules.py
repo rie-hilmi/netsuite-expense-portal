@@ -233,7 +233,8 @@ class RuleMatchingTests(RulesBase):
         services.approve(report, self.alex)
         report = self.fresh(report)
         self.assertEqual(services.pending_with(report), ["Controllers"])
-        self.assertEqual(sorted(mail.outbox[-1].to), ["p1@example.com", "p2@example.com"])  # not Rina (author)
+        # one e-mail per approver (personal Approve / Reject links); not Rina (author)
+        self.assertEqual(sorted(a for m in mail.outbox[-2:] for a in m.to), ["p1@example.com", "p2@example.com"])
         self.assertFalse(services.can_approve(self.rina_u, report))
         self.assertEqual(services.approval_role(self.p2, report), "Controllers member (step 2 of 2)")
         services.approve(report, self.p2)                                # any one member is enough

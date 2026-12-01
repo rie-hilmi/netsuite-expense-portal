@@ -10,6 +10,8 @@ SCHEDULES = {
     "Refresh reference data from NetSuite": ("expenses.tasks.refresh_reference_data", Schedule.DAILY, None, time(2, 0)),
     "Purge old integration logs": ("expenses.tasks.purge_integration_logs", Schedule.DAILY, None, time(3, 30)),
     "Send approval reminders": ("expenses.tasks.send_approval_reminders", Schedule.DAILY, None, time(7, 0)),
+    "Send settlement reminders": ("expenses.tasks.send_settlement_reminders", Schedule.DAILY, None, time(7, 15)),
+    "Record usage": ("expenses.tasks.record_usage", Schedule.DAILY, None, time(3, 45)),
 }
 
 

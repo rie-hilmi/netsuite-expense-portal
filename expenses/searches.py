@@ -191,7 +191,10 @@ def _line_fields() -> list[Field]:
         Field("exchange_rate", "Exchange rate", "number", lambda: F("exchange_rate"), group=g),
         Field("base_amount", "Amount", "money", lambda: base, group=g),
         Field("memo", "Memo", "text", lambda: F("memo"), group=g),
-        Field("has_receipt", "Has receipt", "bool",
+        Field("allowance_rate", "Mileage / per diem", "list", lambda: F("allowance_rate"),
+              lambda: F("allowance_rate__name"), choices=_records("AllowanceRate"), group=g),
+        Field("quantity", "Quantity (km / days)", "number", lambda: F("quantity"), group=g),
+                Field("has_receipt", "Has receipt", "bool",
               lambda: Case(When(receipt="", then=Value(False)), default=Value(True)), group=g),
         *_custom_fields("line", "custom_values", "Line custom fields"),
     ]
@@ -207,8 +210,12 @@ def _custom_fields(scope, path, group) -> list[Field]:
         key = f"cf_{scope}_{f.key}"
         if f.field_type in (CustomField.Type.LIST, CustomField.Type.NETSUITE_LIST):
             opts = [(o.value, o.label) for o in f.options.all()]
-            result.append(Field(key, f.label, "list", (lambda t=text: Cast(t, CharField())),   # text, not JSON
-                                choices=(lambda o=opts: o), group=group))
+            # stored as {"id", "label"} (custom_fields.to_storage); a bare value is accepted too
+            from django.db.models.fields.json import KeyTransform
+
+            value = Coalesce(KeyTextTransform("id", KeyTransform(f.key, path)), Cast(text, CharField()),
+                             output_field=CharField())
+            result.append(Field(key, f.label, "list", (lambda v=value: v), choices=(lambda o=opts: o), group=group))
         elif f.field_type == CustomField.Type.NUMBER:
             result.append(Field(key, f.label, "number",
                                 (lambda t=text: Cast(NullIf(t, Value("")), DecimalField(max_digits=20, decimal_places=4))),

@@ -10,7 +10,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 
 from .context import tenant_context
-from .models import TIME_ZONES, Membership, NetSuiteConnection, Tenant, TenantRole
+from .models import TIME_ZONES, Membership, NetSuiteConnection, Plan, Tenant, TenantRole, UsageMonth
 
 
 def superuser_only(request):
@@ -37,10 +37,12 @@ class TenantAdminForm(forms.ModelForm):
 
     class Meta:
         model = Tenant
-        fields = ["name", "slug", "time_zone", "is_active"]
+        fields = ["name", "slug", "time_zone", "is_active", "plan", "trial_ends_on"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["plan"].queryset = Plan.objects.filter(is_active=True) | Plan.objects.filter(
+            pk=self.instance.plan_id or 0)
         if self.instance.pk:
             self.fields["slug"].disabled = True     # used by commands and the API
             del self.fields["admin_email"], self.fields["admin_password"]
@@ -70,12 +72,71 @@ class TenantAdminForm(forms.ModelForm):
             Membership.objects.get_or_create(user=login, defaults={"is_admin": True})
 
 
+class UsageInline(admin.TabularInline):
+    model = UsageMonth
+    extra = 0
+    can_delete = False
+    max_num = 0
+    ordering = ("-month",)
+    fields = ("month", "active_users", "members", "reports_submitted", "reports_approved", "reports_posted",
+              "plan_name", "estimated_bill", "currency")
+    readonly_fields = fields
+    verbose_name_plural = "Usage by month (updated daily)"
+
+
 @admin.register(Tenant)
 class TenantAdmin(admin.ModelAdmin):
     form = TenantAdminForm
-    list_display = ("name", "slug", "time_zone", "is_active", "created_at")
-    list_filter = ("is_active",)
+    list_display = ("name", "slug", "plan", "trial_ends_on", "members_now", "active_users_this_month",
+                    "bill_this_month", "is_active", "created_at")
+    list_filter = ("is_active", "plan")
     search_fields = ("name", "slug")
+    actions = ["update_usage"]
+
+    def get_inlines(self, request, obj):
+        return [UsageInline] if obj is not None else []     # a new account has no usage yet
+
+    def get_fields(self, request, obj=None):
+        fields = super().get_fields(request, obj)
+        if obj is not None:   # the first administrator is only asked when the account is created
+            fields = [f for f in fields if f not in ("admin_email", "admin_password")]
+        return fields
+
+    def _this_month(self, obj):
+        from .usage import month_start
+        from django.utils import timezone
+
+        cache = getattr(self, "_usage_cache", None)
+        if cache is None:
+            cache = self._usage_cache = {u.tenant_id: u for u in UsageMonth.objects.filter(
+                month=month_start(timezone.localdate()))}
+        return cache.get(obj.pk)
+
+    @admin.display(description="Members")
+    def members_now(self, obj):
+        return Membership.all_tenants.filter(tenant=obj, is_active=True).count()
+
+    @admin.display(description="Active users (this month)")
+    def active_users_this_month(self, obj):
+        usage = self._this_month(obj)
+        return usage.active_users if usage else "–"
+
+    @admin.display(description="Estimated bill (this month)")
+    def bill_this_month(self, obj):
+        usage = self._this_month(obj)
+        return f"{usage.estimated_bill:,.2f} {usage.currency}" if usage and usage.estimated_bill is not None else "–"
+
+    def changelist_view(self, request, extra_context=None):
+        self._usage_cache = None
+        return super().changelist_view(request, extra_context)
+
+    @admin.action(description="Update this month's usage now")
+    def update_usage(self, request, queryset):
+        from .usage import record
+
+        for tenant in queryset:
+            record(tenant)
+        self.message_user(request, f"Usage updated for {queryset.count()} account(s).")
 
     def save_model(self, request, obj, form, change):
         super().save_model(request, obj, form, change)
@@ -108,3 +169,52 @@ class NetSuiteConnectionAdmin(admin.ModelAdmin):
     list_display = ("tenant", "auth_mode", "account_id", "updated_at")
     exclude = ("private_key", "consumer_key", "consumer_secret", "token_id", "token_secret", "inbound_token_hash")
     readonly_fields = ("inbound_token_hint",)
+
+
+
+@admin.register(Plan)
+class PlanAdmin(admin.ModelAdmin):
+    list_display = ("name", "monthly_price", "currency", "included_users", "price_per_extra_user", "max_users",
+                    "account_count", "is_active")
+    list_filter = ("is_active",)
+
+    @admin.display(description="Accounts")
+    def account_count(self, obj):
+        return obj.accounts.count()
+
+    def has_delete_permission(self, request, obj=None):
+        return obj is None or not obj.accounts.exists()
+
+
+@admin.register(UsageMonth)
+class UsageMonthAdmin(admin.ModelAdmin):
+    """Billing view: every account's usage per month; select and export to CSV."""
+
+    list_display = ("tenant", "month", "plan_name", "active_users", "members", "reports_submitted",
+                    "reports_approved", "reports_posted", "estimated_bill", "currency", "updated_at")
+    list_filter = ("month", "plan_name", "tenant")
+    date_hierarchy = "month"
+    actions = ["export_csv"]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    @admin.action(description="Export the selected rows to CSV")
+    def export_csv(self, request, queryset):
+        import csv
+
+        from django.http import HttpResponse
+
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="usage.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Account", "Slug", "Month", "Plan", "Active users", "Members", "Reports submitted",
+                         "Reports approved", "Posted to NetSuite", "Estimated bill", "Currency"])
+        for u in queryset.select_related("tenant").order_by("month", "tenant__name"):
+            writer.writerow([u.tenant.name, u.tenant.slug, u.month.strftime("%Y-%m"), u.plan_name, u.active_users,
+                             u.members, u.reports_submitted, u.reports_approved, u.reports_posted,
+                             u.estimated_bill if u.estimated_bill is not None else "", u.currency])
+        return response

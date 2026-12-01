@@ -1,2 +1,5 @@
 {% autoescape off %}Expense report {{ report.reference }} from {{ report.employee.name }} has been waiting for your approval since {{ report.submitted_at|date:"DATE_FORMAT" }}.
-{% include "emails/_details.txt" %}{% endautoescape %}
+{% if approve_url %}
+Approve: {{ approve_url }}
+Reject (with a reason): {{ reject_url }}
+{% endif %}{% include "emails/_details.txt" %}{% endautoescape %}

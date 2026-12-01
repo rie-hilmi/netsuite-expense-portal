@@ -306,7 +306,7 @@ def build_expense_report_payload(report: ExpenseReport) -> dict:
     line_fields = cf.definitions(CustomField.Scope.LINE, active_only=False)
     body.update(cf.netsuite_values(header_fields, report.custom_values))
 
-    for line in report.lines.select_related("category", "currency"):
+    for line in report.lines.select_related("category", "currency", "allowance_rate"):
         if report.is_settlement and line.amount == 0:
             continue  # nothing was spent on this planned expense
         item = {
@@ -317,6 +317,9 @@ def build_expense_report_payload(report: ExpenseReport) -> dict:
             "exchangeRate": float(line.exchange_rate),
             "amount": _money(line.base_amount),
             "memo": line.memo[:999],
+            # mileage / per diem: NetSuite's expense line quantity and rate (amount = quantity × rate)
+            **({"quantity": float(line.quantity), "rate": float(line.allowance_rate.rate)}
+               if line.allowance_rate_id and line.quantity else {}),
             # Segments always equal the header (which follows the employee record)
             "department": _ref(report.department),
             "class": _ref(report.ns_class),

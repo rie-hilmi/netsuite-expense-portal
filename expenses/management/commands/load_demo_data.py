@@ -67,6 +67,26 @@ class Command(BaseCommand):
             demo.demo_login("employee@example.com")
             pull_reference_data(client=MockNetSuiteClient(), stdout=self.stdout)
 
+        # Plans (system owner) and this month's usage
+        from datetime import timedelta
+        from decimal import Decimal
+
+        from django.utils import timezone
+
+        from tenants.models import Plan
+        from tenants.usage import record_all
+
+        plans = {}
+        for name, price, included, extra, limit in (("Starter", "49", 10, "5", 25), ("Business", "199", 50, "4", None),
+                                                    ("Enterprise", "990", 300, "3", None)):
+            plans[name], _ = Plan.objects.get_or_create(name=name, defaults={
+                "monthly_price": Decimal(price), "included_users": included, "price_per_extra_user": Decimal(extra),
+                "max_users": limit})
+        Tenant.objects.filter(pk=first.pk, plan=None).update(plan=plans["Business"])
+        Tenant.objects.filter(pk=second.pk, plan=None).update(
+            plan=plans["Starter"], trial_ends_on=timezone.localdate() + timedelta(days=14))
+        record_all()
+
         self.stdout.write(self.style.SUCCESS(
             "Demo accounts: 'Demo Company' and 'Second Company'. Log in by e-mail, password demo1234:\n"
             "  admin@example.com      administrator of both accounts (switch with 'Change role')\n"

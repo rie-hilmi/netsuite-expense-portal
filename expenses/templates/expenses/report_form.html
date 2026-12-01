@@ -42,6 +42,8 @@
               <th class="ln">#</th>
               <th class="w-[135px]">Date <span class="req">*</span></th>
               <th class="w-[155px]">Category <span class="req">*</span></th>
+              <th class="w-[170px]" title="Mileage or per diem: the amount is quantity × rate and no receipt is needed">Mileage / per diem</th>
+              <th class="num w-[100px]" title="Kilometres or days">Qty</th>
               <th class="min-w-36">Memo</th>
               <th class="w-[85px]">Currency <span class="req">*</span></th>
               <th class="num w-[110px]">Foreign amount <span class="req">*</span></th>
@@ -74,6 +76,7 @@
     <a href="{% if report.pk %}{% url 'expenses:report_detail' report.pk %}{% else %}{% url 'expenses:report_list' %}{% endif %}" class="btn btn-link">Cancel</a>
   </div>
 </form>
+{{ allowance_rates|json_script:"allowance-rates" }}
 {% endblock %}
 {% block scripts %}
 <script>
@@ -102,6 +105,25 @@
     current = row || null;
     if (current) current.classList.add('current');
   }
+  // Mileage / per diem: category, currency and amount come from the rate (the server does the same)
+  const ALLOWANCES = JSON.parse(document.getElementById('allowance-rates').textContent);
+  function applyAllowance(row) {
+    const sel = row.querySelector('select[name$="-allowance_rate"]');
+    if (!sel) return;
+    const rate = ALLOWANCES[sel.value];
+    const amount = row.querySelector('input[name$="-amount"]');
+    const qty = row.querySelector('input[name$="-quantity"]');
+    amount.readOnly = !!rate;
+    amount.classList.toggle('bg-slate-50', !!rate);
+    qty.disabled = !rate;
+    if (!rate) { qty.value = ''; return; }
+    qty.placeholder = rate.unit === 'km' ? 'km' : 'days';
+    const cat = row.querySelector('select[name$="-category"]'), cur = row.querySelector('select[name$="-currency"]');
+    if (cat.value !== String(rate.category)) cat.value = rate.category;
+    if (cur.value !== String(rate.currency)) { cur.value = rate.currency; fillRate(row, true); }
+    const q = parseFloat(qty.value) || 0;
+    amount.value = q ? (Math.round(q * rate.rate * 100) / 100).toFixed(2) : '';
+  }
   function recalc() {
     let sum = 0;
     rows().forEach((row, i) => {
@@ -123,12 +145,12 @@
     total.value = Number(total.value) + 1;
     const row = rows().at(-1);
     if (copyFrom) {
-      ['expense_date', 'category', 'memo', 'currency', 'exchange_rate'].forEach(f => {
+      ['expense_date', 'category', 'memo', 'currency', 'exchange_rate', 'allowance_rate', 'quantity'].forEach(f => {
         const src = copyFrom.querySelector(`[name$="-${f}"]`), dst = row.querySelector(`[name$="-${f}"]`);
         if (src && dst) dst.value = src.value;
       });
     }
-    select(row); recalc();
+    applyAllowance(row); select(row); recalc();
     if (!copyFrom) fillRate(row, true);
     row.querySelector(copyFrom ? 'input[name$="-amount"]' : 'input[name$="-expense_date"]').focus();
   }
@@ -152,6 +174,7 @@
   });
   tbody.addEventListener('focusin', (e) => select(e.target.closest('tr[data-line]')));
   tbody.addEventListener('input', (e) => {
+    if (e.target.matches('input[name$="-quantity"]')) { applyAllowance(e.target.closest('tr')); recalc(); }
     if (e.target.matches('input[name$="-exchange_rate"]')) e.target.dataset.manual = '1';  // user typed a rate
     recalc();
   });
@@ -182,6 +205,7 @@
     } catch (err) { /* offline: keep what is there */ }
   }
   tbody.addEventListener('change', (e) => {
+    if (e.target.matches('select[name$="-allowance_rate"]')) { applyAllowance(e.target.closest('tr')); recalc(); }
     if (e.target.matches('select[name$="-currency"], input[name$="-expense_date"]')) {
       fillRate(e.target.closest('tr[data-line]'), true);
     }
@@ -198,6 +222,7 @@
     e.preventDefault();  // never submit the whole form from inside the sublist
     if (e.target.closest('tr[data-line]') === rows().at(-1)) addLine();
   });
+  rows().forEach(applyAllowance);
   if (!rows().length) addLine(); else { select(rows()[0]); recalc(); }
 })();
 </script>

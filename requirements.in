@@ -20,3 +20,4 @@ django-q2>=1.7
 django-simple-history>=3.7
 Pillow>=11.0
 pillow-heif>=0.20
+segno>=1.6                    # QR codes for two-factor authentication setup (pure Python)

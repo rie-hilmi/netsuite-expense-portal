@@ -1,4 +1,5 @@
 from django import forms
+from django.db.models import Q
 from django.conf import settings
 from django.forms import inlineformset_factory
 
@@ -106,10 +107,12 @@ class ExpenseLineForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
 
     class Meta:
         model = ExpenseLine
-        fields = ["expense_date", "category", "memo", "currency", "amount", "exchange_rate", "receipt"]
+        fields = ["expense_date", "category", "memo", "currency", "amount", "exchange_rate", "receipt",
+                  "allowance_rate", "quantity"]
         widgets = {
             "expense_date": forms.DateInput(attrs={"type": "date"}),
             "amount": forms.NumberInput(attrs={"step": "0.01", "min": "0.01"}),
+            "quantity": forms.NumberInput(attrs={"step": "0.01", "min": "0.01", "placeholder": "km / days"}),
             "exchange_rate": forms.NumberInput(attrs={"step": "any", "min": "0"}),
             "receipt": forms.ClearableFileInput(attrs={"accept": "image/*,.pdf,.heic,.heif"}),
         }
@@ -119,6 +122,15 @@ class ExpenseLineForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
         self.transaction_type_id = transaction_type_id
         self.fields["category"].queryset = _active(ExpenseCategory)
         self.fields["currency"].queryset = _active(Currency)
+        from .models import AllowanceRate
+
+        rates = AllowanceRate.objects.filter(is_active=True).select_related("currency")
+        if self.instance.allowance_rate_id:                  # keep a rate deactivated since
+            rates = AllowanceRate.objects.filter(Q(is_active=True) | Q(pk=self.instance.allowance_rate_id))
+        self.fields["allowance_rate"].queryset = rates.select_related("currency").order_by("kind", "name")
+        self.fields["allowance_rate"].empty_label = "–"
+        for name in ("category", "currency", "amount"):     # taken from the rate on mileage / per diem lines
+            self.fields[name].required = False
         if default_currency and not self.instance.pk:
             self.fields["currency"].initial = default_currency.pk
         if self.instance.pk:  # show 1.08 rather than 1.08000000
@@ -128,6 +140,18 @@ class ExpenseLineForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
 
     def clean(self):
         data = super().clean()
+        rate, quantity = data.get("allowance_rate"), data.get("quantity")
+        if rate:
+            if not quantity or quantity <= 0:
+                self.add_error("quantity", f"Enter the {'kilometres' if rate.kind == 'mileage' else 'days'}.")
+            else:
+                data["category"], data["currency"] = rate.category, rate.currency
+                data["amount"] = rate.amount_for(quantity)
+        else:
+            data["quantity"] = None
+            for name in ("category", "currency", "amount"):
+                if data.get(name) in (None, "") and name not in self.errors:
+                    self.add_error(name, "This field is required.")
         cf.check_required(self, self.custom, self.transaction_type_id)
         return data
 

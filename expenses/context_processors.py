@@ -17,7 +17,13 @@ def portal(request):
         ctx["has_team"] = has_team(request.user)
         from .setup import menu
 
-        ctx["menu"] = menu(request, ctx["approval_count"], ctx["has_team"])
+        from .setup import is_account_admin
+
+        if is_account_admin(request.user):
+            from .onboarding import progress
+
+            ctx["onboarding"] = progress(request)
+        ctx["menu"] = menu(request, ctx["approval_count"], ctx["has_team"], ctx.get("onboarding"))
     ctx["account_menu"] = account_menu(request)
     return ctx
 

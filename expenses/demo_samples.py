@@ -146,12 +146,19 @@ class Generator:
         return min(amount, (min(caps) * Decimal("0.9")).quantize(Decimal("1"))) if caps else amount
 
     def make(self, emp, kind, purpose, day, lines, *, receipts=True, entered_by=None, foreign=None,
-             rate_override=None, line_day=None, over_limit=False):
+             rate_override=None, line_day=None, over_limit=False, allowances=()):
         from .rates import lookup
 
         user = entered_by or emp.user
+        from . import custom_fields as cf
+        from .models import CustomField
+
         center = CENTERS.get(emp.department.name if emp.department else "", "1")
-        custom = {"cost_center": center}
+        field = self._fields.get("cost_center") if hasattr(self, "_fields") else None
+        if field is None:
+            self._fields = {f.key: f for f in CustomField.objects.prefetch_related("options")}
+            field = self._fields.get("cost_center")
+        custom = {"cost_center": cf.to_storage(field, center) if field else center}   # stored like the form does
         if "Customer" in purpose or "Client" in purpose:
             custom["project_code"] = "PRJ-104"
         r = ExpenseReport(employee=emp, purpose=f"{MARK} {purpose}", tran_date=day,
@@ -181,7 +188,22 @@ class Generator:
             if receipts and kind != "cash_advance":
                 line.receipt.name = self.receipt
                 line.save(update_fields=["receipt"])
+        for allowance_kind, quantity in allowances:   # mileage / per diem: amount = quantity × rate, no receipt
+            from .models import AllowanceRate
+
+            rate = AllowanceRate.objects.filter(kind=allowance_kind, currency=base, is_active=True).order_by("pk").first()
+            if rate:
+                r.lines.create(expense_date=line_day or day, allowance_rate=rate, quantity=Decimal(quantity),
+                               category=rate.category, currency=rate.currency, amount=rate.amount_for(quantity),
+                               exchange_rate=Decimal("1"),
+                               memo=("Drive to the client site" if allowance_kind == "mileage" else "Daily allowance"))
         return r
+
+    def comment(self, r, user, text):
+        from . import services
+
+        if user is not None:
+            services.add_comment(r, user, text)
 
     def submit(self, r):
         from . import services
@@ -280,16 +302,26 @@ class Generator:
                        "netsuite_event": f"{label}: branch visit", "special": f"{label}: Customer dinner abroad"}[scenario]
             if scenario == "special" and foreign:
                 lines = [("Meals", "120" if foreign == "EUR" else "80")] + lines[:1]
+            allowances = ()
+            if kind == "reimbursement" and scenario in ("pending", "approved_sent", "paid"):
+                allowances = [("mileage", str(25 + 15 * ((idx + n) % 6)))]
+            elif kind == "reimbursement" and scenario in ("pending_later", "special"):
+                allowances = [("per_diem", str(1 + (idx + n) % 4))]
             r = self.make(emp, kind, purpose, day, lines, entered_by=entered, foreign=foreign,
-                          rate_override=Decimal("1.25") if foreign == "EUR" and idx % 3 == 0 else None)
+                          rate_override=Decimal("1.25") if foreign == "EUR" and idx % 3 == 0 else None,
+                          allowances=allowances)
             if scenario == "special":
                 scenario = "special:" + ("entered_by_delegate" if entered else
                                          "rate_warning" if foreign == "EUR" and idx % 3 == 0 else "foreign_currency")
             self.submit(r)
             if scenario == "returned":
+                self.comment(r, self.approvers(r)[0], "Who attended the dinner? I need the names for this one.")
                 self.returned(r, "Please add the attendee names in the memo.")
+                self.comment(r, r.entered_by, "Sorry, I will add them and send it again today.")
             elif scenario == "pending":
-                pass
+                if n % 2 == 0:
+                    self.comment(r, r.entered_by, "The second taxi was shared with a colleague, so it is half.")
+                    self.comment(r, self.approvers(r)[0], "Noted, thanks. I will look at it this week.")
             elif scenario == "pending_later":
                 if len(r.approval_steps.filter(status="pending")) > 1:
                     self.approve_step(r)

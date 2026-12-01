@@ -41,6 +41,7 @@
         <form method="post" action="{% url 'logout' %}">{% csrf_token %}
           <button class="user-menu-item w-full justify-between" role="menuitem">Log out <i class="bi bi-box-arrow-right"></i></button></form>
         <a href="{% url 'tenants:switch_role' %}" class="user-menu-item" role="menuitem">View my roles</a>
+        <a href="{% url 'security' %}" class="user-menu-item" role="menuitem">Security <span class="text-xs text-slate-400">password, two-factor</span></a>
         {% if account_menu %}
         <div class="user-menu-heading">{{ account_menu.current.tenant.name }}</div>
         {% for c in account_menu.roles %}
@@ -105,6 +106,11 @@
 {% endif %}
 <div class="{% if user.is_authenticated %}content-area{% endif %}">
   <main class="mx-auto max-w-7xl px-4 pt-6 pb-12 sm:px-6 lg:px-8">
+    {% if onboarding and onboarding.0 < onboarding.1 and request.resolver_match.url_name != "getting_started" %}
+    <div class="alert alert-info"><div class="flex flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+      <span><i class="bi bi-rocket-takeoff"></i> <strong>Finish setting up {{ tenant.name }}</strong>: {{ onboarding.0 }} of {{ onboarding.1 }} steps done.</span>
+      <a href="{% url 'expenses:getting_started' %}" class="font-semibold">Getting started →</a></div></div>
+    {% endif %}
     {% for message in messages %}
     <div class="alert alert-{{ message.tags }}" role="alert">
       <div class="flex-1">{{ message }}</div>

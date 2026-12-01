@@ -22,6 +22,8 @@ EVENTS = {
     "payment_reversed": ("Payment for your expense report {ref} was reversed", "employee"),
     "reminder": ("Reminder: {ref} from {employee} is waiting for your approval", "approvers"),
     "netsuite_deleted": ("Action needed: the NetSuite transaction for {ref} was deleted", "approver_of_record"),
+    "settlement_reminder": ("Please settle your Cash Advance {ref}", "employee"),
+    "comment": ("New comment on {ref} ({employee})", "participants"),
 }
 
 
@@ -39,18 +41,25 @@ def _employee_address(report):
     return (user.email if user and user.email else "") or report.employee.email
 
 
-def recipients(event: str, report) -> list[str]:
+def recipients(event: str, report, extra=None) -> list[str]:
     from . import services
 
     audience = EVENTS[event][1]
+    extra = extra or {}
     if audience == "employee":
         addresses = [_employee_address(report)]
         if report.entered_on_behalf and report.entered_by and report.entered_by.is_active:
             addresses.append(report.entered_by.email)   # the expense delegate who entered it
+    elif audience == "participants":
+        addresses = [u.email for u in services.comment_participants(report, extra.get("author_id"))]
     elif audience == "approver_of_record" and report.approved_by and report.approved_by.is_active:
         addresses = [report.approved_by.email]
     else:
         addresses = [u.email for u in services.approval_recipients(report)]
+    if extra.get("cc_supervisor"):   # e.g. the last settlement reminder
+        supervisor, _ = services.responsible_approver(report)
+        if supervisor and supervisor.is_active:
+            addresses.append(supervisor.email)
     return sorted({a for a in addresses if a})
 
 
@@ -61,7 +70,7 @@ def send(event: str, report_id: int, extra=None) -> str:
     report = ExpenseReport.objects.select_related("employee__user", "approved_by").filter(pk=report_id).first()
     if report is None:
         return "report gone"
-    to = recipients(event, report)
+    to = recipients(event, report, extra)
     if not to:
         logger.warning("No email address for %s notification on %s", event, report.reference)
         return "no recipients"
@@ -72,15 +81,31 @@ def send(event: str, report_id: int, extra=None) -> str:
         "url": settings.PORTAL_BASE_URL + reverse("expenses:report_detail", args=[report.pk]),
         **(extra or {}),
     }
+    if event == "comment":
+        from .models import ReportComment
+
+        context["comment"] = ReportComment.objects.select_related("author").filter(
+            pk=(extra or {}).get("comment_id")).first()
+        if context["comment"] is None:
+            return "comment gone"
     subject = EVENTS[event][0].format(ref=report.reference, employee=report.employee.name)
     if (extra or {}).get("reminder") and not subject.startswith("Reminder"):
         subject = f"Reminder: {subject}"
-    message = EmailMultiAlternatives(
-        subject=subject,
-        body=render_to_string(f"emails/{event}.txt", context),
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        to=to,
-    )
-    message.attach_alternative(render_to_string("emails/base.html", {**context, "subject": subject}), "text/html")
-    message.send()
+
+    def deliver(addresses, ctx):
+        message = EmailMultiAlternatives(subject=subject, body=render_to_string(f"emails/{event}.txt", ctx),
+                                         from_email=settings.DEFAULT_FROM_EMAIL, to=addresses)
+        message.attach_alternative(render_to_string("emails/base.html", {**ctx, "subject": subject}), "text/html")
+        message.send()
+
+    if EVENTS[event][1] == "approvers":
+        # One e-mail per approver: each carries personal Approve / Reject links.
+        from . import services
+        from .email_actions import links
+
+        for user in services.approval_recipients(report):
+            if user.email:
+                deliver([user.email], {**context, **links(report, user)})
+        return f"sent to {len(to)}"
+    deliver(to, context)
     return f"sent to {len(to)}"

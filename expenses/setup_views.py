@@ -35,6 +35,9 @@ def setup_list(request, key):
     if key == "document-numbering":
         from .models import DocumentNumbering
         DocumentNumbering.ensure_all()
+    if key == "cash-advance-policy":
+        from .models import AdvancePolicy
+        AdvancePolicy.current()
     qs = section.get_queryset()
     q = request.GET.get("q", "").strip()
     if q and section.search:

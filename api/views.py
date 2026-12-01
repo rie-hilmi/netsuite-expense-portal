@@ -52,6 +52,7 @@ class CanSync(InAccount):
 # ---------------------------------------------------------------------------
 @extend_schema(tags=["auth"], summary="Log in: exchange username and password for access + refresh tokens")
 class LoginView(TokenObtainPairView):
+    serializer_class = s.LoginSerializer
     throttle_scope = "auth"
 
     def get_throttles(self):
@@ -256,6 +257,40 @@ class ExpenseReportViewSet(IdempotencyMixin, viewsets.ModelViewSet):
         ser.is_valid(raise_exception=True)
         run_service(services.reject, report, request.user, ser.validated_data["reason"])
         return self._respond(report)
+
+    def _decide_many(self, request, action):
+        ser = s.BulkDecisionSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        results = run_service(services.decide_many, request.user, ser.validated_data["ids"], action,
+                              ser.validated_data.get("reason", ""))
+        return Response([{"id": r["id"], "reference": r["report"].reference if r["report"] else None,
+                          "ok": r["ok"], "error": r["error"]} for r in results])
+
+    @extend_schema(summary="Approve several reports; each one is checked on its own",
+                   request=s.BulkDecisionSerializer, responses=s.BulkResultSerializer(many=True))
+    @action(detail=False, methods=["post"], url_path="bulk-approve")
+    def bulk_approve(self, request):
+        return self._decide_many(request, "approve")
+
+    @extend_schema(summary="Reject several reports with one reason", request=s.BulkDecisionSerializer,
+                   responses=s.BulkResultSerializer(many=True))
+    @action(detail=False, methods=["post"], url_path="bulk-reject")
+    def bulk_reject(self, request):
+        return self._decide_many(request, "reject")
+
+    @extend_schema(methods=["GET"], summary="Comments on the report (Communication)",
+                   responses=s.ReportCommentSerializer(many=True))
+    @extend_schema(methods=["POST"], summary="Add a comment; everyone involved in the report gets an e-mail",
+                   request=s.ReportCommentSerializer, responses={201: s.ReportCommentSerializer})
+    @action(detail=True, methods=["get", "post"])
+    def comments(self, request, pk=None):
+        report = self.get_object()
+        if request.method == "POST":
+            ser = s.ReportCommentSerializer(data=request.data)
+            ser.is_valid(raise_exception=True)
+            comment = run_service(services.add_comment, report, request.user, ser.validated_data["text"])
+            return Response(s.ReportCommentSerializer(comment).data, status=status.HTTP_201_CREATED)
+        return Response(s.ReportCommentSerializer(report.comments.select_related("author"), many=True).data)
 
     @extend_schema(summary="Create the settlement of a paid Cash Advance (pre-filled draft; idempotent)",
                    request=None, responses={201: s.ExpenseReportSerializer})
@@ -520,3 +555,15 @@ class SavedSearchViewSet(viewsets.ReadOnlyModelViewSet):
             "count": result.count, "page": page.number if page else 1,
             "pages": page.paginator.num_pages if page else 1, "truncated": result.truncated,
         })
+
+
+
+@extend_schema(tags=["reference data"], summary="Active mileage and per diem rates")
+class AllowanceRateList(ListAPIView):
+    serializer_class = s.AllowanceRateSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        from expenses.models import AllowanceRate
+
+        return AllowanceRate.objects.filter(is_active=True).select_related("currency")

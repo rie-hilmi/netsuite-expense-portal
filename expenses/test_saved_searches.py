@@ -123,8 +123,8 @@ class CriteriaTests(Base):
         self.assertEqual(set(self.numbers(search("d3", criteria=not_sales))), {b.reference, c.reference})
 
     def test_days_since_paid_and_custom_list_field(self):
-        old = self.set(self.make_report(custom_values={"cc": "2"}), status="paid",
-                       paid_date=self.today - timedelta(days=70))
+        old = self.set(self.make_report(custom_values={"cc": {"id": "2", "label": "Sales East"}}), status="paid",
+                       paid_date=self.today - timedelta(days=70))     # stored like the report form does
         self.set(self.make_report(custom_values={"cc": "1"}), status="paid", paid_date=self.today - timedelta(days=5))
         field = CustomField.objects.create(scope="header", key="cc", label="Cost center", field_type="list")
         CustomFieldOption.objects.create(field=field, value="2", label="Sales East")

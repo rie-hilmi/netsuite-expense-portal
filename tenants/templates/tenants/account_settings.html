@@ -8,6 +8,7 @@
 </div></div>
 <form method="post" enctype="multipart/form-data" class="card card-body max-w-2xl space-y-5" novalidate>{% csrf_token %}
   {% for field in form %}
+    {% if field.name == "require_two_factor" %}<h2 class="section-title border-t border-slate-200 pt-4"><i class="bi bi-shield-lock"></i> Security</h2>{% endif %}
     {% include "expenses/setup/_field.html" %}
     {% if field.name == "logo_upload" and tenant.logo %}
       <div class="flex items-center gap-3 text-sm text-slate-500"><img src="{{ tenant.logo }}" alt="Current logo" class="h-10 w-auto rounded border border-slate-200 bg-white p-1"> Current logo</div>
@@ -15,4 +16,19 @@
   {% endfor %}
   <div class="border-t border-slate-200 pt-4"><button class="btn btn-primary"><i class="bi bi-check-lg"></i> Save</button></div>
 </form>
+<div class="card mt-6 max-w-2xl">
+  <div class="card-header"><i class="bi bi-receipt-cutoff"></i> Plan and usage</div>
+  <div class="card-body grid gap-4 text-sm sm:grid-cols-3">
+    <div><div class="label mb-1">Plan</div>
+      <div class="font-semibold">{{ plan.name|default:"No plan yet" }}</div>
+      {% if trial_ends_on %}<div class="text-xs {% if trial_days < 0 %}text-red-700{% elif trial_days < 8 %}text-amber-700{% else %}text-slate-500{% endif %}">Trial {% if trial_days < 0 %}ended{% else %}ends{% endif %} {{ trial_ends_on|date:"DATE_FORMAT" }}</div>{% endif %}</div>
+    <div><div class="label mb-1">Users</div>
+      <div class="font-semibold">{{ members }}{% if plan.max_users %} of {{ plan.max_users }}{% endif %}</div>
+      <div class="text-xs text-slate-500">{{ usage.active_users }} active this month{% if plan %} · {{ plan.included_users }} included{% endif %}</div></div>
+    <div><div class="label mb-1">This month</div>
+      <div class="font-semibold">{{ usage.reports_submitted }} report{{ usage.reports_submitted|pluralize }} submitted</div>
+      <div class="text-xs text-slate-500">{{ usage.reports_posted }} posted to NetSuite</div></div>
+  </div>
+  <p class="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">To change the plan, contact us.</p>
+</div>
 {% endblock %}

@@ -87,6 +87,7 @@ MIDDLEWARE = [
     "expenses.employee_context.ActiveEmployeeMiddleware",
     "simple_history.middleware.HistoryRequestMiddleware",  # records who made each change
     "django.contrib.messages.middleware.MessageMiddleware",
+    "tenants.middleware.AccountSecurityMiddleware",  # account security: required 2FA, inactivity timeout
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
@@ -353,6 +354,10 @@ DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "Expense Portal <no-re
 EMAIL_NOTIFICATIONS = env_bool("EMAIL_NOTIFICATIONS", True)
 # Remind approvers when a report has been pending this many days (repeats every N days)
 APPROVAL_REMINDER_DAYS = int(os.environ.get("APPROVAL_REMINDER_DAYS", "3"))
+# Approve / Reject links in approval e-mails (expenses/email_actions.py): how long they work
+EMAIL_ACTION_DAYS = int(os.environ.get("EMAIL_ACTION_DAYS", "7"))
+# Invitation and 'forgot password' links (expenses/onboarding.py) work for this long
+PASSWORD_RESET_TIMEOUT = int(os.environ.get("PASSWORD_LINK_DAYS", "14")) * 86400
 # Used to build links in emails, e.g. https://expenses.example.com
 PORTAL_BASE_URL = os.environ.get("PORTAL_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 

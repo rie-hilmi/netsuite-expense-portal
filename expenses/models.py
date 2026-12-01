@@ -314,11 +314,13 @@ class ExpenseReport(TenantOwned):
 
     custom_values = models.JSONField(default=dict, blank=True,
                                      help_text="Values of the account's custom header fields, by key.")
+    settlement_reminders_sent = models.PositiveSmallIntegerField(
+        default=0, help_text="Cash Advance: how many settlement reminders were sent (Setup → Cash advance policy).")
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
-    history = audit_trail(excluded_fields=["updated_at", "last_reminded_at"])
+    history = audit_trail(excluded_fields=["updated_at", "last_reminded_at", "settlement_reminders_sent"])
 
     class Meta:
         ordering = ["-tran_date", "-id"]
@@ -465,6 +467,11 @@ class ExpenseLine(TenantScoped):
         validators=[FileExtensionValidator(settings.ALLOWED_RECEIPT_EXTENSIONS)],
     )
     ns_receipt_file_id = models.CharField(max_length=32, blank=True)
+    allowance_rate = models.ForeignKey(
+        "AllowanceRate", null=True, blank=True, on_delete=models.PROTECT, related_name="lines",
+        verbose_name="mileage / per diem", help_text="Amount = quantity × rate; no receipt needed.")
+    quantity = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True,
+                                   help_text="Kilometres or days, for mileage and per diem lines.")
     advance_line = models.OneToOneField(
         "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="settlement_line",
         help_text="On a settlement: the Cash Advance line this line reports the actual spending for.")
@@ -475,6 +482,16 @@ class ExpenseLine(TenantScoped):
 
     class Meta:
         ordering = ["expense_date", "id"]
+
+    def save(self, *args, **kwargs):
+        """Mileage / per diem lines: category, currency and amount always come from the rate."""
+        if self.allowance_rate_id and self.quantity:
+            rate = self.allowance_rate
+            self.category_id, self.currency_id = rate.category_id, rate.currency_id
+            self.amount = rate.amount_for(self.quantity)
+        elif not self.allowance_rate_id:
+            self.quantity = None
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.category} {self.amount} {self.currency}"
@@ -1083,3 +1100,109 @@ class SavedSearch(TenantOwned):
     @property
     def is_summary(self) -> bool:
         return any(c.get("summary") for c in self.columns)
+
+
+# ---------------------------------------------------------------------------
+# Cash advance policy (Setup → Cash advance policy; one per account)
+# ---------------------------------------------------------------------------
+class AdvancePolicy(TenantOwned):
+    """Limits on open Cash Advances and settlement reminders. Empty settings are switched off."""
+
+    max_open = models.PositiveSmallIntegerField(
+        "maximum open advances", null=True, blank=True,
+        help_text="Per employee: advances submitted, approved or paid and not yet settled. Empty: no limit.")
+    max_outstanding = models.JSONField(
+        "maximum outstanding amount", default=dict, blank=True,
+        help_text="Per employee, by currency symbol, e.g. {\"USD\": \"3000\"}. Missing: no limit.")
+    settle_within_days = models.PositiveSmallIntegerField(
+        "settle within (days)", null=True, blank=True,
+        help_text="A paid advance not settled after this many days is overdue; no new advance while one is. "
+                  "Empty: no deadline.")
+    blocking = models.BooleanField(
+        "block submission", default=True,
+        help_text="Ticked: a new advance over these limits cannot be submitted. Unticked: warning only.")
+    reminder_days = models.CharField(
+        "remind after (days)", max_length=60, blank=True,
+        help_text="Days after payment to remind the employee to settle, e.g. 30, 60, 90. The last reminder also "
+                  "goes to their supervisor. Empty: no reminders.")
+
+    history = audit_trail()
+
+    class Meta:
+        verbose_name = "cash advance policy"
+        verbose_name_plural = "cash advance policy"
+        constraints = [models.UniqueConstraint(fields=["tenant"], name="one_advance_policy_per_account")]
+
+    def __str__(self):
+        return "Cash advance policy"
+
+    @classmethod
+    def current(cls):
+        """The account's policy (created on first use, everything off)."""
+        from tenants.context import require_tenant
+
+        return cls.objects.first() or cls.objects.create(tenant=require_tenant())
+
+    @property
+    def reminder_list(self) -> list[int]:
+        return sorted({int(x) for x in self.reminder_days.replace(";", ",").split(",") if x.strip().isdigit()
+                       and int(x) > 0})
+
+    @property
+    def is_active(self) -> bool:
+        return bool(self.max_open or self.max_outstanding or self.settle_within_days)
+
+
+class ReportComment(TenantScoped):
+    """A message on a report (NetSuite's Communication subtab). Comments are kept as written."""
+
+    TENANT_PATH = "report__tenant"
+
+    report = models.ForeignKey(ExpenseReport, on_delete=models.CASCADE, related_name="comments")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    text = models.TextField(max_length=4000)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+    def __str__(self):
+        return f"Comment on {self.report.reference}"
+
+
+# ---------------------------------------------------------------------------
+# Mileage and per diem rates (Setup → Mileage and per diem)
+# ---------------------------------------------------------------------------
+class AllowanceRate(TenantOwned):
+    """A rate per kilometre (mileage) or per day (per diem); lines using it need no receipt."""
+
+    class Kind(models.TextChoices):
+        MILEAGE = "mileage", "Mileage"
+        PER_DIEM = "per_diem", "Per diem"
+
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.MILEAGE)
+    name = models.CharField(max_length=80, help_text="e.g. Car, Motorcycle, Per diem – Singapore")
+    currency = models.ForeignKey(Currency, on_delete=models.PROTECT)
+    rate = models.DecimalField(max_digits=14, decimal_places=4, validators=[MinValueValidator(Decimal("0.0001"))],
+                               help_text="Per kilometre (mileage) or per day (per diem).")
+    category = models.ForeignKey(ExpenseCategory, on_delete=models.PROTECT,
+                                 help_text="The NetSuite expense category the line is posted to.")
+    is_active = models.BooleanField(default=True)
+
+    history = audit_trail()
+
+    class Meta:
+        ordering = ["kind", "name"]
+        verbose_name = "mileage / per diem rate"
+        verbose_name_plural = "mileage and per diem rates"
+        constraints = [models.UniqueConstraint(fields=["tenant", "kind", "name"], name="unique_allowance_rate")]
+
+    def __str__(self):
+        return f"{self.name} ({self.rate.normalize():f} {self.currency.symbol}/{self.unit})"
+
+    @property
+    def unit(self) -> str:
+        return "km" if self.kind == self.Kind.MILEAGE else "day"
+
+    def amount_for(self, quantity) -> Decimal:
+        return (Decimal(quantity) * self.rate).quantize(Decimal("0.01"))
