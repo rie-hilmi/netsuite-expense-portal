@@ -88,7 +88,8 @@ Log in **by e-mail**; every demo password is `demo1234`.
 | `manager@example.com` | Employee in *Demo Company*, **Finance** role in *Second Company* |
 | `employee@example.com` | Has records in two subsidiaries, so it asks which one to work in |
 | `staff@example.com`, `finance@example.com` | Rest of the demo hierarchy (`staff` → `employee` → `manager`, plus Finance) |
-| `cfo@`, `sales.director@`, `eng.lead@`, `treasury@`, `country.manager@`, `engineer@example.com` | Approvers named in the sample approval rules |
+| `cfo@`, `sales.director@`, `eng.lead@`, `treasury@`, `country.manager@`, `engineer@example.com` | Approvers named in the sample approval rules (they are employees too) |
+| `andi@`, `putri@`, `bayu@`, `citra@`, `fajar@`, `gita@`, `hendra@`, `indah@`, `joko@`, `rudi@`, `kartika@`, `lukman@`, `maya@`, `nanda@example.com` | More employees: Sales East/West teams, engineers, Finance staff and the Indonesian team |
 | `admin@second.example.com` | Administrator of *Second Company* only |
 | `platform@example.com` | System owner (superuser): the Django admin at `/admin/`, where accounts are created |
 
@@ -101,6 +102,22 @@ data but has none of that: its data is completely separate.
 * **Trying it:** log in as `employee@example.com`, create and submit a report, then log
   in as `manager@example.com` to approve it. `finance@example.com` can open *Approval
   rules*, whose tester shows the chain for any employee, type and amount.
+* **Employees:** 24 people in a hierarchy across both subsidiaries and every department, location and class.
+  It includes expense delegates and one employee without a portal login (Oscar), whose subordinate's
+  approvals escalate past him.
+* **Sample transactions:** every employee record gets 10 Reimbursements, 10 Petty Cash reports and
+  10 Cash Advances with their settlements, about 850 reports marked **[Demo]**. They go through the real
+  workflow and cover every state:
+  * drafts, including some that cannot be submitted and why;
+  * returned, pending at each step, approved, posted, posting failed, paid;
+  * deleted in NetSuite, payment reversed;
+  * entered by a delegate, approved by an out-of-office delegate;
+  * foreign currency, policy warnings, duplicates;
+  * Cash Advances open in every aging bucket, and settlements with money returned, extra money due or nothing spent.
+
+  The full list is in `docs/test-script.md`, section 1.8. Loading them takes about 1.5 minutes;
+  `--samples 0` skips them and `--samples 5` limits them to five employee records. They are
+  created once: reloading keeps them.
 * **Reloading:** re-running `load_demo_data` resets the sample rules. Rules added by
   hand are kept.
 
@@ -973,6 +990,48 @@ Parameters (in curly braces):
   Expense Report → *Allow Override*.
 * The document number is the report's reference everywhere: lists, e-mails, receipts'
   file names in NetSuite, and `document_number` / `reference` in the API.
+
+## Saved searches
+Like NetSuite's saved searches: **Searches → Saved searches** in the left menu.
+
+| Tab | What you set |
+|---|---|
+| Search type | **Expense report** (one row per report) or **Expense report line** (one row per line; the report's fields are available too) |
+| Criteria | Rows of *field · condition · value*, all of which must match. Conditions follow the field: *contains / is / starts with*, *= / > / between…*, *on / before / within / is in this month…*, *any of / none of / any of, including children* (segments), *is empty*. *None of* also matches empty values, as in NetSuite |
+| Results | Columns in order, with an optional custom label and a **summary type**: Group, Count, Sum, Minimum, Maximum, Average. With summaries you get one row per group and a total row. Sort by up to two fields |
+| Audience | **Only me**, **Selected roles** or **Everyone in the account**, and **Show in the menu** |
+
+* **Fields:**
+  * number, dates, purpose, employee, entered by, approved by;
+  * subsidiary, department, class and location;
+  * currency, transaction type and *Type kind*, settlement;
+  * status, total, *Pending with*, date paid, *Days since paid*, *Aging* (0–30 / 31–60 / 61–90 / over 90 days);
+  * payment reference, settlement status;
+  * NetSuite sync status, number, error and attempts;
+  * the account's **custom fields**;
+  * for lines: expense date, category, currency, amounts, exchange rate, memo, has receipt.
+* **Results never show more than the person running the search may see.** Their role's
+  restriction applies, whoever made the search, so sharing a search never shares data.
+* **Running a search:**
+  * click a row to open its report;
+  * **Export CSV** exports every row;
+  * **Save as** copies the search.
+  * Summaries are calculated over at most 20,000 records (the page says so when the limit is reached).
+* **Permissions** (role → Lists tab → *Saved searches*):
+  * *Add* lets someone create their own private searches.
+  * *Change* lets them edit every search and share searches with roles, everyone, or the menu, like NetSuite's *Publish Search*.
+* **Ready-made:** every account starts with these four, which can be changed or deleted:
+
+  | Search | Shows |
+  |---|---|
+  | Pending approval by approver | Pending reports per approver: count, total, oldest submission |
+  | Spending by department this month | Approved and paid reports dated this month, per department and currency |
+  | Failed NetSuite postings | Reports that could not be posted, with attempts and the error |
+  | Cash Advance Aging | Paid Cash Advances not yet settled (no settlement, or one not approved yet), with days since payment and the aging bucket, oldest first |
+
+* **API:** `GET /api/v1/saved-searches/` lists the searches you may run;
+  `GET /api/v1/saved-searches/{id}/results/?page=` returns the columns, rows (with `report_id`),
+  the total row and paging.
 
 ## Searching reports
 *My reports*, *Approvals* and *Team reports* have a search bar:

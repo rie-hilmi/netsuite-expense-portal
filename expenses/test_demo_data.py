@@ -19,7 +19,7 @@ class DemoApprovalRulesTests(TestCase):
 
     def setUp(self):
         ns_client.reset_clients()
-        call_command("load_demo_data", stdout=StringIO())
+        call_command("load_demo_data", samples=0, stdout=StringIO())
         token = _current.set(Tenant.objects.get(slug="demo"))
         self.addCleanup(_current.reset, token)
 
@@ -73,6 +73,43 @@ class DemoApprovalRulesTests(TestCase):
     def test_reloading_is_idempotent(self):
         before = list(ApprovalRule.objects.values_list("name", "priority").order_by("priority"))
         steps = sum(r.steps.count() for r in ApprovalRule.objects.all())
-        call_command("load_demo_data", stdout=StringIO())
+        call_command("load_demo_data", samples=0, stdout=StringIO())
         self.assertEqual(list(ApprovalRule.objects.values_list("name", "priority").order_by("priority")), before)
         self.assertEqual(sum(r.steps.count() for r in ApprovalRule.objects.all()), steps)
+
+
+class DemoSampleTransactionsTests(TestCase):
+    """The sample transactions (a few employees here; the demo itself uses every employee)."""
+
+    def test_samples_cover_every_scenario(self):
+        from expenses import demo_samples
+        from expenses.models import ExpenseReport
+        from expenses.policy import check_many
+
+        ns_client.reset_clients()
+        call_command("load_demo_data", samples=0, stdout=StringIO())
+        token = _current.set(Tenant.objects.get(slug="demo"))
+        self.addCleanup(_current.reset, token)
+        self.assertGreaterEqual(Employee.objects.exclude(user=None).count(), 20)
+        counts = demo_samples.generate(limit=4)
+        scenarios = set(counts)
+        for kind in ("reimbursement", "petty_cash"):
+            for s in ("draft", "returned", "pending", "approved_sent", "approved_failed", "paid"):
+                self.assertIn(f"{kind}:{s}", scenarios)
+            for problem in demo_samples.PROBLEMS:
+                self.assertIn(f"{kind}:draft_problem:{problem}", scenarios)
+            for event in demo_samples.EVENTS:
+                self.assertIn(f"{kind}:netsuite_event:{event}", scenarios)
+        advance = {s for s in scenarios if s.startswith("cash_advance:")}
+        for s in ("draft", "returned", "pending", "approved_unpaid", "settlement_draft",
+                  "settlement_pending (money to return)", "settled: money returned",
+                  "settled: extra money due (paid)", "settled: nothing spent (nothing posted)"):
+            self.assertIn(f"cash_advance:{s}", advance)
+        self.assertTrue(any(s.startswith("cash_advance:open") for s in advance))
+        reports = ExpenseReport.objects.filter(is_settlement=False)
+        per = reports.values_list("employee", "transaction_type__kind").distinct()
+        for employee, kind in per:
+            self.assertGreaterEqual(reports.filter(employee=employee, transaction_type__kind=kind).count(), 10)
+        pending = list(ExpenseReport.objects.filter(status="pending_approval").for_lists())
+        self.assertFalse([r.reference for r in pending if check_many(pending)[r.pk].errors])   # all submittable
+        self.assertIsNone(demo_samples.generate(limit=4))                                     # only once

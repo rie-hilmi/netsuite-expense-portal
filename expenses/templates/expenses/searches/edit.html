@@ -1,0 +1,252 @@
+{% extends "base.html" %}
+{% block title %}{% if search.pk %}{{ search.name }}{% else %}New saved search{% endif %} · Expense Portal{% endblock %}
+{% block content %}
+<nav class="breadcrumb" aria-label="Breadcrumb">
+  {% if tenant %}<span><i class="bi bi-buildings"></i> {{ tenant.name }}</span><i class="bi bi-chevron-right"></i>{% endif %}
+  <a href="{% url 'expenses:search_list' %}">Saved searches</a>
+</nav>
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{% if search.pk %}{{ search.name }}{% else %}New saved search{% endif %}</h1>
+    <p class="page-lead">Choose the criteria, the result columns and who may run it. Results only include reports the person running the search may see.</p>
+  </div>
+</div>
+
+<form method="post" class="space-y-6" id="search-form" novalidate>{% csrf_token %}
+  {% if errors or form.non_field_errors %}<div class="alert alert-error"><div>{% for e in errors %}<div>{{ e }}</div>{% endfor %}{{ form.non_field_errors|striptags }}</div></div>{% endif %}
+  <div class="card card-body">
+    <div class="grid gap-5 sm:grid-cols-2">
+      {% include "expenses/setup/_field.html" with field=form.name %}
+      {% include "expenses/setup/_field.html" with field=form.search_type %}
+      <div class="sm:col-span-2">{% include "expenses/setup/_field.html" with field=form.description %}</div>
+    </div>
+  </div>
+
+  <div data-search-tabs>
+    <nav class="tabs mb-0" role="tablist" aria-label="Search definition">
+      <button type="button" class="tab active" role="tab" data-tab="criteria">Criteria <span class="text-slate-400" data-count="criteria"></span></button>
+      <button type="button" class="tab" role="tab" data-tab="results">Results <span class="text-slate-400" data-count="results"></span></button>
+      <button type="button" class="tab" role="tab" data-tab="audience">Audience</button>
+    </nav>
+
+    <div class="card rounded-t-none border-t-0" data-panel="criteria">
+      <div class="overflow-x-auto">
+        <table class="table" id="criteria-table">
+          <thead><tr><th class="w-1/3">Field</th><th class="w-48">Condition</th><th>Value</th><th class="w-12"></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="flex flex-wrap items-center gap-3 border-t border-slate-100 px-4 py-3">
+        <button type="button" class="btn btn-secondary btn-sm" data-add="criteria"><i class="bi bi-plus-lg"></i> Add criterion</button>
+        <span class="text-xs text-slate-500">All criteria must match. No criteria: every report you may see.</span>
+      </div>
+    </div>
+
+    <div class="card hidden rounded-t-none border-t-0" data-panel="results">
+      <div class="overflow-x-auto">
+        <table class="table" id="columns-table">
+          <thead><tr><th class="w-1/3">Field</th><th>Custom label</th><th class="w-40">Summary type</th><th class="w-28"></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="space-y-3 border-t border-slate-100 px-4 py-3">
+        <div class="flex flex-wrap items-center gap-3">
+          <button type="button" class="btn btn-secondary btn-sm" data-add="columns"><i class="bi bi-plus-lg"></i> Add column</button>
+          <span class="text-xs text-slate-500">Summary: set a type on every column (Group, Count, Sum…) to get one row per group with a total row.</span>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2" id="sort-rows">
+          {% for n in "12" %}
+          <div class="flex items-end gap-2" data-sort-row>
+            <label class="min-w-0 flex-1"><span class="label">{% if forloop.first %}Sort by{% else %}Then by{% endif %}</span>
+              <select class="select" data-sort-field></select></label>
+            <label class="flex items-center gap-1.5 pb-2 text-sm"><input type="checkbox" class="size-4 rounded border-slate-300" data-sort-desc> Descending</label>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <div class="card card-body hidden rounded-t-none border-t-0" data-panel="audience">
+      <div class="grid gap-5 sm:grid-cols-2">
+        {% include "expenses/setup/_field.html" with field=form.audience %}
+        {% if form.show_in_menu %}{% include "expenses/setup/_field.html" with field=form.show_in_menu %}{% endif %}
+        {% if form.roles %}<div class="sm:col-span-2" data-roles>{% include "expenses/setup/_field.html" with field=form.roles wide=True %}</div>{% endif %}
+      </div>
+      {% if not form.publish %}<p class="mt-3 text-xs text-slate-500">Sharing searches with others needs the permission to change saved searches.</p>{% endif %}
+    </div>
+  </div>
+
+  <input type="hidden" name="criteria"><input type="hidden" name="columns"><input type="hidden" name="sort">
+  <div class="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4">
+    <button class="btn btn-primary" name="save_run" value="1"><i class="bi bi-play-fill"></i> Save &amp; run</button>
+    <button class="btn btn-secondary"><i class="bi bi-check-lg"></i> Save</button>
+    <a href="{% if search.pk %}{% url 'expenses:search_run' search.pk %}{% else %}{% url 'expenses:search_list' %}{% endif %}" class="btn btn-link">Cancel</a>
+  </div>
+</form>
+{% if can_delete %}
+<form method="post" action="{% url 'expenses:search_delete' search.pk %}" class="mt-4" onsubmit="return confirm('Delete this saved search?')">{% csrf_token %}
+  <button class="btn btn-danger"><i class="bi bi-trash"></i> Delete saved search</button>
+</form>
+{% endif %}
+{{ meta|json_script:"search-meta" }}
+{{ definition|json_script:"search-definition" }}
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const meta = JSON.parse(document.getElementById('search-meta').textContent);
+  const def = JSON.parse(document.getElementById('search-definition').textContent);
+  const form = document.getElementById('search-form');
+  const typeSelect = form.querySelector('[name=search_type]');
+  const crit = document.querySelector('#criteria-table tbody');
+  const cols = document.querySelector('#columns-table tbody');
+  const el = (tag, attrs = {}, text) => { const e = document.createElement(tag); Object.assign(e, attrs); if (text !== undefined) e.textContent = text; return e; };
+  const fields = () => meta.types[typeSelect.value] || [];
+  const field = (key) => fields().find((f) => f.key === key);
+
+  function fieldSelect(selected, only) {
+    const s = el('select', { className: 'select' });
+    const groups = {};
+    fields().filter(only || (() => true)).forEach((f) => {
+      if (!groups[f.group]) { groups[f.group] = el('optgroup', { label: f.group }); s.appendChild(groups[f.group]); }
+      const o = el('option', { value: f.key }, f.label);
+      if (f.key === selected) o.selected = true;
+      groups[f.group].appendChild(o);
+    });
+    return s;
+  }
+  function input(type, value) {
+    const i = el('input', { className: 'input', type: type || 'text' });
+    if (type === 'number') i.step = 'any';
+    if (value !== undefined && value !== null) i.value = value;
+    return i;
+  }
+  function valueWidget(f, op, value) {
+    const box = el('div', { className: 'flex flex-wrap items-center gap-2' });
+    if (!f || ['empty', 'not_empty', 'true', 'false'].includes(op)) { box.appendChild(el('span', { className: 'text-slate-400' }, '–')); return box; }
+    if (op === 'relative') {
+      const s = el('select', { className: 'select' });
+      meta.relative.forEach(([v, l]) => { const o = el('option', { value: v }, l); if (v === value) o.selected = true; s.appendChild(o); });
+      box.appendChild(s); return box;
+    }
+    if (['any_of', 'none_of', 'any_of_tree'].includes(op)) {
+      const s = el('select', { className: 'select', multiple: true, size: Math.min(6, Math.max(3, (f.choices || []).length)) });
+      const chosen = new Set((value || []).map(String));
+      (f.choices || []).forEach(([v, l]) => { const o = el('option', { value: v }, l); o.selected = chosen.has(String(v)); s.appendChild(o); });
+      box.appendChild(s);
+      box.appendChild(el('span', { className: 'w-full text-xs text-slate-500' }, 'Ctrl/⌘-click to choose several.'));
+      return box;
+    }
+    const type = f.kind === 'date' ? 'date' : (['number', 'money', 'days'].includes(f.kind) ? 'number' : 'text');
+    if (op === 'between' || op === 'within') {
+      const v = Array.isArray(value) ? value : [];
+      box.appendChild(input(type, v[0])); box.appendChild(el('span', { className: 'text-sm text-slate-500' }, 'and')); box.appendChild(input(type, v[1]));
+      return box;
+    }
+    box.appendChild(input(type, value)); return box;
+  }
+  function removeButton(row) {
+    const b = el('button', { type: 'button', className: 'icon-btn', title: 'Remove' });
+    b.innerHTML = '<i class="bi bi-x-lg"></i>';
+    b.addEventListener('click', () => { row.remove(); counts(); });
+    return b;
+  }
+
+  function criteriaRow(c = {}) {
+    const tr = el('tr');
+    const fs = fieldSelect(c.field, (f) => f.filterable);
+    const opSel = el('select', { className: 'select' });
+    const valueTd = el('td');
+    const refreshOps = (keep) => {
+      const f = field(fs.value);
+      opSel.innerHTML = '';
+      (meta.ops[f ? f.kind : 'text'] || []).forEach(([v, l]) => opSel.appendChild(el('option', { value: v }, l)));
+      if (keep && [...opSel.options].some((o) => o.value === keep)) opSel.value = keep;
+    };
+    const refreshValue = (value) => { valueTd.innerHTML = ''; valueTd.appendChild(valueWidget(field(fs.value), opSel.value, value)); };
+    fs.addEventListener('change', () => { refreshOps(); refreshValue(); });
+    opSel.addEventListener('change', () => refreshValue());
+    refreshOps(c.op); refreshValue(c.value);
+    [fs, opSel].forEach((s) => { const td = el('td'); td.appendChild(s); tr.appendChild(td); });
+    tr.appendChild(valueTd);
+    const td = el('td'); td.appendChild(removeButton(tr)); tr.appendChild(td);
+    tr._read = () => {
+      const op = opSel.value;
+      const box = valueTd.firstChild;
+      let value = null;
+      const sel = box.querySelector('select'); const ins = box.querySelectorAll('input');
+      if (sel && sel.multiple) value = [...sel.selectedOptions].map((o) => o.value);
+      else if (sel) value = sel.value;
+      else if (ins.length === 2) value = [ins[0].value, ins[1].value];
+      else if (ins.length === 1) value = ins[0].value;
+      return { field: fs.value, op, value };
+    };
+    crit.appendChild(tr);
+  }
+
+  function columnRow(c = {}) {
+    const tr = el('tr');
+    const fs = fieldSelect(c.field);
+    const label = input('text', c.label || ''); label.placeholder = 'Field name';
+    const sum = el('select', { className: 'select' });
+    sum.appendChild(el('option', { value: '' }, '–'));
+    meta.summaries.forEach(([v, l]) => { const o = el('option', { value: v }, l); if (v === c.summary) o.selected = true; sum.appendChild(o); });
+    [fs, label, sum].forEach((x) => { const td = el('td'); td.appendChild(x); tr.appendChild(td); });
+    const actions = el('td', { className: 'whitespace-nowrap text-right' });
+    const up = el('button', { type: 'button', className: 'icon-btn', title: 'Move up' }); up.innerHTML = '<i class="bi bi-arrow-up"></i>';
+    const down = el('button', { type: 'button', className: 'icon-btn', title: 'Move down' }); down.innerHTML = '<i class="bi bi-arrow-down"></i>';
+    up.addEventListener('click', () => tr.previousElementSibling && tr.parentNode.insertBefore(tr, tr.previousElementSibling));
+    down.addEventListener('click', () => tr.nextElementSibling && tr.parentNode.insertBefore(tr.nextElementSibling, tr));
+    actions.append(up, down, removeButton(tr)); tr.appendChild(actions);
+    tr._read = () => ({ field: fs.value, label: label.value, summary: sum.value });
+    tr._refresh = () => { const keep = fs.value; const n = fieldSelect(keep); fs.replaceWith(n); };
+    cols.appendChild(tr);
+  }
+
+  function sortSelects(values) {
+    document.querySelectorAll('[data-sort-row]').forEach((row, i) => {
+      const s = row.querySelector('[data-sort-field]');
+      const keep = values ? (values[i] || {}).field : s.value;
+      s.innerHTML = '';
+      s.appendChild(el('option', { value: '' }, '–'));
+      fields().filter((f) => f.sortable).forEach((f) => { const o = el('option', { value: f.key }, f.label); if (f.key === keep) o.selected = true; s.appendChild(o); });
+      if (values) row.querySelector('[data-sort-desc]').checked = !!(values[i] || {}).desc;
+    });
+  }
+  function counts() {
+    document.querySelector('[data-count=criteria]').textContent = crit.children.length ? `(${crit.children.length})` : '';
+    document.querySelector('[data-count=results]').textContent = cols.children.length ? `(${cols.children.length})` : '';
+  }
+  function load(d) {
+    crit.innerHTML = ''; cols.innerHTML = '';
+    (d.criteria || []).forEach(criteriaRow);
+    (d.columns || []).forEach(columnRow);
+    sortSelects(d.sort || []);
+    counts();
+  }
+  typeSelect.addEventListener('change', () => {   // other search type: keep the rows whose fields exist there
+    const keepCrit = [...crit.children].map((r) => r._read()).filter((c) => field(c.field));
+    const keepCols = [...cols.children].map((r) => r._read()).filter((c) => field(c.field));
+    load({ criteria: keepCrit, columns: keepCols, sort: [] });
+  });
+  document.querySelector('[data-add=criteria]').addEventListener('click', () => { criteriaRow(); counts(); });
+  document.querySelector('[data-add=columns]').addEventListener('click', () => { columnRow(); counts(); });
+  document.querySelector('[data-search-tabs]').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-tab]'); if (!t) return;
+    document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b === t));
+    document.querySelectorAll('[data-panel]').forEach((p) => p.classList.toggle('hidden', p.dataset.panel !== t.dataset.tab));
+  });
+  const audience = form.querySelector('[name=audience]'); const roles = document.querySelector('[data-roles]');
+  const showRoles = () => { if (roles) roles.classList.toggle('hidden', audience.value !== 'roles'); };
+  if (audience) { audience.addEventListener('change', showRoles); showRoles(); }
+  form.addEventListener('submit', () => {
+    form.querySelector('[name=criteria]').value = JSON.stringify([...crit.children].map((r) => r._read()));
+    form.querySelector('[name=columns]').value = JSON.stringify([...cols.children].map((r) => r._read()));
+    form.querySelector('[name=sort]').value = JSON.stringify([...document.querySelectorAll('[data-sort-row]')].map((row) => ({
+      field: row.querySelector('[data-sort-field]').value, desc: row.querySelector('[data-sort-desc]').checked,
+    })).filter((s) => s.field));
+  });
+  load(def);
+})();
+</script>
+{% endblock %}

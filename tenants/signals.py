@@ -20,3 +20,5 @@ def set_up_new_account(sender, instance, created, raw=False, **kwargs):
                 name="Finance", is_finance=True,
                 description="Approves 'Finance' steps and reports whose approver is not available.")
         DocumentNumbering.ensure_all()
+        from expenses.searches import ensure_ready_made
+        ensure_ready_made()

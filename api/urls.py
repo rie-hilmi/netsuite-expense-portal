@@ -12,6 +12,7 @@ router.register(r"reports/(?P<report_pk>\d+)/lines", views.ExpenseLineViewSet, b
 router.register("integration/sync-logs", views.SyncLogViewSet, basename="synclog")
 router.register("integration/logs", views.IntegrationLogViewSet, basename="integrationlog")
 router.register("delegations", views.DelegationViewSet, basename="delegation")
+router.register("saved-searches", views.SavedSearchViewSet, basename="savedsearch")
 
 urlpatterns = [
     path("auth/token/", views.LoginView.as_view(), name="token"),

@@ -157,7 +157,58 @@ Group members:
 | Reimbursement | ✓ | `RB/{subsidiary}/{yy}{mm}/` | | 4 | Every month; per subsidiary |
 | Settlement | ✓ | `ST/{subsidiary}/{yy}/` | `/{department}` | 4 | Every year; per subsidiary, department |
 
-The numbers below are the ones you get on a **fresh** demo database. If you ran other tests first, the counter is higher, e.g. `…/0003`.
+The demo's sample reports (section 1.8) already use some numbers, and every test you run uses more, so expected numbers are given as the **form** of the number (e.g. `RB/PC/2612/nnnn`): check the prefix and suffix, and that numbers go up by one.
+
+### 1.8 Employees, sample transactions and saved searches
+**Employees (Demo Company):** 24 people (25 employee records, since Sam has one in each subsidiary). All have the password `demo1234`.
+
+| Person (login) | Subsidiary · Department · Location | Supervisor |
+|---|---|---|
+| Alex Manager (`manager@`) | Parent · Finance · Headquarters | – |
+| Carla Wijaya, CFO (`cfo@`) | Parent · Finance · Headquarters | – |
+| Tara Halim (`treasury@`), Indah Sari (`indah@`), Joko Susilo (`joko@`) | Parent · Finance | Carla |
+| Dewi Santoso, Sales Director (`sales.director@`) | Parent · Sales | Alex |
+| Sam Employee (`employee@`) | Parent · Sales **and** Indonesia · Sales · Jakarta Office | Alex |
+| Rina Staff (`staff@`) | Parent · Sales | Sam |
+| Andi Wijaya (`andi@`) → Putri Lestari (`putri@`) | Parent · Sales East | Dewi → Andi |
+| Bayu Saputra (`bayu@`) → Citra Dewanti (`citra@`) | Parent · Sales West | Dewi → Bayu |
+| Eka Pratama, Engineering Lead (`eng.lead@`) | Parent · Engineering | Alex |
+| Eko Engineer (`engineer@`), Fajar Nugroho (`fajar@`), Gita Permata (`gita@`) | Parent · Engineering | Alex / Eka / Eka |
+| Hendra Kusuma (`hendra@`) | Parent · Engineering | Fajar |
+| Oscar Pranata (**no portal login**) → Rudi Hartanto (`rudi@`) | Parent · Engineering | Eka → Oscar (Rudi's approvals **escalate** past Oscar to Eka) |
+| Budi Hartono, Country Manager (`country.manager@`) | Indonesia · Sales · Jakarta Office | Alex |
+| Kartika Ayu (`kartika@`) → Nanda Pratiwi (`nanda@`, Jakarta Warehouse) | Indonesia · Sales | Budi → Kartika |
+| Lukman Hakim (`lukman@`, Jakarta Warehouse), Maya Anggraini (`maya@`) | Indonesia · Engineering / Finance | Budi |
+
+Logins are `<name>@example.com`.
+
+**Expense delegates:**
+- Fiona enters for Alex.
+- Putri enters for Andi.
+- Gita enters for Oscar; all of Oscar's reports are entered by her.
+- Indah enters for Carla.
+
+**Sample transactions:** `load_demo_data` gives **every employee record 10 Reimbursements, 10 Petty Cash reports and 10 Cash Advances**, plus their settlements. That is about 850 reports, all with purposes starting **[Demo]**. They go through the real workflow, so approval chains, history, document numbers and policy warnings are genuine. Each employee's ten cover:
+
+| Reimbursement / Petty Cash | Cash Advance |
+|---|---|
+| Draft, ready to submit | Draft (planned trip, future expense dates) |
+| Draft that **cannot be submitted**: missing receipt, over a blocking limit, dated next week, or in the closed Oct 2026 period | Returned by the approver |
+| **Returned** by the approver, with a reason | Pending approval |
+| Pending at the first step | Approved, not paid yet |
+| Pending at a later step (where the chain has several) | Paid, open, in the aging buckets (0–30 / 31–60 / 61–90 / over 90 days) |
+| Approved and posted to NetSuite (`EXP5xxxx`) | Paid, open (another bucket) |
+| Approved, **posting failed** (3 attempts, an error) | Paid, settlement **draft** |
+| **Paid** | Paid, settlement **pending** (money to return) |
+| A NetSuite event: **deleted in NetSuite**, **payment reversed**, or waiting to be posted | Settled, **money returned** (return date and proof) |
+| Special: **entered by an expense delegate**, **approved by an out-of-office delegate**, **foreign currency** (some with an exchange-rate warning), possible **duplicates** | Settled with **extra money due** (paid), or settled with **nothing spent** (nothing posted) |
+
+Notes:
+- E-mails are not sent for the samples.
+- NetSuite numbers `EXP5xxxx` are set directly, without calling the simulated NetSuite.
+- To load the demo without samples: `python manage.py load_demo_data --samples 0`. For a smaller set: `--samples 5` (the first 5 employee records).
+
+Every account has four **ready-made saved searches**: *Pending approval by approver*, *Spending by department this month*, *Failed NetSuite postings* and *Cash Advance Aging*.
 
 ---
 
@@ -289,7 +340,7 @@ The numbers below are the ones you get on a **fresh** demo database. If you ran 
 | 2 | Purpose `Client visit Surabaya`; Date = today; Cost center **Sales East** | – |
 | 3 | Line 1: today, **Meals**, USD, 45.00, memo `Lunch with client`, attach `receipt.jpg`, Attendees 3 | Exchange rate **1** (USD is the subsidiary currency); amount in base currency 45.00 |
 | 4 | Click **Add**, then line 2: **Ground Transport**, USD 18.50, attach `receipt.pdf` | Total 63.50 USD |
-| 5 | Click **Save draft** | Saved as **Draft**. Number **RB/PC/2612/0001** (or the next free number) |
+| 5 | Click **Save draft** | Saved as **Draft**. Number in the form **RB/PC/2612/nnnn** (the next free number) |
 | 6 | Open My reports | The report is listed with its number, Draft status and total 63.50 USD |
 
 **Result:** ☐ Pass ☐ Fail · Notes:
@@ -322,7 +373,7 @@ The numbers below are the ones you get on a **fresh** demo database. If you ran 
 | 1 | New report | Subsidiary Indonesia Operations, Department Sales, Class Services, Location **Jakarta Office**, read-only |
 | 2 | Line: Meals, **USD** 10 | Rate **15,820**; base amount 158,200 IDR |
 | 3 | Line: Meals, IDR 250,000 | Rate 1 |
-| 4 | Cost center Head Office, receipts, **Save draft** | Number **RB/ID/2612/0001** (subsidiary prefix ID) |
+| 4 | Cost center Head Office, receipts, **Save draft** | Number in the form **RB/ID/2612/nnnn** (subsidiary prefix ID) |
 
 **Result:** ☐ Pass ☐ Fail · Notes:
 
@@ -640,7 +691,7 @@ The report page shows the approval chain: each step's approver, status and who a
 | # | Step | Expected result |
 |---|---|---|
 | 1 | New report, type **Cash Advance**; lines for next week: Airfare USD 600, Lodging USD 350, **no receipts** | – |
-| 2 | Submit | Submitted (future dates and missing receipts allowed for a Cash Advance). Number **CA/PC/26/0001**. Chain: Alex → Sales Leadership (Dewi) → Treasury |
+| 2 | Submit | Submitted (future dates and missing receipts allowed for a Cash Advance). Number in the form **CA/PC/26/nnnn** (the next free number). Chain: Alex → Sales Leadership (Dewi) → Treasury |
 | 3 | Alex, Dewi, then `treasury@example.com` approve | **Approved**, posted to NetSuite |
 
 **Result:** ☐ Pass ☐ Fail · Notes:
@@ -657,12 +708,12 @@ The report page shows the approval chain: each step's approver, status and who a
 | # | Step | Expected result |
 |---|---|---|
 | 1 | As Sam open the paid Cash Advance | Status **Paid**; button **Create Settlement** |
-| 2 | Click **Create Settlement** | A settlement draft with exactly the advance's lines (Airfare 600, Lodging 350). Number **ST/PC/26/0001/SLS** |
+| 2 | Click **Create Settlement** | A settlement draft with exactly the advance's lines (Airfare 600, Lodging 350). Number in the form **ST/PC/26/nnnn/SLS** (Sam's department prefix at the end) |
 | 3 | Try to add or remove a line | Not possible: only actual amounts and receipts can change |
 | 4 | Actual amounts: Airfare 600 (receipt), Lodging **0** | Advance 950, actual 600: **350 to return** |
 | 5 | Submit without a return date or proof | Submitted with a **warning** that the return payment date and transfer proof are missing |
 | 6 | Chain | Rule *Cash Advance settlements*: Alex → Treasury |
-| 7 | Open the Cash Advance again | **Create Settlement** is gone; a link **Settlement ST/PC/26/0001/SLS** shows instead (one settlement per advance) |
+| 7 | Open the Cash Advance again | **Create Settlement** is gone; a link **Settlement ST/PC/26/…/SLS** shows instead (one settlement per advance) |
 
 **Result:** ☐ Pass ☐ Fail · Notes:
 
@@ -715,8 +766,9 @@ The report page shows the approval chain: each step's approver, status and who a
 #### VIS-01 · Default: own and employee's subordinates
 | # | Step | Expected result |
 |---|---|---|
-| 1 | As Alex (Employee role) → **Team reports** | Reports of Sam, Rina (Sam's subordinate) and Eko. No drafts |
+| 1 | As Alex (Employee role) → **Team reports** | Reports of everyone below him: Sam and Rina, Eko, Dewi's Sales East/West teams, Eka's engineers (incl. Rudi under Oscar), Budi's Indonesian team. **Not** Carla's Finance team (not below Alex). No drafts |
 | 2 | As Sam → Team reports | Rina's only |
+| 2a | As Dewi (`sales.director@`) → Team reports | Andi, Putri, Bayu and Citra |
 | 3 | As Rina | No Team reports menu item (nobody below her) |
 | 4 | As Rina, open Sam's report by URL | **404** |
 
@@ -787,7 +839,7 @@ The report page shows the approval chain: each step's approver, status and who a
 **Login:** `employee@example.com` (Parent Company)
 | # | Step | Expected result |
 |---|---|---|
-| 1 | New reimbursement dated **30 Nov 2026**, save draft | `RB/PC/2611/0001` (or the next free November number) |
+| 1 | New reimbursement dated **30 Nov 2026**, save draft | `RB/PC/2611/nnnn` (the next free November number) |
 | 2 | New reimbursement dated **1 Dec 2026** | `RB/PC/2612/…` (December has its own counter) |
 | 3 | New reimbursement on **Indonesia Operations** | `RB/ID/2612/…` (separate counter per subsidiary) |
 
@@ -815,7 +867,7 @@ The report page shows the approval chain: each step's approver, status and who a
 | # | Step | Expected result |
 |---|---|---|
 | 1 | My reports → Transaction number `RB/PC` → Search | Only reports whose number contains `RB/PC` |
-| 2 | Search `ER-00001` or the NetSuite number `EXP1000` | The matching report |
+| 2 | Search the number of a report you created, or its NetSuite number (e.g. `EXP1000`) | The matching report |
 
 **Result:** ☐ Pass ☐ Fail · Notes:
 
@@ -1009,6 +1061,88 @@ The report page shows the approval chain: each step's approver, status and who a
 
 ---
 
+## 15a. Saved searches (SS)
+
+#### SS-01 · Ready-made searches
+**Login:** `finance@example.com`
+| # | Step | Expected result |
+|---|---|---|
+| 1 | Menu **Searches → Saved searches** | Four searches marked *Ready-made*, audience *Everyone in the account*, owner *System* |
+| 2 | Open **Cash Advance Aging** | Criteria chips: Type kind any of Cash Advance · Settlement is false · Status any of Paid · Settlement status none of Approved, Paid. About 100 open advances (two per employee record plus those with a settlement draft or pending), sorted by **Days outstanding**, highest first. The **Aging** column shows all four buckets; *Settlement status* is empty, Draft or Pending Approval, never Approved or Paid |
+| 3 | Click a number | Opens that Cash Advance; it is Paid and has no approved settlement |
+| 4 | Edit → Results: set Employee **Group**, Aging **Group**, Number **Count**, Total **Sum**, clear the others; **Save as** (or Save & run on a copy) | One row per employee and bucket, with counts, sums and a **Total** row |
+| 5 | Open **Pending approval by approver** | One row per approver (e.g. Alex Manager, Carla Wijaya (CFO), Dewi Santoso, Eka Pratama, Finance) with number of reports, total and oldest submission date, and a **Total** row |
+| 6 | Open **Failed NetSuite postings** | About 50 reports, each with 3 attempts and "Token request failed (401)…" |
+| 7 | Open **Spending by department this month** | Approved and paid reports dated this month, grouped by department and currency, with a total |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### SS-02 · Results follow what the person may see
+| # | Step | Expected result |
+|---|---|---|
+| 1 | As `employee@example.com` (Sam, Parent Company) open **Cash Advance Aging** | Only his own open advances (both subsidiaries) and Rina's |
+| 2 | As `engineer@example.com` (Eko) | Only Eko's own open advances |
+| 3 | As Eko, open **Edit** on the search by URL (`/searches/<id>/edit/`) | 403 (only people with permission to change saved searches) |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### SS-03 · Build a search: criteria, columns, sort
+**Login:** `finance@example.com`
+| # | Step | Expected result |
+|---|---|---|
+| 1 | Saved searches → **New saved search**; Name `Meals over 50`; Search type **Expense report line** | – |
+| 2 | Criteria: *Category* **any of** Meals; *Amount* **>** 50; *Date* (Report) **is in** *the last 90 days* | Each condition offers only what fits the field (lists get a multi-select, dates get periods) |
+| 3 | Results: Number, Employee, Expense date, Category, Amount; Sort by **Amount**, Descending | – |
+| 4 | Type a field with an invalid value (e.g. *Amount* > `abc`) and **Save & run** | Not saved: "…abc is not a number." Your rows are kept |
+| 5 | Correct it, **Save & run** | Results show only Meals lines over 50, largest first; clicking a row opens its report |
+| 6 | **Export CSV** | A CSV file with the same columns and every row (all pages); amounts unformatted |
+| 7 | On the results page, **Save as** | A new search pre-filled as "Meals over 50 (copy)" |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### SS-04 · Summary search
+| # | Step | Expected result |
+|---|---|---|
+| 1 | New search, type Expense report, criteria *Status* any of Approved, Paid | – |
+| 2 | Results: Employee **Group**, Currency **Group**, Number **Count**, Total **Sum**, Date **Max** | – |
+| 3 | Set one column's summary back to "–" and save | Refused: "In a summary search every result column needs a summary type…" |
+| 4 | Restore it, **Save & run** | One row per employee and currency with count, sum and latest date; a **Total** row with the counts and sums |
+| 5 | Set *Purpose* with **Sum** | Refused: "Sum needs a number field." |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### SS-05 · Segments including children, empty values and custom fields
+| # | Step | Expected result |
+|---|---|---|
+| 1 | Criteria *Department* **any of, including children** Sales | Reports of Sales, Sales East and Sales West |
+| 2 | *Department* **none of** Sales | Includes reports with **no** department (like NetSuite) |
+| 3 | Criteria *Cost center* (custom field) any of **Head Office** | Only reports with that cost center; the column shows the option name |
+| 4 | Criteria *Days since paid* **>** 60 | Only reports paid more than 60 days ago |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### SS-06 · Audience, menu and permissions
+| # | Step | Expected result |
+|---|---|---|
+| 1 | As Fiona, edit *Meals over 50*: Audience **Selected roles** without a role | Refused: "Choose at least one role." |
+| 2 | Audience **Everyone in the account**, tick **Show in the menu**, save | The search appears under **Searches** in the left menu, for Fiona and every user |
+| 3 | As Sam, open it from the menu | Runs; only reports Sam may see |
+| 4 | As admin, give the **Employee**-only user Eko a role with *Add* on Saved searches (Roles → Lists tab → Saved searches) | – |
+| 5 | As Eko create a search | Audience offers only **Only me**; no *Show in the menu*. Fiona does not see Eko's private search |
+| 6 | As Fiona delete *Meals over 50* | Removed from the list and the menu |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+#### SS-07 · API
+| # | Step | Expected result |
+|---|---|---|
+| 1 | `GET /api/v1/saved-searches/` with Fiona's token | The searches she may run |
+| 2 | `GET /api/v1/saved-searches/<id>/results/?page=1` | `columns`, `rows` (with `report_id`), `total` (summaries), `count`, `page`, `pages` |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+---
+
 ## 16. Search (SR)
 
 #### SR-01 · Number and date range
@@ -1106,6 +1240,7 @@ Each e-mail has a plain-text and an HTML part; the link opens the report.
 | Delegates and visibility (DEL, VIS) | 7 | | | | |
 | Document numbering and segments (DN, SEG) | 12 | | | | |
 | Setup (SET) | 6 | | | | |
+| Saved searches (SS) | 7 | | | | |
 | NetSuite integration (NS) | 7 | | | | |
 | Search, API, e-mail, security (SR, API, MAIL, SEC) | 6 groups | | | | |
 

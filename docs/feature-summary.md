@@ -1,6 +1,6 @@
 # NetSuite Expense Portal: feature summary
 
-**Repository:** `rie-hilmi/netsuite-expense-portal`, branch **`main`**. Everything below is on `main`; CI passes; 304 automated tests.
+**Repository:** `rie-hilmi/netsuite-expense-portal`, branch **`main`**. Everything below is on `main`; CI passes; 321 automated tests.
 
 **Stack:** Django 5.2 LTS, Django REST Framework (JWT), django-q2 background jobs, Tailwind CSS v4, PostgreSQL (SQLite locally), Docker.
 
@@ -82,6 +82,14 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
   - **Optional:** *Send the document number to NetSuite* (on the NetSuite connection, off by default) posts it as the Transaction Number (`tranId`). NetSuite must have *Allow Override* on Expense Report auto-numbering.
 - **Search** by transaction number (document number, portal `ER-…` or NetSuite number) and date range, on all lists and in the API.
 
+- **Saved searches** (Searches → Saved searches), like NetSuite's:
+  - search type *Expense report* or *Expense report line*;
+  - criteria rows (all must match) with conditions per field type, relative dates, *any of, including children* for segments, *none of* matching empty values;
+  - result columns with custom labels and summary types (group / count / sum / min / max / average, with a total row), and sorting;
+  - audience: only me, selected roles or everyone, plus *Show in the menu*;
+  - results never exceed what the person running it may see; CSV export; *Save as*; API.
+  - Ready-made in every account: *Pending approval by approver*, *Spending by department this month*, *Failed NetSuite postings*, **Cash Advance Aging** (days since payment, buckets 0–30 / 31–60 / 61–90 / over 90).
+
 ## 3. Checks before submitting (expense policy)
 - **Errors (block submitting):**
   - missing receipt where the category requires one;
@@ -141,6 +149,7 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
 
 ## 8. Operations
 - Docker (web, worker and release roles); background jobs and schedules run per account.
+- Demo data: 24 employees and about 850 sample reports covering every state and scenario (marked [Demo]; `load_demo_data --samples 0` skips them).
 - Commands: `create_account`, `sync_netsuite_reference --account`, `push_expense_reports`, `load_demo_data`.
 - CI (GitHub Actions):
   - tests on PostgreSQL;
@@ -174,6 +183,7 @@ Every demo password is `demo1234`.
 | Login | What it shows |
 |---|---|
 | `admin@example.com` | administrator of both demo accounts |
+| `andi@`, `putri@`, `bayu@`, `citra@`, `fajar@`, `gita@`, `hendra@`, `indah@`, `joko@`, `rudi@`, `kartika@`, `lukman@`, `maya@`, `nanda@example.com` | more employees (see `docs/test-script.md` 1.8) |
 | `manager@example.com` | employee in one account, Finance in the other |
 | `finance@example.com` | Finance role (restriction None); expense delegate of Alex Manager |
 | `employee@`, `staff@`, `cfo@`, `sales.director@`, `eng.lead@`, `treasury@`, `country.manager@`, `engineer@example.com` | demo hierarchy and approvers |
@@ -216,7 +226,7 @@ git clone https://github.com/rie-hilmi/netsuite-expense-portal.git && cd netsuit
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt
 python manage.py migrate && python manage.py load_demo_data
-python manage.py test --parallel 2          # all ~304 tests must pass
+python manage.py test --parallel 2          # all ~321 tests must pass
 python manage.py runserver                   # http://localhost:8000, admin@example.com / demo1234
 ```
 - Work on `main` unless the user asks for a branch. Commit and push only when the user asks.
@@ -250,6 +260,7 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 | `expenses/visibility.py` | Role restrictions → `others_filter(user)` (Q, or None meaning everything) and `sees_all` |
 | `expenses/routing.py` | Approval rules: `match_rule`, `build_chain`, `approvers_for`, `preview` (rule tester) |
 | `expenses/policy.py` | Pre-submit checks (`check`, `check_many`), category limits with specificity |
+| `expenses/searches.py` + `search_views.py` | Saved searches: field registry per search type (`fields_for`), criteria (`_condition`), `run` (detail in the database, summaries in Python), CSV, audience (`available`, `can_change`), `READY_MADE` definitions |
 | `expenses/numbering.py` | Document numbering: parameter validation, rendering, restart keys, `assign(report)` (called from `ExpenseReport.save`), `next_number` with a locked `DocumentNumberSequence` |
 | `expenses/custom_fields.py` | Custom field definitions → form fields, validation and NetSuite payload values |
 | `expenses/setup.py` + `setup_views.py` | **The generic Setup framework:** a `Section(...)` registry in `SECTIONS` (list columns, form, permissions, search, family) plus forms (`RoleForm` with `PERMISSION_GROUPS`, `CustomFieldForm`, `MemberForm`, `ConnectionForm`…) |
@@ -259,6 +270,7 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 | `netsuite/` | `auth.py` (OAuth 2.0 M2M/TBA), `client.py` (REST, SuiteQL, metadata, **mock data**), `sync.py` (push report, pull reference data), `integration_log.py` |
 | `netsuite_scripts/` | SuiteScript 2.1: receipt RESTlet, expense report and payment User Events, log library; `objects/` SDF XML (custom record and body fields) |
 | `expenses/demo.py` + `load_demo_data` | Demo data for two accounts; keep it working and extend it when you add features |
+| `expenses/demo_samples.py` | The demo's 24 employees and ~850 sample transactions through the real workflow (`generate`); add a scenario there when you add a state. Tests load the demo with `samples=0` (or a small `limit`) because the full set takes ~1.5 minutes |
 
 ## Rules that keep the code correct
 - **Every account-owned model** inherits `TenantOwned` (has `tenant`), or `TenantScoped` with `TENANT_PATH` (e.g. lines through `report__tenant`).
@@ -313,6 +325,7 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
   1. Map it in `netsuite/sync.py` (payload building).
   2. Add it to the README field-mapping table.
   3. Add a test in `netsuite` or `expenses` tests using the mock client.
+- **A field in saved searches:** add a `Field` in `_report_fields` or `_line_fields` (`expenses/searches.py`) with its kind, filter expression and choices; criteria, columns, CSV and the API pick it up. New ready-made searches go in `READY_MADE` plus a data migration for existing accounts.
 - **A new restriction or visibility case:** extend `visibility.py` and `expenses/test_restrictions.py`.
 
 ## Known gaps / things to verify against a real NetSuite account

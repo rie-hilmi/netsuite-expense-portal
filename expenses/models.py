@@ -1033,3 +1033,53 @@ class DocumentNumberSequence(TenantOwned):
     class Meta:
         default_permissions = ()
         constraints = [models.UniqueConstraint(fields=["tenant", "key"], name="unique_document_sequence")]
+
+
+# ---------------------------------------------------------------------------
+# Saved searches (like NetSuite's: criteria, results, summary, audience)
+# ---------------------------------------------------------------------------
+class SavedSearch(TenantOwned):
+    """A search definition; the engine is expenses/searches.py."""
+
+    class SearchType(models.TextChoices):
+        REPORT = "report", "Expense report"
+        LINE = "line", "Expense report line"
+
+    class Audience(models.TextChoices):
+        PRIVATE = "private", "Only me"
+        ROLES = "roles", "Selected roles"
+        EVERYONE = "everyone", "Everyone in the account"
+
+    name = models.CharField(max_length=120)
+    search_type = models.CharField("search type", max_length=10, choices=SearchType.choices,
+                                   default=SearchType.REPORT)
+    description = models.CharField(max_length=255, blank=True)
+    criteria = models.JSONField(default=list, blank=True, help_text="[{field, op, value}], all must match.")
+    columns = models.JSONField(default=list, blank=True, help_text="[{field, label, summary}] in order.")
+    sort = models.JSONField(default=list, blank=True, help_text="[{field, desc}]")
+    audience = models.CharField(max_length=10, choices=Audience.choices, default=Audience.PRIVATE)
+    roles = models.ManyToManyField("tenants.TenantRole", blank=True, related_name="+",
+                                   help_text="Who may run it when the audience is 'Selected roles'.")
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                              related_name="+")
+    show_in_menu = models.BooleanField(
+        default=False, help_text="List it in the left menu under Searches for everyone who may run it.")
+    ready_made_key = models.SlugField(max_length=40, blank=True, editable=False,
+                                      help_text="Set on the searches every account starts with.")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    history = audit_trail(excluded_fields=["updated_at"])
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "saved search"
+        verbose_name_plural = "saved searches"
+        constraints = [models.UniqueConstraint(fields=["tenant", "name"], name="unique_saved_search_name")]
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def is_summary(self) -> bool:
+        return any(c.get("summary") for c in self.columns)

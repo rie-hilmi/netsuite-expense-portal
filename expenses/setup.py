@@ -407,7 +407,8 @@ PERMISSION_GROUPS = [
         "employee": "Employees", "expensecategory": "Expense categories",
         "expensetransactiontype": "Expense transaction types", "subsidiary": "Subsidiaries",
         "department": "Departments", "nsclass": "Classes", "location": "Locations", "currency": "Currencies",
-        "currencyrate": "Exchange rates", "accountingperiod": "Accounting periods"}),
+        "currencyrate": "Exchange rates", "accountingperiod": "Accounting periods",
+        "savedsearch": "Saved searches"}),
     ("setup", "Setup", {
         "approvalrule": "Approval rules", "approvalgroup": "Approval groups", "categorylimit": "Category limits",
         "customfield": "Custom fields", "documentnumbering": "Document numbering",
@@ -1011,6 +1012,18 @@ def menu(request, approval_count=0, has_team=False):
                           url_name == "integration"))
 
     groups = [{"label": "Expense", "items": expense}]
+    from .searches import available
+    from .models import SavedSearch
+
+    pinned = list(available(user).filter(show_in_menu=True).order_by("name").values_list("pk", "name"))
+    if pinned or user.has_perm("expenses.add_savedsearch") or SavedSearch.objects.exists():
+        current_search = match.kwargs.get("pk") if match and url_name.startswith("search_") else None
+        found = [item("Saved searches", reverse("expenses:search_list"), "search",
+                      url_name in ("search_list", "search_add") or (url_name.startswith("search_")
+                                                                     and current_search not in {p for p, _ in pinned}))]
+        found += [item(name, reverse("expenses:search_run", args=[pk]), "table", current_search == pk)
+                  for pk, name in pinned]
+        groups.append({"label": "Searches", "items": found})
     if setup:
         groups.append({"label": "Setup", "items": setup})
     return groups

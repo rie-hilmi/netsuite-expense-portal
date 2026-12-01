@@ -9,12 +9,17 @@ from tenants.models import Tenant, TenantRole
 
 PASSWORD = "demo1234"
 
-FINANCE_MODELS = ["approvalrule", "approvalrulestep", "approvalgroup", "categorylimit"]
+FINANCE_MODELS = ["approvalrule", "approvalrulestep", "approvalgroup", "categorylimit", "savedsearch"]
 
 
 class Command(BaseCommand):
     help = ("Create two demo accounts (simulated NetSuite) with users, roles, approval rules and limits. "
             "For local development only. Password for every demo login: demo1234.")
+
+    def add_arguments(self, parser):
+        parser.add_argument("--samples", type=int, default=None, metavar="N",
+                            help="Sample transactions for the first N employee records only (0: none). "
+                                 "Default: every employee.")
 
     def handle(self, *args, **options):
         from expenses import demo
@@ -43,6 +48,10 @@ class Command(BaseCommand):
             demo.load(stdout=self.stdout)
             _demo_limits()
             _demo_custom_fields()
+            from expenses import demo_samples
+            demo_samples.ensure_employees()          # 24 people in a hierarchy across both subsidiaries
+            if options["samples"] != 0:
+                demo_samples.generate(stdout=self.stdout, limit=options["samples"])
             # Expense delegate: Fiona (Finance) can enter expense reports for Alex Manager
             from expenses.models import Employee
             for emp in Employee.objects.filter(email__iexact="manager@example.com"):

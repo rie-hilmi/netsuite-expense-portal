@@ -474,3 +474,49 @@ class RefreshReferenceDataView(APIView):
             return Response({"counts": pull_reference_data()})
         except NetSuiteError as exc:
             return Response({"detail": f"Refresh failed: {exc}"}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+@extend_schema_view(
+    list=extend_schema(tags=["saved searches"], summary="Saved searches you may run"),
+    retrieve=extend_schema(tags=["saved searches"], summary="One saved search"),
+)
+class SavedSearchViewSet(viewsets.ReadOnlyModelViewSet):
+    from expenses.models import SavedSearch
+
+    queryset = SavedSearch.objects.all()      # for the schema; get_queryset limits it to what you may run
+    serializer_class = s.SavedSearchSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        from expenses import searches
+
+        return searches.available(self.request.user)
+
+    @extend_schema(tags=["saved searches"], summary="Run a saved search",
+                   parameters=[OpenApiParameter("page", int, description="Page of 50 rows (plain searches)")],
+                   responses=s.SearchResultSerializer)
+    @action(detail=True, methods=["get"])
+    def results(self, request, pk=None):
+        import datetime
+        from decimal import Decimal
+
+        from expenses import searches
+
+        search = self.get_object()
+        result = searches.run(search, request.user, page=request.query_params.get("page") or 1)
+
+        def plain(v):
+            if isinstance(v, Decimal):
+                return str(v)
+            if isinstance(v, (datetime.date, datetime.datetime)):
+                return v.isoformat()
+            return v
+
+        page = result.page
+        return Response({
+            "columns": [{"key": c.key, "label": c.label, "kind": c.kind, "summary": c.summary} for c in result.columns],
+            "rows": [{"report_id": r["pk"], "values": [plain(v) for v in r["values"]]} for r in result.rows],
+            "total": [plain(v) for v in result.total] if result.total else None,
+            "count": result.count, "page": page.number if page else 1,
+            "pages": page.paginator.num_pages if page else 1, "truncated": result.truncated,
+        })

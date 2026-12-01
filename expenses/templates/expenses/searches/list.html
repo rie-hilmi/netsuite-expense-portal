@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Saved searches · Expense Portal{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <div class="eyebrow">Searches{% if tenant %} · {{ tenant.name }}{% endif %}</div>
+    <h1 class="page-title">Saved searches</h1>
+    <p class="page-lead">Searches you can run. Results only ever include the reports you may see.</p>
+  </div>
+  {% if can_add %}<a href="{% url 'expenses:search_add' %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> New saved search</a>{% endif %}
+</div>
+<div class="card overflow-x-auto">
+  <table class="table table-hover">
+    <thead><tr><th>Name</th><th>Search type</th><th>Description</th><th>Audience</th><th>Owner</th><th>In menu</th><th class="w-24"></th></tr></thead>
+    <tbody>
+    {% for s in items %}
+      <tr>
+        <td><a class="font-medium" href="{% url 'expenses:search_run' s.pk %}">{{ s.name }}</a>{% if s.ready_made_key %} <span class="badge badge-draft" title="Every account starts with this search">Ready-made</span>{% endif %}</td>
+        <td>{{ s.get_search_type_display }}{% if s.is_summary %} <span class="text-xs text-slate-500">(summary)</span>{% endif %}</td>
+        <td class="text-slate-500">{{ s.description }}</td>
+        <td>{{ s.get_audience_display }}{% if s.audience == "roles" %}: {{ s.roles.all|join:", " }}{% endif %}</td>
+        <td class="text-slate-500">{% if s.owner %}{{ s.owner.get_full_name|default:s.owner.email }}{% else %}System{% endif %}</td>
+        <td>{% if s.show_in_menu %}✓{% endif %}</td>
+        <td class="text-right whitespace-nowrap">{% if s.can_change %}<a href="{% url 'expenses:search_edit' s.pk %}" class="btn btn-secondary btn-sm">Edit</a>{% endif %}</td>
+      </tr>
+    {% empty %}
+      <tr><td colspan="7" class="py-10 text-center text-slate-500">No saved searches yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

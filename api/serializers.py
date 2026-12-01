@@ -626,3 +626,38 @@ class CustomFieldDefinitionSerializer(serializers.Serializer):
     transaction_types = serializers.ListField(child=serializers.IntegerField(),
                                               help_text="Only for these transaction types; empty = all.")
     options = CustomFieldOptionSerializer(many=True)
+
+
+# --- Saved searches ---------------------------------------------------------------
+class SavedSearchSerializer(serializers.ModelSerializer):
+    is_summary = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        from expenses.models import SavedSearch
+
+        model = SavedSearch
+        fields = ["id", "name", "search_type", "description", "audience", "is_summary", "show_in_menu"]
+        read_only_fields = fields
+
+
+class SearchColumnSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    label = serializers.CharField()
+    kind = serializers.CharField(help_text="text, number, money, date, days, list, tree, bool or computed")
+    summary = serializers.CharField(help_text="'' for a plain column, or group / count / sum / min / max / avg")
+
+
+class SearchRowSerializer(serializers.Serializer):
+    report_id = serializers.IntegerField(allow_null=True, help_text="The report to open (null in summaries)")
+    values = serializers.ListField(child=serializers.JSONField(), help_text="One value per column")
+
+
+class SearchResultSerializer(serializers.Serializer):
+    columns = SearchColumnSerializer(many=True)
+    rows = SearchRowSerializer(many=True)
+    total = serializers.ListField(child=serializers.JSONField(), allow_null=True,
+                                  help_text="Summary searches: the total row")
+    count = serializers.IntegerField(help_text="Rows (or groups) in all pages")
+    page = serializers.IntegerField()
+    pages = serializers.IntegerField()
+    truncated = serializers.BooleanField(help_text="Summary limited to the first 20,000 records")

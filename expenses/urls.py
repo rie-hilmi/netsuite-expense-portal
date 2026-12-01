@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import setup_views, views
+from . import search_views, setup_views, views
 
 app_name = "expenses"
 
@@ -24,6 +24,12 @@ urlpatterns = [
     path("integration/", views.integration, name="integration"),
     path("receipts/<int:line_id>/", views.receipt_download, name="receipt_download"),
     path("exchange-rate/", views.exchange_rate, name="exchange_rate"),
+    path("searches/", search_views.search_list, name="search_list"),
+    path("searches/new/", search_views.search_edit, name="search_add"),
+    path("searches/<int:pk>/", search_views.search_run, name="search_run"),
+    path("searches/<int:pk>/edit/", search_views.search_edit, name="search_edit"),
+    path("searches/<int:pk>/delete/", search_views.search_delete, name="search_delete"),
+    path("searches/<int:pk>/csv/", search_views.search_csv, name="search_csv"),
     path("setup/netsuite-connection/", setup_views.netsuite_connection, name="netsuite_connection"),
     path("setup/<slug:key>/", setup_views.setup_list, name="setup_list"),
     path("setup/<slug:key>/new/", setup_views.setup_edit, name="setup_add"),

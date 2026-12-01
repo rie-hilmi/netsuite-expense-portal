@@ -186,3 +186,4 @@ def load(stdout=None):
         DocumentNumbering.objects.filter(document_type=doc_type, enabled=False).update(
             enabled=True, prefix=prefix, suffix=suffix, min_digits=digits)
     say("  document numbering: " + ", ".join(p + "…" + s for _, p, s, _ in DOCUMENT_NUMBERING))
+
