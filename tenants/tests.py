@@ -286,7 +286,16 @@ class ConnectionPageTests(TenantTestCase):
         self.client.force_login(self.admin)
         self.url = reverse("expenses:netsuite_connection")
 
-    PEM = "-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----\n"
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        cls.PEM = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                    serialization.NoEncryption()).decode()
+        cls.KEY_BODY = cls.PEM.splitlines()[1]          # a line of the secret that must never show up
 
     def test_secrets_encrypted_and_write_only(self):
         resp = self.client.post(self.url, {
@@ -298,11 +307,11 @@ class ConnectionPageTests(TenantTestCase):
             cursor.execute("SELECT private_key FROM tenants_netsuiteconnection WHERE tenant_id = %s", [self.tenant.pk])
             raw = cursor.fetchone()[0]
         self.assertTrue(raw.startswith("enc:"))
-        self.assertNotIn("MIIabc", raw)
+        self.assertNotIn(self.KEY_BODY, raw)
         conn = NetSuiteConnection.objects.get(tenant=self.tenant)
         self.assertEqual(conn.private_key, self.PEM)
         page = self.client.get(self.url).content.decode()
-        self.assertNotIn("MIIabc", page)                         # never shown again
+        self.assertNotIn(self.KEY_BODY, page)                         # never shown again
         # saving without re-entering the key keeps it
         self.client.post(self.url, {
             "action": "save", "auth_mode": "oauth2", "account_id": "1234567_SB1", "client_id": "cid2",

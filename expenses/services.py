@@ -70,11 +70,11 @@ def approval_recipients(report: ExpenseReport, chart=None):
     if has_chain(report):
         return routing.recipients(report, chart)
     excluded = {chart.author_of(report.employee_id), report.entered_by_id}
-    approver_id, _ = chart.responsible_approver(report.employee_id)
-    if approver_id is None:
-        return [chart.users[i] for i in chart.finance_ids if i not in excluded]
-    delegates = [d for d in chart.delegates.get(approver_id, []) if chart.user_active(d) and d not in excluded]
-    return [chart.users[i] for i in (approver_id, *delegates)]
+    fallback = routing.default_approvers(report, chart)
+    ids = list(fallback.ids)
+    if fallback.kind == "supervisor":
+        ids += [d for d in chart.delegates.get(ids[0], []) if chart.user_active(d) and d not in excluded]
+    return [chart.users[i] for i in dict.fromkeys(ids) if i in chart.users]
 
 
 def approval_role(user, report: ExpenseReport, chart=None) -> str:
@@ -86,13 +86,17 @@ def approval_role(user, report: ExpenseReport, chart=None) -> str:
         return ""  # nobody approves their own report, nor one they entered for someone else
     if has_chain(report):
         return routing.role(user, report, chart)
-    approver_id, escalated = chart.responsible_approver(report.employee_id)
-    if approver_id == user.pk:
-        return "Escalated: supervisor unavailable" if escalated else "Direct supervisor"
-    if approver_id is not None and user.pk in chart.delegates.get(approver_id, []):
-        return f"Delegated by {chart.name(chart.users.get(approver_id))}"
-    if approver_id is None and user.pk in chart.finance_ids:
-        return "Finance: no supervisor available"
+    fallback = routing.default_approvers(report, chart)
+    if fallback.kind == "supervisor":
+        approver_id = fallback.ids[0]
+        if approver_id == user.pk:
+            return "Escalated: supervisor unavailable" if fallback.escalated else "Direct supervisor"
+        if user.pk in chart.delegates.get(approver_id, []):
+            return f"Delegated by {chart.name(chart.users.get(approver_id))}"
+        return ""
+    if user.pk in fallback.ids:
+        return ("Finance: no supervisor available" if fallback.kind == "finance"
+                else "Account administrator: nobody else can approve")
     return ""
 
 
@@ -110,13 +114,14 @@ def pending_with(report: ExpenseReport, chart=None) -> list[str]:
         if step is None:
             return []
         who = routing.approvers_for(step, report, chart)
+        if who.last_resort:
+            return [chart.name(chart.users[u]) for u in who.primary if u in chart.users]
         if who.finance_fallback or step.approver_type == "finance":
             return ["Finance"]
         if step.approver_type == "group":
             return [str(step.group)]
         return [chart.name(u) for u in routing.recipients(report, chart)]
-    approver_id, _ = chart.responsible_approver(report.employee_id)
-    if approver_id is None:
+    if routing.default_approvers(report, chart).kind == "finance":
         return ["Finance"]
     return [chart.name(u) for u in approval_recipients(report, chart)]
 
@@ -127,8 +132,9 @@ def reports_awaiting(user):
     if not user.is_authenticated:
         return qs.none()
     chart = get_chart()
-    if user.pk in chart.finance_ids:
-        # Finance approves Finance steps and fallbacks, which can be anywhere in the organisation.
+    if user.pk in chart.finance_ids or user.pk in chart.admin_ids:
+        # Finance approves Finance steps and fallbacks, which can be anywhere in the organisation
+        # (and administrators approve when nobody else can).
         candidates = qs.only("pk", "employee_id", "entered_by_id").prefetch_related("approval_steps__group")
         return qs.filter(pk__in=[r.pk for r in candidates if can_approve(user, r, chart)])
     # Only reports below the user, or below someone who delegated to them, can qualify.
@@ -324,9 +330,13 @@ def approve(report: ExpenseReport, user):
             return
     report.status = S.APPROVED
     report.sync_status = ExpenseReport.SyncStatus.NOT_SENT
-    approver, _ = responsible_approver(report)
     report.approved_by = user
-    report.approved_on_behalf_of = approver if approval_role(user, report).startswith("Delegated") else None
+    report.approved_on_behalf_of = None
+    if step is not None:                       # rule-based chain: the last step records it
+        report.approved_on_behalf_of = step.acted_on_behalf_of
+    elif approval_role(user, report).startswith("Delegated"):
+        fallback = routing.default_approvers(report, get_chart())
+        report.approved_on_behalf_of = get_chart().users.get(fallback.ids[0]) if fallback.ids else None
     report.approved_at = timezone.now()
     report._change_reason = "Approved" + (" on behalf of " + display_name(report.approved_on_behalf_of)
                                           if report.approved_on_behalf_of else "")
@@ -543,8 +553,8 @@ def approval_chain(report, chart=None):
         who = ""
         if step.status == step.StepStatus.PENDING:
             approvers = routing.approvers_for(step, report, chart)
-            who = "Finance" if approvers.finance_fallback else (
-                str(step.group) if step.approver_type == "group"
+            who = "Finance" if approvers.finance_fallback and not approvers.last_resort else (
+                str(step.group) if step.approver_type == "group" and not approvers.last_resort
                 else ", ".join(chart.name(chart.users[u]) for u in approvers.primary[:3] if u in chart.users))
         rows.append({
             "sequence": step.sequence, "label": step.label, "status": step.status,

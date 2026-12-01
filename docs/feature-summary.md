@@ -1,6 +1,6 @@
 # NetSuite Expense Portal: feature summary
 
-**Repository:** `rie-hilmi/netsuite-expense-portal`, branch **`main`**. Everything below is on `main`; CI passes; 297 automated tests.
+**Repository:** `rie-hilmi/netsuite-expense-portal`, branch **`main`**. Everything below is on `main`; CI passes; 304 automated tests.
 
 **Stack:** Django 5.2 LTS, Django REST Framework (JWT), django-q2 background jobs, Tailwind CSS v4, PostgreSQL (SQLite locally), Docker.
 
@@ -104,11 +104,12 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
   - a tester shows who would approve a given case;
   - reports already in progress keep their chain.
 - **Default** when no rule matches: the supervisor (escalating up the chain), then the **Finance approval group**. There is no "approve anything" override.
-- **Out-of-office delegation** of approvals, reminders after N days, and a fallback when an approver is unavailable. Nobody approves their own report.
+- **Out-of-office delegation** of approvals, reminders after N days, and a fallback when an approver is unavailable. Nobody approves their own report, and an expense delegate never approves what they entered.
+- **Never stuck:** when that leaves a step with nobody (e.g. the only Finance member entered the report), it goes up the employee's supervisor chain, then to the account administrators.
 
 ## 5. NetSuite integration
 - **NetSuite connection per account** (Setup → NetSuite connection):
-  - sign-in: OAuth 2.0 machine-to-machine (recommended), TBA, or Demo (simulated);
+  - sign-in: OAuth 2.0 machine-to-machine (recommended), TBA, or Demo (simulated); a private key that cannot be read is refused when saving;
   - secrets encrypted with `FIELD_ENCRYPTION_KEYS`;
   - a *Test connection* button;
   - *Send the document number to NetSuite* (as `tranId`), off by default.
@@ -215,7 +216,7 @@ git clone https://github.com/rie-hilmi/netsuite-expense-portal.git && cd netsuit
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt
 python manage.py migrate && python manage.py load_demo_data
-python manage.py test --parallel 2          # all ~297 tests must pass
+python manage.py test --parallel 2          # all ~304 tests must pass
 python manage.py runserver                   # http://localhost:8000, admin@example.com / demo1234
 ```
 - Work on `main` unless the user asks for a branch. Commit and push only when the user asks.

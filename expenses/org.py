@@ -36,6 +36,7 @@ class OrgChart:
     delegators: dict = field(default_factory=dict)         # delegate user id -> [delegator user ids]
     group_members: dict = field(default_factory=dict)      # approval group id -> [user ids]
     member_ids: set = field(default_factory=set)           # active members of the account
+    admin_ids: list = field(default_factory=list)          # active account administrators (last resort)
 
     @classmethod
     def build(cls):
@@ -71,9 +72,12 @@ class OrgChart:
                   .values_list("user_id", flat=True))            # people named in approval rules / chains
         wanted = set(chart.by_user) | {u for pair in delegations for u in pair} \
             | {u for members in chart.group_members.values() for u in members} | named
-        for user in User.objects.filter(Q(pk__in=wanted) | Q(pk__in=finance.values("pk"))):
+        admins = User.objects.filter(pk__in=chart.member_ids, memberships__tenant=tenant,
+                                     memberships__is_admin=True, memberships__is_active=True)
+        for user in User.objects.filter(Q(pk__in=wanted) | Q(pk__in=finance.values("pk")) | Q(pk__in=admins.values("pk"))):
             chart.users[user.pk] = user
         chart.finance_ids = sorted(finance.values_list("pk", flat=True))
+        chart.admin_ids = sorted(admins.values_list("pk", flat=True))
         for delegator, delegate in delegations:
             chart.delegates.setdefault(delegator, []).append(delegate)
             chart.delegators.setdefault(delegate, []).append(delegator)
@@ -110,6 +114,29 @@ class OrgChart:
     def responsible_approver(self, employee_id):
         """(user id, escalated) of the first available supervisor up the chain, or (None, False)."""
         return self.supervisor_at_level(employee_id, 1)
+
+    def available_supervisor(self, employee_id, excluded=()):
+        """(user id, escalated) of the first available supervisor up the chain who is not `excluded`."""
+        level = 1
+        while True:
+            uid, escalated = self.supervisor_at_level(employee_id, level)
+            if uid is None:
+                return None, False
+            if uid not in excluded:
+                return uid, escalated or level > 1
+            level += 1
+
+    def last_resort(self, employee_id, excluded=()):
+        """
+        Who approves when nobody else can (e.g. the only Finance member entered the report as an
+        expense delegate): the first supervisor up the chain who may, else the account administrators.
+        Returns (user ids, "supervisor" | "admin"), or ([], "") when nobody at all is left.
+        """
+        uid, _ = self.available_supervisor(employee_id, excluded)
+        if uid is not None:
+            return [uid], "supervisor"
+        admins = [u for u in self.admin_ids if u not in excluded and self.user_active(u)]
+        return (admins, "admin") if admins else ([], "")
 
     def supervisor_at_level(self, employee_id, level=1):
         """

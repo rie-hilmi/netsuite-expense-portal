@@ -8,7 +8,7 @@ git clone https://github.com/rie-hilmi/netsuite-expense-portal.git && cd netsuit
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt
 python manage.py migrate && python manage.py load_demo_data
-python manage.py test --parallel 2          # all ~297 tests must pass
+python manage.py test --parallel 2          # all ~304 tests must pass
 python manage.py runserver                   # http://localhost:8000, admin@example.com / demo1234
 ```
 - Work on `main` unless the user asks for a branch. Commit and push only when the user asks.
@@ -64,7 +64,8 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
   - A new model with a Setup page gets a `Section` entry and appears automatically in the role permission tabs. Add its model to `PERMISSION_GROUPS` (Transactions/Lists/Setup), or to `PERMISSION_CHILDREN` if it's a child record.
   - Keep "no one can grant permissions they don't hold".
 - **Visibility of reports:** always go through `services.visible_reports(user)` / `team_reports` / `reports_awaiting`. Don't add new ad-hoc visibility rules; extend `visibility.py`.
-- **Approval:** only rules/groups decide who approves (`routing.py`). Nobody approves their own report, or one they entered as a delegate.
+- **Approval:** only rules/groups decide who approves (`routing.py`). Nobody approves their own report, or one they entered as a delegate. When that leaves nobody, `OrgChart.last_resort` sends it up the supervisor chain, then to account administrators (`routing.default_approvers` for reports without a rule); keep a report from ever waiting for nobody.
+- **Posting to NetSuite never breaks the action that triggered it:** `tasks.push_report` records any failure on the report.
 - **Web and API parity:** business rules live in `services.py`, `policy.py` and `custom_fields.py`, never in a view or serializer only. A feature added to the web form usually also needs the API serializer, `GET /me/` or a list endpoint, plus API tests.
 - **Performance:** list pages are tested for query counts (`expenses/test_performance.py`).
   - Use `select_related`/`prefetch_related`.

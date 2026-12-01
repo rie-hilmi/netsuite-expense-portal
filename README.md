@@ -200,7 +200,7 @@ shown again; leaving a secret empty keeps the stored one.
 | Account ID | e.g. `1234567_SB1` (A5) |
 | Client ID | from the integration record (A4) |
 | Certificate ID | from the M2M setup (C4) |
-| Private key | paste the content of `netsuite_private_key.pem`, or upload the file |
+| Private key | paste the content of `netsuite_private_key.pem`, or upload the file. A key that cannot be read (incomplete, or protected with a password) is refused when saving |
 | Signing algorithm | PS256 |
 
 *Demo (no NetSuite, simulated)* is the mode every new account starts in.
@@ -422,6 +422,13 @@ rule matches, the **default** applies:
    available, only they (or their out-of-office delegate) can approve. The approval
    rules page warns when the Finance group is missing or has no active members, and the
    Finance group cannot be deleted.
+4. **Account administrators, as a last resort:** nobody approves their own report, and an
+   expense delegate never approves a report they entered. If that leaves a step with no
+   one (e.g. the only Finance member entered the report for someone else), the report
+   goes up the employee's supervisor chain to the first person who may approve, and
+   otherwise to the account administrators ("Account administrator: nobody else can
+   approve"). The same applies to steps of approval rules, so a report is never left
+   waiting for nobody.
 
 #### Approval rules
 **Setup → Approval rules / Approval groups** in the portal.

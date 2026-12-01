@@ -67,8 +67,15 @@ class OAuth2ClientCredentials(requests.auth.AuthBase):
             "exp": now + 300,
             "jti": uuid.uuid4().hex,
         }
-        key = self.private_key or self.private_key_path.read_bytes()
-        return jwt.encode(payload, key, algorithm=self.algorithm, headers={"kid": self.certificate_id, "typ": "JWT"})
+        try:
+            key = self.private_key or self.private_key_path.read_bytes()
+            return jwt.encode(payload, key, algorithm=self.algorithm,
+                              headers={"kid": self.certificate_id, "typ": "JWT"})
+        except (OSError, ValueError, jwt.PyJWTError) as exc:
+            # e.g. a pasted key that is not a complete PEM private key: a sign-in error, not a crash
+            raise NetSuiteAuthError(
+                f"The private key on the NetSuite connection cannot be used to sign in ({exc}). "
+                "Paste the whole private key file in Setup → NetSuite connection.") from exc
 
     def get_token(self) -> str:
         with self._lock:

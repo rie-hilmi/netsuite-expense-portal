@@ -677,6 +677,20 @@ OptionFormSet = forms.inlineformset_factory(
     CustomField, CustomFieldOption, form=CustomFieldOptionForm, extra=1, can_delete=True)
 
 
+def private_key_problem(pem: str) -> str:
+    """Why a PEM private key cannot be used to sign, or '' when it can."""
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+    try:
+        load_pem_private_key(pem.strip().encode(), password=None)
+    except TypeError:
+        return "This private key is protected with a password. Export it without one (openssl … -nodes)."
+    except (ValueError, Exception):   # cryptography raises ValueError or UnsupportedAlgorithm
+        return ("This private key cannot be read. Paste the whole private key file, from "
+                "-----BEGIN PRIVATE KEY----- to -----END PRIVATE KEY-----.")
+    return ""
+
+
 class ConnectionForm(StyledFieldsMixin, forms.ModelForm):
     """Setup → NetSuite connection. Secrets are write-only: blank keeps the stored value."""
 
@@ -717,6 +731,10 @@ class ConnectionForm(StyledFieldsMixin, forms.ModelForm):
         key = data.get("private_key", "")
         if key and "PRIVATE KEY" not in key:
             self.add_error("private_key", "Paste the private key (-----BEGIN PRIVATE KEY----- …), not the certificate.")
+        elif key:
+            problem = private_key_problem(key)
+            if problem:
+                self.add_error("private_key_file" if upload else "private_key", problem)
         for name in self.SECRETS:   # blank: keep what is stored
             if not data.get(name):
                 data[name] = getattr(NetSuiteConnection.objects.get(pk=self.instance.pk), name) \

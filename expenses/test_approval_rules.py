@@ -240,6 +240,7 @@ class RuleMatchingTests(RulesBase):
         self.assertEqual(self.fresh(report).status, "approved")
 
     def test_empty_group_goes_to_finance(self):
+        ApprovalGroup.finance().members.add(User.objects.create_user("fin", "fin@example.com", "pw"))
         group = ApprovalGroup.objects.create(name="Empty")
         self.rule("Sales", 10, [{"approver_type": ApproverType.GROUP, "group": group}], department=self.dept_a)
         report = self.submit()

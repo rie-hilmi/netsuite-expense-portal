@@ -90,6 +90,16 @@ class StepApprovers:
     person: int | None = None                     # the single person behind it (for delegation), if any
     finance_fallback: bool = False                # nobody available: Finance approves
     escalated: bool = False
+    last_resort: str = ""                         # nobody else may: "supervisor" (up the chain) or "admin"
+
+    @property
+    def label(self) -> str:
+        """Why these people approve, when it is a fallback (for chains and the rule tester)."""
+        if self.last_resort == "supervisor":
+            return "Escalated: nobody else can approve"
+        if self.last_resort == "admin":
+            return "Account administrator: nobody else can approve"
+        return "Finance: no approver available" if self.finance_fallback else ""
 
 
 def approvers_for(step, report, chart) -> StepApprovers:
@@ -111,6 +121,12 @@ def approvers_for(step, report, chart) -> StepApprovers:
         result.primary = [u for u in chart.finance_ids if u not in excluded]
         result.finance_fallback = kind != ApproverType.FINANCE
         result.person = None
+    if not result.primary:
+        # E.g. the only Finance member entered this report as an expense delegate: never leave it
+        # without an approver. The supervisor chain first, then the account administrators.
+        result.primary, result.last_resort = chart.last_resort(report.employee_id, excluded)
+        result.finance_fallback = False
+        result.person = result.primary[0] if result.last_resort == "supervisor" else None
     return result
 
 
@@ -122,6 +138,8 @@ def role(user, report, chart) -> str:
     n, m = position(report, step)
     suffix = f" (step {n} of {m})" if m > 1 else ""
     who = approvers_for(step, report, chart)
+    if who.last_resort and user.pk in who.primary:
+        return who.label + suffix
     if user.pk in who.primary and not who.finance_fallback:
         if step.approver_type == ApproverType.PERSON:
             label = "Named approver"
@@ -163,10 +181,11 @@ def preview(employee, transaction_type=None, is_settlement=False, total=Decimal(
     report.apply_employee_segments()
     rule = match_rule(report, total)
     if rule is None:
-        uid, escalated = chart.responsible_approver(employee.pk)
-        who = chart.name(chart.users.get(uid)) if uid else "Finance"
+        fallback = default_approvers(report, chart)
+        who = "Finance" if fallback.kind == "finance" else ", ".join(
+            chart.name(chart.users[u]) for u in fallback.ids[:5] if u in chart.users) or "–"
         return None, [{"label": "Supervisor (default)", "approver": who, "status": "pending",
-                       "note": "escalated past unavailable supervisors" if escalated else ""}]
+                       "note": fallback.note}]
     rows, previous = [], None
     for rs in sorted(rule.steps.all(), key=lambda s: (s.sequence, s.id)):
         step = ReportApprovalStep(approver_type=rs.approver_type, user_id=rs.user_id,
@@ -187,5 +206,40 @@ def preview(employee, transaction_type=None, is_settlement=False, total=Decimal(
         names = ", ".join(chart.name(chart.users[u]) for u in who.primary[:5] if u in chart.users)
         if who.finance_fallback:
             note = (note + "; " if note else "") + "nobody available: goes to Finance"
+        elif who.last_resort:
+            note = (note + "; " if note else "") + who.label.lower()
         rows.append({"label": step.label, "approver": names or "–", "status": status, "note": note})
     return rule, rows
+
+
+@dataclass
+class DefaultApprovers:
+    """Who approves a report no rule matched: kind is "supervisor", "finance" or "admin"."""
+    kind: str
+    ids: list
+    escalated: bool = False
+
+    @property
+    def note(self) -> str:
+        if self.kind == "finance":
+            return "no supervisor available: goes to Finance"
+        if self.kind == "admin":
+            return "account administrator: nobody else can approve"
+        return "escalated past unavailable supervisors" if self.escalated else ""
+
+
+def default_approvers(report, chart) -> DefaultApprovers:
+    """
+    Default routing (no rule): the first available supervisor up the chain, then the Finance group,
+    then the account administrators. The employee and the expense delegate who entered the report
+    are never among them.
+    """
+    excluded = {chart.author_of(report.employee_id), getattr(report, "entered_by_id", None)} - {None}
+    uid, escalated = chart.available_supervisor(report.employee_id, excluded)
+    if uid is not None:
+        return DefaultApprovers("supervisor", [uid], escalated)
+    finance = [u for u in chart.finance_ids if u not in excluded]
+    if finance:
+        return DefaultApprovers("finance", finance)
+    ids, kind = chart.last_resort(report.employee_id, excluded)
+    return DefaultApprovers(kind or "admin", ids)

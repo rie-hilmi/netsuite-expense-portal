@@ -41,6 +41,12 @@ def push_report(report_id: int):
         push_expense_report(report)
     except NetSuiteError as exc:
         return f"failed: {exc}"  # stored on the report + IntegrationLog; retried by retry_failed_pushes
+    except Exception as exc:     # never let posting break the approval that triggered it
+        logger.exception("Unexpected error posting expense report %s to NetSuite", report_id)
+        ExpenseReport.objects.filter(pk=report_id, ns_internal_id="").update(
+            sync_status=ExpenseReport.SyncStatus.FAILED,
+            last_sync_error=f"Unexpected error while posting to NetSuite: {exc}"[:2000])
+        return f"failed: {exc}"
     return "sent"
 
 
