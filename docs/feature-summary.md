@@ -1,4 +1,4 @@
-# NetSuite Expense Portal: feature summary
+# ClaimBucket: feature summary
 
 **Repository:** `rie-hilmi/netsuite-expense-portal`, branch **`main`**. Everything below is on `main`; CI passes; 370 automated tests.
 

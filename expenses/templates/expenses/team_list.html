@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% load humanize %}
-{% block title %}Team reports · Expense Portal{% endblock %}
+{% block title %}Team reports · ClaimBucket{% endblock %}
 {% block content %}
 <h1 class="page-title">{% if is_finance %}All expense reports{% else %}Team expense reports{% endif %}</h1>
 <p class="mb-4 text-sm text-slate-500">{% if is_finance %}As Finance you can see every submitted report.{% else %}Reports from everyone who reports to you, directly or further down the chain. Drafts are not shown until they are submitted.{% endif %}</p>

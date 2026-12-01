@@ -1,4 +1,4 @@
-# Build specification: NetSuite Expense Portal
+# Build specification: ClaimBucket
 
 This document fully describes an application to be built from scratch. Build exactly what is described: the same stack, data model, behaviour, screens, API and integration. Where it gives names (models, fields, URLs, NetSuite script IDs), use them exactly.
 

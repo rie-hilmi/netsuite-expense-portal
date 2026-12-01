@@ -1,5 +1,5 @@
 /**
- * Expense Portal – tell the portal when a portal-created expense report is deleted.
+ * ClaimBucket – tell the portal when a portal-created expense report is deleted.
  *
  * Deploy on: Expense Report. Event: Delete (the script ignores other events).
  *
@@ -8,7 +8,7 @@
  * approver to reject the report. The employee corrects it, and after approval the
  * portal creates a new transaction.
  *
- * Every call is written to the Expense Portal Integration Log custom record
+ * Every call is written to ClaimBucket Integration Log custom record
  * (exp_portal_log_lib.js, same File Cabinet folder). Errors are logged and never
  * block the deletion. Governance: about 14 units.
  *
@@ -32,7 +32,7 @@ define(['N/https', 'N/runtime', 'N/log', './exp_portal_log_lib'], (https, runtim
 
             const url = runtime.getCurrentScript().getParameter({ name: 'custscript_exp_portal_deleted_url' });
             if (!url) {
-                log.audit('Expense Portal', 'custscript_exp_portal_deleted_url is not set; skipping');
+                log.audit('ClaimBucket', 'custscript_exp_portal_deleted_url is not set; skipping');
                 return;
             }
             const user = runtime.getCurrentUser();
@@ -51,7 +51,7 @@ define(['N/https', 'N/runtime', 'N/log', './exp_portal_log_lib'], (https, runtim
                 recordId: old.id,
             });
         } catch (e) {
-            log.error('Expense Portal deletion notice failed', e);   // never block the deletion
+            log.error('ClaimBucket deletion notice failed', e);   // never block the deletion
         }
     };
 

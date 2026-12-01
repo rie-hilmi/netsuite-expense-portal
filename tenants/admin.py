@@ -19,8 +19,8 @@ def superuser_only(request):
 
 
 admin.site.has_permission = superuser_only
-admin.site.site_header = "Expense Portal – system administration"
-admin.site.site_title = "Expense Portal admin"
+admin.site.site_header = "ClaimBucket – system administration"
+admin.site.site_title = "ClaimBucket admin"
 
 
 class TenantAdminForm(forms.ModelForm):

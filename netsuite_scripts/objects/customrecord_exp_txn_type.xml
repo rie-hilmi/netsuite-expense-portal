@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Expense Portal: transaction types. Validate with: suitecloud project:validate
+<!-- ClaimBucket: transaction types. Validate with: suitecloud project:validate
      After deploying, create three records (or keep the instances below):
        Reimbursement (kind: reimbursement), Petty Cash (petty_cash), Cash Advance (cash_advance).
      The portal decides behaviour from "kind", so the names can be changed or translated. -->
@@ -8,7 +8,7 @@
   <allowattachments>F</allowattachments>
   <allowinlineediting>F</allowinlineediting>
   <allowquickadd>F</allowquickadd>
-  <description>Expense report transaction types used by the Expense Portal.</description>
+  <description>Expense report transaction types used by ClaimBucket.</description>
   <enablenumbering>F</enablenumbering>
   <includename>T</includename>
   <isinactive>F</isinactive>
@@ -20,7 +20,7 @@
     <customrecordcustomfield scriptid="custrecord_exp_ett_kind">
       <fieldtype>TEXT</fieldtype>
       <label>Kind</label>
-      <description>reimbursement, petty_cash or cash_advance – tells the Expense Portal how the type behaves.</description>
+      <description>reimbursement, petty_cash or cash_advance – tells ClaimBucket how the type behaves.</description>
       <displaytype>NORMAL</displaytype>
       <ismandatory>T</ismandatory>
       <showinlist>T</showinlist>

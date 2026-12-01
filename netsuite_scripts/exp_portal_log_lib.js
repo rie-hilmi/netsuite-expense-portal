@@ -1,7 +1,7 @@
 /**
- * Expense Portal – shared logging for calls NetSuite makes to the portal.
+ * ClaimBucket – shared logging for calls NetSuite makes to the portal.
  *
- * Writes one "Expense Portal Integration Log" record (customrecord_exp_portal_log,
+ * Writes one "ClaimBucket Integration Log" record (customrecord_exp_portal_log,
  * see objects/customrecord_exp_portal_log.xml) per call: date/time, direction, activity,
  * endpoint, record id, payload and response. Logging never throws, so a logging
  * problem cannot block the business transaction. Governance: about 4 units per log record.
@@ -48,7 +48,7 @@ define(['N/https', 'N/record', 'N/log'], (https, record, log) => {
             }
             return rec.save({ ignoreMandatoryFields: true });
         } catch (e) {
-            log.error('Expense Portal log write failed', e);
+            log.error('ClaimBucket log write failed', e);
             return null;
         }
     };
@@ -84,7 +84,7 @@ define(['N/https', 'N/record', 'N/log'], (https, record, log) => {
             error,
             durationMs: Date.now() - started,
         });
-        if (error) log.error(`Expense Portal: ${activity} failed`, `${recordType} ${recordId}: ${error}`);
+        if (error) log.error(`ClaimBucket: ${activity} failed`, `${recordType} ${recordId}: ${error}`);
         return resp;
     };
 

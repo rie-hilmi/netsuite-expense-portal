@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Expense Portal. Validate with: suitecloud project:validate -->
+<!-- ClaimBucket. Validate with: suitecloud project:validate -->
 <transactionbodycustomfield scriptid="custbody_exp_txn_type">
   <label>Expense Transaction Type</label>
-  <description>Reimbursement, Petty Cash or Cash Advance (set by the Expense Portal).</description>
+  <description>Reimbursement, Petty Cash or Cash Advance (set by ClaimBucket).</description>
   <fieldtype>SELECT</fieldtype>
   <selectrecordtype>[customrecord_exp_txn_type]</selectrecordtype>
   <bodyexpensereport>T</bodyexpensereport>

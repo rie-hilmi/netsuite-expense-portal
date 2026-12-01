@@ -22,7 +22,7 @@ from django.utils import timezone
 STEP = 30          # seconds per code
 DIGITS = 6
 WINDOW = 1         # also accept the previous and next code (clock drift)
-ISSUER = "Expense Portal"
+ISSUER = "ClaimBucket"
 
 
 # --- TOTP -------------------------------------------------------------------------------------

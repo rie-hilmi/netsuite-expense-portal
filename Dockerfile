@@ -1,4 +1,4 @@
-# Expense Portal – production image (web, worker and release share this image).
+# ClaimBucket – production image (web, worker and release share this image).
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

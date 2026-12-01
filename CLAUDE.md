@@ -1,5 +1,7 @@
 # CLAUDE.md: notes for AI sessions working on this repository
 
+The product is **ClaimBucket** (claimbucket.com). The repository, package names and technical identifiers keep the old names on purpose: the `EXPPORTAL-` external ID prefix, NetSuite script/record/field IDs (`customscript_exp_portal_*`, `customrecord_exp_portal_log`, `custbody_exp_*`), the `expense_portal` database. Don't rename them; NetSuite records and posted reports depend on them.
+
 Read this file before changing code. It explains how to work in this codebase without breaking what already exists. For what the product does, see README.md.
 
 ## Getting started

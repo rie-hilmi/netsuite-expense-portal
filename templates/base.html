@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Expense Portal{% endblock %}</title>
+  <title>{% block title %}ClaimBucket{% endblock %}</title>
   <script>try { if (localStorage.getItem('sidebar') === 'collapsed') document.documentElement.dataset.sidebar = 'collapsed'; } catch (e) {}</script>
   <link rel="preload" href="{% static 'vendor/fonts/inter-latin-wght-normal.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link href="{% static 'css/app.css' %}" rel="stylesheet">
@@ -13,7 +13,7 @@
 {% if user.is_authenticated %}
 <header class="topbar">
   <button type="button" class="icon-btn" data-sidebar-toggle aria-label="Show or hide the menu" aria-controls="sidebar"><i class="bi bi-list text-xl"></i></button>
-  <a href="{% url 'expenses:report_list' %}" class="brand"><span class="brand-mark"><i class="bi bi-receipt"></i></span><span class="hidden sm:inline">Expense Portal</span></a>
+  <a href="{% url 'expenses:report_list' %}" class="brand"><span class="brand-mark"><i class="bi bi-receipt"></i></span><span class="hidden sm:inline">ClaimBucket</span></a>
   {% if tenant %}
   <span class="h-6 w-px bg-slate-200" aria-hidden="true"></span>
   <span class="account-brand" title="{{ tenant.name }}">

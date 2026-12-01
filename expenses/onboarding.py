@@ -172,7 +172,7 @@ def send_invitation(user_id, tenant_id, inviter_id, new_login=True):
     context = {"user": user, "tenant": tenant, "inviter": inviter, "new_login": new_login,
                "link": password_link(user) if new_login else settings.PORTAL_BASE_URL + reverse("login"),
                "days": settings.PASSWORD_RESET_TIMEOUT // 86400}
-    subject = f"You are invited to {tenant.name} on the Expense Portal"
+    subject = f"You are invited to {tenant.name} on ClaimBucket"
     msg = EmailMultiAlternatives(subject=subject, body=render_to_string("emails/invitation.txt", context),
                                  from_email=settings.DEFAULT_FROM_EMAIL, to=[user.email])
     msg.attach_alternative(render_to_string("emails/invitation.html", context), "text/html")
@@ -182,7 +182,7 @@ def send_invitation(user_id, tenant_id, inviter_id, new_login=True):
 
 def send_password_reset(user):
     context = {"user": user, "link": password_link(user), "days": settings.PASSWORD_RESET_TIMEOUT // 86400}
-    msg = EmailMultiAlternatives(subject="Set a new password for the Expense Portal",
+    msg = EmailMultiAlternatives(subject="Set a new password for ClaimBucket",
                                  body=render_to_string("emails/password_reset.txt", context),
                                  from_email=settings.DEFAULT_FROM_EMAIL, to=[user.email])
     msg.send()

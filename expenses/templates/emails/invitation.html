@@ -1,10 +1,10 @@
 <!doctype html>
 <html><body style="margin:0;padding:24px;background:#f1f5f9;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1e293b">
 <table role="presentation" width="100%" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:8px">
-  <tr><td style="padding:20px 24px;border-bottom:1px solid #e2e8f0"><div style="font-size:20px;font-weight:600">{{ tenant.name }}</div><div style="color:#64748b">Expense Portal</div></td></tr>
+  <tr><td style="padding:20px 24px;border-bottom:1px solid #e2e8f0"><div style="font-size:20px;font-weight:600">{{ tenant.name }}</div><div style="color:#64748b">ClaimBucket</div></td></tr>
   <tr><td style="padding:20px 24px;font-size:15px;line-height:1.5">
     <p style="margin:0 0 12px">Hello {{ user.first_name|default:user.email }},</p>
-    <p style="margin:0 0 16px">{% if inviter %}<strong>{{ inviter.get_full_name|default:inviter.email }}</strong> invited you{% else %}You are invited{% endif %} to enter your expense reports for <strong>{{ tenant.name }}</strong> in the Expense Portal.</p>
+    <p style="margin:0 0 16px">{% if inviter %}<strong>{{ inviter.get_full_name|default:inviter.email }}</strong> invited you{% else %}You are invited{% endif %} to enter your expense reports for <strong>{{ tenant.name }}</strong> in ClaimBucket.</p>
     {% if new_login %}
     <a href="{{ link }}" style="display:inline-block;background:#3d5e8f;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:600">Set your password</a>
     <p style="margin:12px 0 0;font-size:13px;color:#64748b">The link works for {{ days }} days. Then sign in with {{ user.email }}.</p>

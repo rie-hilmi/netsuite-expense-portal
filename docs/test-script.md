@@ -1,4 +1,4 @@
-# NetSuite Expense Portal: test script and scenarios
+# ClaimBucket: test script and scenarios
 
 A manual test script for user acceptance testing (UAT) of every feature. Each test case lists:
 - who logs in;

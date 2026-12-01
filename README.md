@@ -1,4 +1,4 @@
-# NetSuite Expense Portal
+# ClaimBucket
 
 A Django web app that lets employees enter **Expense Reports** without a
 NetSuite licence. Supervisors approve the reports in the portal, and approved
@@ -162,7 +162,7 @@ request with a **private key**, and NetSuite checks it against the matching
 2. Create the **integration role** with the permissions listed above, including
    *Setup → Log in using OAuth 2.0 Access Tokens* and *REST Web Services*.
 3. Choose the **integration user**: an employee record (ideally a dedicated one, e.g.
-   "Expense Portal Integration") with **Give Access** ticked and the integration role
+   "ClaimBucket Integration") with **Give Access** ticked and the integration role
    on its *Access* tab.
 4. *Setup → Integration → Manage Integrations → New*:
    * **State:** Enabled.
@@ -189,7 +189,7 @@ request with a **private key**, and NetSuite checks it against the matching
    openssl req -new -x509 -newkey rsa:3072 -nodes -sha256 \
      -sigopt rsa_padding_mode:pss -sigopt rsa_pss_saltlen:64 \
      -keyout netsuite_private_key.pem -out public.pem -days 730 \
-     -subj "/CN=Expense Portal"
+     -subj "/CN=ClaimBucket"
    chmod 600 netsuite_private_key.pem
    ```
    * `netsuite_private_key.pem`: the **secret**. It stays with the portal only; never
@@ -773,7 +773,7 @@ sent, and the response.
 * **Retention:** `python manage.py purge_integration_logs` deletes rows older than
   `INTEGRATION_LOG_RETENTION_DAYS` (default 180). Schedule it daily.
 
-**NetSuite side – custom record *Expense Portal Integration Log***
+**NetSuite side – custom record *ClaimBucket Integration Log***
 (`customrecord_exp_portal_log`)
 * **Fields:** Date/Time, Direction, Activity, HTTP Method, Endpoint, Record Type,
   Record ID, Portal Record ID, Payload, Response Code, Response Body, Success, Error,
@@ -1369,8 +1369,30 @@ docker compose run --rm web manage create_account "Acme" --admin-email it@acme.e
 | Database | managed PostgreSQL; set `DATABASE_URL` (`DB_SSL_REQUIRE=true` if the provider requires TLS). Turn on automatic backups and **test a restore**. |
 | Receipts | private S3-compatible bucket: `RECEIPT_STORAGE=s3`, `AWS_STORAGE_BUCKET_NAME`, `AWS_S3_REGION_NAME`, credentials (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, or the platform's IAM role); for Cloudflare R2, MinIO or Google Cloud Storage (interoperability/HMAC keys) also set `AWS_S3_ENDPOINT_URL` |
 | Secrets | `DJANGO_SECRET_KEY` (50+ random characters; the app refuses to start without it when not in debug), NetSuite credentials and private key, `NETSUITE_INBOUND_TOKEN`, all in the platform's secret store |
-| Settings | `DJANGO_DEBUG=false`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS=https://your.domain` |
+| Settings | `DJANGO_DEBUG=false`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, `PORTAL_BASE_URL`, `DEFAULT_FROM_EMAIL` (see *Domain* below) |
 | Monitoring | optional `SENTRY_DSN` for error reports (no personal data is sent) |
+
+**Domain: claimbucket.com**
+
+| Setting | Value |
+|---|---|
+| `DJANGO_ALLOWED_HOSTS` | `claimbucket.com,www.claimbucket.com` |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | `https://claimbucket.com,https://www.claimbucket.com` |
+| `PORTAL_BASE_URL` | `https://claimbucket.com` (used in e-mail links: approve/reject, invitations, password resets) |
+| `DEFAULT_FROM_EMAIL` | `ClaimBucket <no-reply@claimbucket.com>` |
+
+1. **DNS:** point `claimbucket.com` (A/ALIAS or the platform's CNAME flattening) and `www`
+   (CNAME) to the web service, then add both as custom domains on the platform so it
+   issues the HTTPS certificates.
+2. **One address:** redirect `www.claimbucket.com` to `claimbucket.com` at the platform or
+   DNS provider, so links and logins always use one host.
+3. **E-mail:** verify `claimbucket.com` with the e-mail provider (`EMAIL_HOST` and its credentials) and add its
+   **SPF**, **DKIM** and a **DMARC** record; without them approval e-mails land in spam.
+4. **HSTS:** start with `DJANGO_HSTS_SECONDS=3600` on the new domain and raise it once
+   HTTPS works on both hosts.
+5. **NetSuite:** set the script parameters `custscript_exp_portal_status_url` and
+   `custscript_exp_portal_deleted_url` to `https://claimbucket.com/...` (same paths as
+   before), and allow the domain in the account's outbound HTTPS settings if restricted.
 
 **Security defaults when `DJANGO_DEBUG=false`**
 * HTTP is redirected to HTTPS (`/healthz/` is exempt for platform health checks), and

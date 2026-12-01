@@ -1,5 +1,5 @@
 /**
- * Expense Portal – receipt upload RESTlet.
+ * ClaimBucket – receipt upload RESTlet.
  *
  * Saves a base64 encoded receipt to the File Cabinet and attaches it to the
  * expense report created by the portal. REST Web Services cannot create

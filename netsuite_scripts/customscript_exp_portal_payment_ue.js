@@ -1,5 +1,5 @@
 /**
- * Expense Portal – report payment status back to the portal.
+ * ClaimBucket – report payment status back to the portal.
  *
  * Deploy on: Bill Payment (vendorpayment). Expense reports are reimbursed with a
  * bill payment to the employee, either one at a time or through Pay Bills.
@@ -17,7 +17,7 @@
  * API Secret (Setup > Company > API Secrets), allowed for this script:
  *   custsecret_exp_portal_inbound_token  – the same value as NETSUITE_INBOUND_TOKEN in the portal
  *
- * Every call is written to the Expense Portal Integration Log custom record
+ * Every call is written to ClaimBucket Integration Log custom record
  * (exp_portal_log_lib.js). Failures are logged and never block saving the payment.
  * Governance: about 14 units per expense report on the payment (10 HTTP + 4 log), plus 10 for the query.
  * Upload exp_portal_log_lib.js to the same File Cabinet folder as this script.
@@ -75,7 +75,7 @@ define(['N/https', 'N/query', 'N/runtime', 'N/log', './exp_portal_log_lib'], (ht
             const script = runtime.getCurrentScript();
             const url = script.getParameter({ name: 'custscript_exp_portal_status_url' });
             if (!url) {
-                log.audit('Expense Portal', 'custscript_exp_portal_status_url is not set; skipping');
+                log.audit('ClaimBucket', 'custscript_exp_portal_status_url is not set; skipping');
                 return;
             }
             const payment = type === UserEventType.DELETE ? null : context.newRecord;
@@ -116,7 +116,7 @@ define(['N/https', 'N/query', 'N/runtime', 'N/log', './exp_portal_log_lib'], (ht
             });
         } catch (e) {
             // Never block the payment because the portal is unreachable.
-            log.error('Expense Portal payment sync error', e);
+            log.error('ClaimBucket payment sync error', e);
         }
     };
 

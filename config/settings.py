@@ -1,5 +1,5 @@
 """
-Django settings for the NetSuite Expense Portal.
+Django settings for ClaimBucket.
 
 All secrets and environment-specific values are read from environment
 variables (see .env.example). Nothing sensitive should be committed.
@@ -292,9 +292,9 @@ SIMPLE_JWT = {
 }
 
 SPECTACULAR_SETTINGS = {
-    "TITLE": "Expense Portal API",
+    "TITLE": "ClaimBucket API",
     "DESCRIPTION": (
-        "REST API for the Expense Portal mobile app. Authenticate with `POST /api/v1/auth/token/` "
+        "REST API for the ClaimBucket mobile app. Authenticate with `POST /api/v1/auth/token/` "
         "and send `Authorization: Bearer <access>`. All business rules (approval workflow, "
         "visibility through the NetSuite supervisor hierarchy, segments following the employee "
         "record) are the same as in the web portal."
@@ -350,7 +350,7 @@ EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
 EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "20"))
-DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "Expense Portal <no-reply@localhost>")
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "ClaimBucket <no-reply@localhost>")
 EMAIL_NOTIFICATIONS = env_bool("EMAIL_NOTIFICATIONS", True)
 # Remind approvers when a report has been pending this many days (repeats every N days)
 APPROVAL_REMINDER_DAYS = int(os.environ.get("APPROVAL_REMINDER_DAYS", "3"))
