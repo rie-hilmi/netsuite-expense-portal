@@ -359,3 +359,14 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
   - custom fields as rule/limit conditions;
   - self-service expense delegates.
 - The README's API table still describes `scope=team` as "everyone below you in the hierarchy". It now follows the role restriction; update that row when you next touch the API docs.
+
+## Launch checklist: claimbucket.com (owner's to-do)
+Things to do outside the code before going live on the new domain (details in README → Deployment → *Domain*):
+- [ ] Set `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, `PORTAL_BASE_URL=https://claimbucket.com` and `DEFAULT_FROM_EMAIL=ClaimBucket <no-reply@claimbucket.com>` on the hosting platform.
+- [ ] DNS: point `claimbucket.com` and `www` at the web service; add both as custom domains (HTTPS certificates).
+- [ ] Redirect `www.claimbucket.com` → `claimbucket.com`.
+- [ ] E-mail: verify the domain with the e-mail provider and add SPF, DKIM and DMARC records.
+- [ ] HSTS: start with `DJANGO_HSTS_SECONDS=3600`, raise it once HTTPS works on both hosts.
+- [ ] NetSuite: set `custscript_exp_portal_status_url` and `custscript_exp_portal_deleted_url` to the new address.
+- [ ] Optional: rename the GitHub repository to `claimbucket` (old URL keeps redirecting).
+- [ ] Users with 2FA set up before the rename see the old label in their authenticator app; codes still work.
