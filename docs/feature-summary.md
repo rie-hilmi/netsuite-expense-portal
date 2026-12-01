@@ -53,7 +53,14 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
   - types: text, number, date, checkbox, a typed list, or a **list from NetSuite**;
   - settings: required, default, help text, order, and which transaction types they apply to;
   - each maps to a `custbody_…`/`custcol_…` field, chosen from a list read from NetSuite, with type checks.
-- **Search** by transaction number (portal `ER-…` or NetSuite number) and date range, on all lists and in the API.
+- **Document numbering** (Setup → Document numbering), per document type (Reimbursement, Petty Cash, Cash Advance, Settlement):
+  - prefix and suffix with parameters `{subsidiary}` `{department}` `{class}` `{location}` `{yyyy}` `{yy}` `{mm}` `{dd}`, and a minimum number of digits;
+  - an unknown parameter is reported when you leave the field; the page shows an example and when numbering restarts;
+  - the parameters used decide when numbering restarts at 1 (year, month, day, separately per segment prefix);
+  - numbers are given on the first save (like NetSuite) and never repeat;
+  - subsidiaries, departments, classes and locations have a *Document number prefix*; for subsidiaries and locations it comes from NetSuite's Transaction Prefix and can be overridden;
+  - optionally sent to NetSuite as the Transaction Number (`tranId`).
+- **Search** by transaction number (document number, portal `ER-…` or NetSuite number) and date range, on all lists and in the API.
 
 ## 3. Checks before submitting (expense policy)
 - **Errors (block submitting):**
@@ -284,7 +291,8 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 
 ## Known gaps / things to verify against a real NetSuite account
 - **Metadata catalog** used for the custom-field picker: `/services/rest/record/v1/metadata-catalog`. Field names and types may differ per account.
-- **Field names in the SuiteQL queries:** the `parent` fields on department/classification/location, and custom list options.
+- **Field names in the SuiteQL queries:** the `parent` fields on department/classification/location, `tranprefix` (Transaction Prefix) on subsidiary/location, and custom list options.
+- **Sending the document number as `tranId`** needs *Allow Override* on Expense Report auto-numbering; not yet tried against a real account.
 - **Payment status codes** sent by `customscript_exp_portal_payment_ue.js`, and the receipt RESTlet deployment.
 - Not built yet:
   - SSO (a Keycloak hub);

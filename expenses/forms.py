@@ -279,7 +279,7 @@ class ReportSearchForm(forms.Form):
     """Search on the report lists: transaction number and/or a transaction date range."""
 
     number = forms.CharField(required=False, max_length=50, label="Transaction number",
-                             widget=forms.TextInput(attrs={"placeholder": "ER-00012 or NetSuite number",
+                             widget=forms.TextInput(attrs={"placeholder": "Document number",
                                                            "class": "input pl-9", "type": "search"}))
     date_from = forms.DateField(required=False, label="Date from",
                                 widget=forms.DateInput(attrs={"type": "date", "class": "input"}))
@@ -306,7 +306,7 @@ class ReportSearchForm(forms.Form):
 
 def search_reports(reports, number="", date_from=None, date_to=None):
     """
-    number: the portal reference (ER-00012, er12 or 12) or the NetSuite transaction
+    number: the document number (partial match), the portal reference (ER-00012, er12 or 12) or the NetSuite transaction
     number / internal ID (partial match). Dates filter the report (transaction) date.
     """
     import re
@@ -315,7 +315,7 @@ def search_reports(reports, number="", date_from=None, date_to=None):
 
     number = (number or "").strip()
     if number:
-        cond = Q(ns_tran_id__icontains=number) | Q(ns_internal_id=number)
+        cond = Q(document_number__icontains=number) | Q(ns_tran_id__icontains=number) | Q(ns_internal_id=number)
         portal = re.fullmatch(r"(?:ER[-\s]?)?0*(\d{1,9})", number, re.IGNORECASE)
         if portal:
             cond |= Q(pk=int(portal.group(1)))

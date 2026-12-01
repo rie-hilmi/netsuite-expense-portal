@@ -36,10 +36,13 @@ SIMPLE_QUERIES = [
     # Segments come with their parent ("Subdepartment of" …), used by role restrictions
     (Department, "SELECT id, name, parent, isinactive FROM department", {}),
     (NsClass, "SELECT id, name, parent, isinactive FROM classification", {}),
-    (Location, "SELECT id, name, parent, isinactive FROM location", {}),
+    (Location, "SELECT id, name, parent, tranprefix, isinactive FROM location", {}),
     (ExpenseCategory, "SELECT id, name, description, isinactive FROM expensecategory", {"description": "description"}),
 ]
-SUBSIDIARY_QUERY = "SELECT id, name, currency, isinactive FROM subsidiary"
+SUBSIDIARY_QUERY = "SELECT id, name, currency, tranprefix, isinactive FROM subsidiary"
+# Subsidiaries and locations bring NetSuite's Transaction Prefix (the default of their
+# Document number prefix). If an account's role cannot read it, they are pulled without it.
+OPTIONAL_COLUMN = ", tranprefix"
 # Rates are only needed for recent expense dates. Dates are formatted explicitly so the
 # result does not depend on the integration user's date-format preference.
 # Posting periods (months only). Verify field names in your account's Records Catalog.
@@ -80,8 +83,26 @@ def _upsert(model, row, **extra):
 
 def _fetch(client, label, query):
     """Run one SuiteQL query (network only) under its own log activity."""
+    if OPTIONAL_COLUMN in query:
+        try:
+            with activity(f"Pull reference data: {label}", record_type=label):
+                return list(client.suiteql(query))
+        except NetSuiteError as exc:
+            logger.warning("Pulling %s without the transaction prefix: %s", label, exc)
+            query = query.replace(OPTIONAL_COLUMN, "")
     with activity(f"Pull reference data: {label}", record_type=label):
         return list(client.suiteql(query))
+
+
+def _set_doc_prefixes(model, rows):
+    """Store NetSuite's Transaction Prefix; it becomes the Document number prefix unless overridden in the portal."""
+    for row in rows:
+        if "tranprefix" not in row:
+            continue
+        ns_prefix = (row.get("tranprefix") or "")[:20]
+        records = model.objects.filter(ns_id=str(row["id"]))
+        records.update(ns_doc_number_prefix=ns_prefix)
+        records.filter(doc_number_prefix_overridden=False).update(doc_number_prefix=ns_prefix)
 
 
 def pull_reference_data(client=None, stdout=None) -> dict:
@@ -136,9 +157,12 @@ def pull_reference_data(client=None, stdout=None) -> dict:
             if model in (Department, NsClass, Location):   # parents once every row exists
                 for row in rows:
                     model.objects.filter(ns_id=str(row["id"])).update(parent=_fk(model, row.get("parent")))
+            if model is Location:
+                _set_doc_prefixes(Location, rows)
         if subsidiaries is not None:
             for row in subsidiaries:
                 _upsert(Subsidiary, row, currency=_fk(Currency, row.get("currency")))
+            _set_doc_prefixes(Subsidiary, subsidiaries)
             counts["subsidiaries"] = len(subsidiaries)
         for row in employees:
             full_name = " ".join(filter(None, [row.get("firstname"), row.get("lastname")])) or row.get("entityid")
@@ -255,6 +279,8 @@ def build_expense_report_payload(report: ExpenseReport) -> dict:
     }
     if ns_config()["MARK_SUPERVISOR_APPROVED"]:
         body["supervisorApproval"] = True
+    if ns_config().get("SEND_DOCUMENT_NUMBER") and report.document_number:
+        body["tranId"] = report.document_number
 
     # Transaction type and Cash Advance (custom body fields, see NETSUITE["FIELDS"])
     f = ns_config()["FIELDS"]

@@ -1,0 +1,75 @@
+<div class="card card-body" id="numbering-preview">
+  <div class="grid gap-4 sm:grid-cols-2">
+    <div>
+      <div class="label mb-1">Example</div>
+      <div class="font-mono text-lg font-semibold text-slate-900" data-numbering-example>–</div>
+      <p class="mt-1 text-xs text-slate-500">With today's date and this account's first prefixes.</p>
+    </div>
+    <div>
+      <div class="label mb-1">Numbering restarts at 1</div>
+      <div class="text-sm text-slate-800" data-numbering-restart>–</div>
+      <p class="mt-1 text-xs text-slate-500">Decided by the parameters in the prefix and suffix.</p>
+    </div>
+  </div>
+  <div class="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">
+    <p class="mb-1 font-medium text-slate-700">Parameters</p>
+    <ul class="grid gap-x-6 gap-y-1 sm:grid-cols-2">
+      <li><code>{subsidiary}</code> <code>{department}</code> <code>{class}</code> <code>{location}</code>: the record's Document number prefix</li>
+      <li><code>{yyyy}</code> <code>{yy}</code> <code>{mm}</code> <code>{dd}</code>: year, month and day of the report date</li>
+    </ul>
+    <p class="mt-2">Document types with the same prefix and suffix share one sequence, so numbers never repeat.</p>
+  </div>
+</div>
+{{ numbering_sample|json_script:"numbering-sample" }}
+<script>
+(function () {
+  const VALID = ["subsidiary", "department", "class", "location", "yyyy", "yy", "mm", "dd"];
+  const LIST = VALID.map(p => "{" + p + "}").join(", ");
+  const sample = JSON.parse(document.getElementById("numbering-sample").textContent);
+  const fields = [...document.querySelectorAll("[data-numbering-template]")];
+  const digits = document.querySelector("[data-numbering-digits]");
+  const example = document.querySelector("[data-numbering-example]");
+  const restart = document.querySelector("[data-numbering-restart]");
+
+  function problems(text) {
+    const errors = [];
+    const tokens = [...text.matchAll(/\{([^{}]*)\}/g)].map(m => m[1]);
+    [...new Set(tokens)].filter(t => !VALID.includes(t))
+      .forEach(t => errors.push("{" + t + "} is invalid. Valid parameters are: " + LIST + "."));
+    if (/[{}]/.test(text.replace(/\{[^{}]*\}/g, "")))
+      errors.push("Curly braces are only used around a parameter. Valid parameters are: " + LIST + ".");
+    return errors;
+  }
+  function showErrors(input) {
+    const box = input.closest("[data-field]");
+    let el = box.querySelector("[data-client-error]");
+    const errors = problems(input.value);
+    if (!el) { el = document.createElement("div"); el.className = "field-error"; el.dataset.clientError = ""; box.appendChild(el); }
+    box.querySelectorAll(".field-error:not([data-client-error])").forEach(e => e.remove());   // the server's, now outdated
+    el.textContent = errors.join(" ");
+    el.hidden = !errors.length;
+    input.setAttribute("aria-invalid", errors.length ? "true" : "false");
+  }
+  function render(text, values) { return text.replace(/\{([^{}]*)\}/g, (m, p) => p in values ? values[p] : m); }
+  function update() {
+    const d = new Date(), pad = n => String(n).padStart(2, "0");
+    const values = Object.assign({}, sample, {yyyy: String(d.getFullYear()), yy: String(d.getFullYear()).slice(2),
+                                              mm: pad(d.getMonth() + 1), dd: pad(d.getDate())});
+    const [prefix, suffix] = fields.map(f => f.value);
+    const n = Math.min(Math.max(parseInt(digits && digits.value, 10) || 1, 1), 10);
+    example.textContent = render(prefix, values) + "1".padStart(n, "0") + render(suffix, values);
+    const used = new Set([...(prefix + suffix).matchAll(/\{([^{}]*)\}/g)].map(m => m[1]));
+    const parts = [];
+    if (used.has("dd")) parts.push("Every day");
+    else if (used.has("mm")) parts.push("Every month");
+    else if (used.has("yyyy") || used.has("yy")) parts.push("Every year");
+    const segs = ["subsidiary", "department", "class", "location"].filter(s => used.has(s));
+    if (segs.length) parts.push("separately per " + segs.join(", "));
+    const text = parts.join("; ");
+    restart.textContent = text ? text[0].toUpperCase() + text.slice(1) : "Never";
+  }
+  fields.forEach(f => { f.addEventListener("blur", () => showErrors(f)); f.addEventListener("input", update); });
+  if (digits) digits.addEventListener("input", update);
+  update();
+})();
+</script>

@@ -225,6 +225,7 @@ NETSUITE = {
     # Set the NetSuite supervisor-approval checkbox, since approval already
     # happened in this portal.
     "MARK_SUPERVISOR_APPROVED": env_bool("NETSUITE_MARK_SUPERVISOR_APPROVED", True),
+    "SEND_DOCUMENT_NUMBER": env_bool("NETSUITE_SEND_DOCUMENT_NUMBER", False),
     # Prefix for externalId so records created by the portal are recognisable
     # and pushes are idempotent (upsert by external ID).
     "EXTERNAL_ID_PREFIX": os.environ.get("NETSUITE_EXTERNAL_ID_PREFIX", "EXPPORTAL-"),

@@ -812,7 +812,7 @@ Administrators work in the portal, not in the Django admin. The left menu has tw
 
 * **Expense:** My reports, Approvals, Team reports, Out of office (everyone).
 * **Setup** (the active account): Approval rules, Approval groups, Category limits,
-  Expense categories, Out-of-office delegations, Users, Roles, Employees, NetSuite
+  Expense categories, Custom fields, Document numbering, Out-of-office delegations, Users, Roles, Employees, NetSuite
   connection, NetSuite data (subsidiaries, departments, classes, locations, currencies,
   transaction types, accounting periods, exchange rates) and NetSuite integration.
 
@@ -838,7 +838,8 @@ one item does. On the page:
   a role are kept as they are.
 * **NetSuite data** is read-only: it comes from the reference-data refresh. Expense
   categories allow only the portal's *receipt required* rule; employees only the
-  *Portal login* link.
+  *Portal login* link and *Expense delegates*; subsidiaries, departments, classes and
+  locations only their *Document number prefix* (see [Document numbering](#document-numbering)).
 * Changes keep a **history** (who, when), shown at the bottom of each record.
 * The **Django admin** (`/admin/`) is the system owner's tool: only **superusers** can open
   it (a "staff" flag alone is not enough), and only they see its link at the bottom of
@@ -904,11 +905,67 @@ Each account can add its own fields to expense reports, without code changes:
   `GET /record/v1/metadata-catalog/expensereport` with `Accept: application/schema+json`;
   sublist fields come from the `expense` sublist's item schema.
 
+## Document numbering
+**Setup → Document numbering** sets how expense reports are numbered, one setup per
+document type: **Reimbursement**, **Petty Cash**, **Cash Advance** and **Settlement**
+(a settlement has its own numbering, not the Cash Advance's).
+
+| Setting | Meaning |
+|---|---|
+| Prefix | Text and parameters before the number, e.g. `RB/{subsidiary}/{yy}{mm}/` |
+| Suffix | Text and parameters after the number, e.g. `/{department}` |
+| Minimum digits | The number is padded with zeros, e.g. 4 → `0001` (it grows past that when needed) |
+
+Parameters (in curly braces):
+
+| Parameter | Value |
+|---|---|
+| `{subsidiary}` `{department}` `{class}` `{location}` | The record's **Document number prefix** (the report's segments, which follow the employee) |
+| `{yyyy}` `{yy}` `{mm}` `{dd}` | Year (2026 / 26), month and day of the report date |
+
+* **Checked as you type:** leaving the Prefix or Suffix field with an unknown parameter,
+  e.g. `{dddd}`, shows "{dddd} is invalid. Valid parameters are: {subsidiary},
+  {department}, {class}, {location}, {yyyy}, {yy}, {mm}, {dd}." The same check runs when
+  saving. The page also shows an example number and when numbering restarts.
+* **The parameters decide when numbering restarts at 1:**
+  * `{yyyy}` or `{yy}`: every new year; `{mm}`: every month; `{dd}`: every day;
+  * `{subsidiary}`, `{department}`, `{class}`, `{location}`: a separate sequence for
+    each prefix value;
+  * no parameter: never.
+  * Example: `RB/{subsidiary}/{yy}/` gives `RB/ID/26/0001`, `RB/ID/26/0002`, … and
+    `RB/PC/26/0001` for another subsidiary; `RB/ID/27/0001` in 2027.
+* **Numbers never repeat.** Document types with the same prefix and suffix share a
+  sequence. If a number already exists (e.g. `{mm}` without a year, or after changing
+  the setup), the next free number is used.
+* **When a report gets its number:** when it is first saved, like NetSuite (the new form
+  shows *To Be Generated*). While a draft has never been submitted, it gets a new number
+  if its type or date calls for another prefix or suffix. Once submitted, the number
+  never changes.
+* **Types without a setup**, and reports created before the setup existed, keep the
+  portal reference `ER-00012`. Drafts never submitted get a number at their next save.
+* **Document number prefix** is a field on subsidiaries, departments, classes and
+  locations (Setup → NetSuite data → open a record):
+  * **Subsidiaries and locations** take NetSuite's **Transaction Prefix** (`tranprefix`)
+    at every refresh. Change it to override; the override is kept at the next refresh.
+    Enter NetSuite's value again to follow NetSuite again. The list shows overridden
+    prefixes with NetSuite's value.
+  * **Departments and classes** have no such field in NetSuite: set the prefix in the
+    portal.
+  * A record without a prefix adds nothing to the number.
+* **NetSuite's Transaction Number:** by default NetSuite numbers the expense report
+  itself, and the portal shows both numbers. To post the portal's number as the
+  transaction number, tick **Send the document number to NetSuite** on Setup → NetSuite
+  connection. NetSuite must allow it: Setup → Company → Auto-Generated Numbers →
+  Expense Report → *Allow Override*.
+* The document number is the report's reference everywhere: lists, e-mails, receipts'
+  file names in NetSuite, and `document_number` / `reference` in the API.
+
 ## Searching reports
 *My reports*, *Approvals* and *Team reports* have a search bar:
 
-* **Transaction number:** the portal reference (`ER-00012`, `er12` or `12`) or the
-  NetSuite transaction number / internal ID (partial match, e.g. `EXP-77`).
+* **Transaction number:** the document number (partial match, e.g. `RB/ID/26`), the
+  portal reference (`ER-00012`, `er12` or `12`) or the NetSuite transaction number /
+  internal ID (partial match, e.g. `EXP-77`).
 * **Date from / Date to:** the report (transaction) date, both ends included.
 
 The status and employee filters keep working with the search. The API takes the same
@@ -923,6 +980,7 @@ filters: `GET /reports/?number=&date_from=YYYY-MM-DD&date_to=YYYY-MM-DD`.
 | Purpose | `memo` |
 | Subsidiary / Department / Class / Location | `subsidiary` / `department` / `class` / `location` |
 | Report UUID | external ID (`EXPPORTAL-<uuid>`) |
+| Document number | `tranId`, only with *Send the document number to NetSuite* (see [Document numbering](#document-numbering)) |
 | Approval in portal | `supervisorApproval = true` (configurable) |
 | Line date / category | `expense.items[].expenseDate` / `category` |
 | Line currency / amount / rate | `currency` / `foreignAmount` / `exchangeRate`, and `amount` = foreign × rate |

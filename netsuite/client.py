@@ -212,8 +212,8 @@ class MockNetSuiteClient:
              "closed": "F", "aplocked": "F", "alllocked": "F"},
         ],
         "subsidiary": [
-            {"id": "1", "name": "Parent Company", "currency": "1", "isinactive": "F"},
-            {"id": "2", "name": "Indonesia Operations", "currency": "3", "isinactive": "F"},
+            {"id": "1", "name": "Parent Company", "currency": "1", "tranprefix": "PC", "isinactive": "F"},
+            {"id": "2", "name": "Indonesia Operations", "currency": "3", "tranprefix": "ID", "isinactive": "F"},
         ],
         "department": [
             {"id": "1", "name": "Sales", "isinactive": "F"},
@@ -227,9 +227,9 @@ class MockNetSuiteClient:
             {"id": "2", "name": "Services", "isinactive": "F"},
         ],
         "location": [
-            {"id": "1", "name": "Headquarters", "isinactive": "F"},
-            {"id": "2", "name": "Jakarta Office", "isinactive": "F"},
-            {"id": "3", "name": "Jakarta Warehouse", "parent": "2", "isinactive": "F"},
+            {"id": "1", "name": "Headquarters", "tranprefix": "HQ", "isinactive": "F"},
+            {"id": "2", "name": "Jakarta Office", "tranprefix": "JKT", "isinactive": "F"},
+            {"id": "3", "name": "Jakarta Warehouse", "parent": "2", "tranprefix": "JKW", "isinactive": "F"},
         ],
         "expensecategory": [
             {"id": "1", "name": "Airfare", "description": "Flights", "isinactive": "F"},

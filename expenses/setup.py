@@ -31,9 +31,10 @@ from .forms import StyledFieldsMixin
 from .models import (
     CustomField, CustomFieldOption,
     AccountingPeriod, ApprovalDelegation, ApprovalGroup, ApprovalRule, ApprovalRuleStep, ApproverType,
-    CategoryLimit, Currency, CurrencyRate, Department, Employee, ExpenseCategory, ExpenseTransactionType,
-    IntegrationLog, Location, NsClass, Subsidiary,
+    CategoryLimit, Currency, CurrencyRate, Department, DocumentNumbering, Employee, ExpenseCategory,
+    ExpenseTransactionType, IntegrationLog, Location, NetSuiteDocPrefix, NsClass, Subsidiary,
 )
+from . import numbering
 
 User = get_user_model()
 ACTIONS = ("view", "add", "change", "delete")
@@ -120,6 +121,88 @@ class ExpenseCategoryForm(SetupForm):
         model = ExpenseCategory
         fields = ["requires_receipt"]
         help_texts = {"requires_receipt": "Lines in this category cannot be submitted without a receipt."}
+
+
+class DocumentNumberingForm(SetupForm):
+    class Meta:
+        model = DocumentNumbering
+        fields = ["document_type", "min_digits", "prefix", "suffix"]
+        help_texts = {
+            "prefix": "Text and parameters, e.g. ER/{subsidiary}/{yy}{mm}/",
+            "suffix": "Text and parameters after the number, e.g. /{location}",
+            "min_digits": "The number is padded with zeros to this length, e.g. 5 → 00001.",
+        }
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        taken = set(DocumentNumbering.objects.exclude(pk=self.instance.pk).values_list("document_type", flat=True))
+        doc_type = self.fields["document_type"]
+        doc_type.choices = [c for c in doc_type.choices if c[0] and c[0] not in taken]
+        if self.instance.pk:
+            doc_type.disabled = True   # one setup per type: change the prefix instead
+        for name in ("prefix", "suffix"):
+            self.fields[name].widget.attrs.update({
+                "data-numbering-template": "", "autocomplete": "off", "spellcheck": "false",
+                "class": self.fields[name].widget.attrs.get("class", "") + " font-mono"})
+        self.fields["min_digits"].widget.attrs.update({"min": 1, "max": 10})
+        self.fields["min_digits"].widget.attrs["data-numbering-digits"] = ""
+
+    def clean_document_type(self):
+        value = self.cleaned_data["document_type"]
+        if DocumentNumbering.objects.exclude(pk=self.instance.pk).filter(document_type=value).exists():
+            raise forms.ValidationError("This document type already has a numbering setup.")
+        return value
+
+
+def prefix_form(model):
+    """The edit form of a subsidiary/department/class/location: only its Document number prefix changes."""
+    from_netsuite = issubclass(model, NetSuiteDocPrefix)
+    shown = ["name", "currency" if model is Subsidiary else "parent"]
+    target, form_fields = model, [*shown, "doc_number_prefix"]
+
+    class Form(SetupForm):
+        class Meta:
+            model = target
+            fields = form_fields
+
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            for name in shown:
+                self.fields[name].disabled = True
+                self.fields[name].required = False
+                self.fields[name].help_text = "From NetSuite."
+            param = "class" if model is NsClass else model._meta.model_name
+            text = f"Used by {{{param}}} in Setup → Document numbering."
+            if from_netsuite:
+                ns = self.instance.ns_doc_number_prefix
+                text += (f" NetSuite's Transaction Prefix: “{ns}”." if ns else
+                         " NetSuite has no Transaction Prefix for it.")
+                text += " Change it to override; enter NetSuite's value again to follow NetSuite."
+            self.fields["doc_number_prefix"].help_text = text
+
+        def clean_doc_number_prefix(self):
+            value = self.cleaned_data["doc_number_prefix"].strip()
+            if "{" in value or "}" in value:
+                raise forms.ValidationError("A prefix cannot contain curly braces.")
+            return value
+
+        def save(self, commit=True):
+            obj = super().save(commit=False)
+            if from_netsuite:
+                obj.set_doc_number_prefix(self.cleaned_data["doc_number_prefix"])
+            if commit:
+                obj.save()
+            return obj
+
+    Form.__name__ = f"{model.__name__}PrefixForm"
+    return Form
+
+
+def _prefix_column(obj):
+    value = obj.doc_number_prefix or "–"
+    if getattr(obj, "doc_number_prefix_overridden", False):
+        value += f" (NetSuite: {obj.ns_doc_number_prefix or 'none'})"
+    return value
 
 
 class EmployeeForm(SetupForm):
@@ -305,7 +388,8 @@ PERMISSION_GROUPS = [
         "currencyrate": "Exchange rates", "accountingperiod": "Accounting periods"}),
     ("setup", "Setup", {
         "approvalrule": "Approval rules", "approvalgroup": "Approval groups", "categorylimit": "Category limits",
-        "customfield": "Custom fields", "approvaldelegation": "Out-of-office delegations",
+        "customfield": "Custom fields", "documentnumbering": "Document numbering",
+        "approvaldelegation": "Out-of-office delegations",
         "membership": "Users", "tenantrole": "Roles", "netsuiteconnection": "NetSuite connection",
         "integrationlog": "Integration log", "synclog": "Sync log"}),
 ]
@@ -585,7 +669,7 @@ class ConnectionForm(StyledFieldsMixin, forms.ModelForm):
         model = NetSuiteConnection
         fields = ["auth_mode", "account_id", "client_id", "certificate_id", "private_key", "jwt_algorithm",
                   "consumer_key", "consumer_secret", "token_id", "token_secret", "sync_on_approve",
-                  "mark_supervisor_approved", "external_id_prefix", "receipt_restlet_script_id",
+                  "mark_supervisor_approved", "send_document_number", "external_id_prefix", "receipt_restlet_script_id",
                   "receipt_restlet_deploy_id", "timeout"]
         widgets = {k: forms.PasswordInput(render_value=False)
                    for k in ("consumer_key", "consumer_secret", "token_id", "token_secret")}
@@ -699,11 +783,18 @@ class Section:
         return reverse("expenses:setup_list", args=[self.key])
 
 
-def _reference(key, label, singular, model, icon="database", extra=(), **kw):
+def _reference(key, label, singular, model, icon="database", extra=(), form=None, **kw):
     return Section(key, label, singular, icon, model,
                    [col("Name", "name"), *extra, col("NetSuite ID", "ns_id", "text-slate-500"),
                     col("Active", "is_active"), col("Last synced", "last_synced", "text-slate-500")],
-                   form=None, can_add=False, can_delete=False, family="netsuite", **kw)
+                   form=form, can_add=False, can_delete=False, family="netsuite", **kw)
+
+
+def _segment(key, label, singular, model, extra):
+    return _reference(key, label, singular, model,
+                      extra=[*extra, col("Document number prefix", _prefix_column, "font-mono text-xs")],
+                      form=prefix_form(model), search=("name", "doc_number_prefix"),
+                      queryset=lambda: model.objects.select_related(extra[0].label.lower()))
 
 
 SECTIONS = [
@@ -738,6 +829,15 @@ SECTIONS = [
             queryset=lambda: ExpenseCategory.objects.annotate(limit_count=Count("limits")),
             help="Categories come from NetSuite. The portal adds the receipt rule; limits are under "
                  "Category limits."),
+    Section("document-numbering", "Document numbering", "document numbering", "123", DocumentNumbering,
+            [col("Document type", "document_type"), col("Prefix", "prefix", "font-mono text-xs"),
+             col("Suffix", "suffix", "font-mono text-xs"), col("Minimum digits", "min_digits", "tabular-nums"),
+             col("Example", lambda d: numbering.example(d), "font-mono text-xs"),
+             col("Restarts at 1", lambda d: numbering.restart_description(d.prefix, d.suffix))],
+            form=DocumentNumberingForm, search=("prefix", "suffix"),
+            help="How expense reports are numbered, by document type. Parameters: " + numbering.VALID_LIST
+                 + ". The parameters used decide when numbering restarts at 1, e.g. {yy}: every year. "
+                 "Types without a setup keep the ER-00012 numbers."),
     Section("delegations", "Out-of-office delegations", "delegation", "calendar-range", ApprovalDelegation,
             [col("Approver", lambda d: d.delegator.get_full_name() or d.delegator.username),
              col("Approves for them", lambda d: d.delegate.get_full_name() or d.delegate.username),
@@ -790,14 +890,10 @@ SECTIONS = [
             help="Employees come from NetSuite. Here you set their portal login and their expense delegates: "
                  "people who can enter and submit expense reports for them."),
     # --- NetSuite reference data (read-only, shown as tabs on one page) ---------------
-    _reference("subsidiaries", "Subsidiaries", "subsidiary", Subsidiary, extra=[col("Currency", "currency")],
-               queryset=lambda: Subsidiary.objects.select_related("currency")),
-    _reference("departments", "Departments", "department", Department, extra=[col("Parent", "parent")],
-               queryset=lambda: Department.objects.select_related("parent")),
-    _reference("classes", "Classes", "class", NsClass, extra=[col("Parent", "parent")],
-               queryset=lambda: NsClass.objects.select_related("parent")),
-    _reference("locations", "Locations", "location", Location, extra=[col("Parent", "parent")],
-               queryset=lambda: Location.objects.select_related("parent")),
+    _segment("subsidiaries", "Subsidiaries", "subsidiary", Subsidiary, [col("Currency", "currency")]),
+    _segment("departments", "Departments", "department", Department, [col("Parent", "parent")]),
+    _segment("classes", "Classes", "class", NsClass, [col("Parent", "parent")]),
+    _segment("locations", "Locations", "location", Location, [col("Parent", "parent")]),
     _reference("currencies", "Currencies", "currency", Currency, extra=[col("Symbol", "symbol")],
                search=("name", "symbol")),
     _reference("transaction-types", "Transaction types", "transaction type", ExpenseTransactionType,

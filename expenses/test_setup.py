@@ -134,10 +134,10 @@ class SetupPageTests(BaseCase):
     def test_netsuite_data_is_read_only(self):
         self.client.force_login(self.admin)
         url = reverse("expenses:setup_edit", args=["departments", self.sales.pk])
-        self.assertContains(self.client.get(url), "Read-only")
-        self.client.post(url, {"name": "Changed"})
+        self.assertContains(self.client.get(url), "From NetSuite.")     # only the document number prefix changes
+        self.client.post(url, {"name": "Changed", "doc_number_prefix": "SLS"})
         self.sales.refresh_from_db()
-        self.assertEqual(self.sales.name, "Sales")
+        self.assertEqual((self.sales.name, self.sales.doc_number_prefix), ("Sales", "SLS"))
         self.assertEqual(self.client.post(reverse("expenses:setup_delete", args=["departments", self.sales.pk]))
                          .status_code, 403)
 

@@ -9,6 +9,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from .models import CustomField
+from . import numbering
 from .setup import OptionFormSet, BY_KEY, FAMILIES, ConnectionForm, StepFormSet, family_tabs, has_any_perm, is_account_admin
 
 
@@ -108,6 +109,7 @@ def setup_edit(request, key, pk=None):
         "section": section, "obj": obj, "form": form, "steps": steps, "options": options, "can_save": can_save,
         "can_delete": obj is not None and section.allowed(request.user, "delete"),
         "history": _history(obj),
+        "numbering_sample": numbering.sample_values() if key == "document-numbering" else None,
     })
 
 

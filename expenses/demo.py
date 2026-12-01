@@ -11,7 +11,7 @@ from django.contrib.auth import get_user_model
 
 from .models import (
     ApprovalGroup, ApprovalRule, ApprovalRuleStep, ApproverType, Department, Employee, ExpenseTransactionType,
-    Location, NsClass, Subsidiary,
+    DocumentNumbering, Location, NsClass, Subsidiary,
 )
 
 PASSWORD = "demo1234"
@@ -120,6 +120,14 @@ def rule_definitions():
     ]
 
 
+DOCUMENT_NUMBERING = [
+    ("reimbursement", "RB/{subsidiary}/{yy}{mm}/", "", 4),
+    ("petty_cash", "PC/{location}/{yyyy}/", "", 4),
+    ("cash_advance", "CA/{subsidiary}/{yy}/", "", 4),
+    ("settlement", "ST/{subsidiary}/{yy}/", "/{department}", 4),
+]
+
+
 def load(stdout=None):
     User = get_user_model()
     say = stdout.write if stdout else (lambda *_: None)
@@ -165,3 +173,15 @@ def load(stdout=None):
                 min_amount=step.get("min_amount"))
     say(f"  approval rules: {len(rule_definitions())} (+ default), groups: {len(GROUPS)}, "
         f"approvers: {', '.join(u for u, *_ in APPROVERS)}, engineer")
+
+    # Document numbering. Subsidiary and location prefixes come from NetSuite (mock); department
+    # and class prefixes are portal-only, set here.
+    for model, prefixes in ((Department, {"Sales": "SLS", "Engineering": "ENG", "Finance": "FIN",
+                                          "Sales East": "SLE", "Sales West": "SLW"}),
+                            (NsClass, {"Product A": "PRA", "Services": "SVC"})):
+        for name, prefix in prefixes.items():
+            model.objects.filter(name=name, doc_number_prefix="").update(doc_number_prefix=prefix)
+    for doc_type, prefix, suffix, digits in DOCUMENT_NUMBERING:
+        DocumentNumbering.objects.get_or_create(document_type=doc_type, defaults={
+            "prefix": prefix, "suffix": suffix, "min_digits": digits})
+    say("  document numbering: " + ", ".join(p + "…" + s for _, p, s, _ in DOCUMENT_NUMBERING))

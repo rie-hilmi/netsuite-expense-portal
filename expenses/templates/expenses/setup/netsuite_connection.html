@@ -46,6 +46,7 @@
     <div class="grid gap-5 sm:grid-cols-2">
       {% include "expenses/setup/_field.html" with field=form.sync_on_approve %}
       {% include "expenses/setup/_field.html" with field=form.mark_supervisor_approved %}
+      {% include "expenses/setup/_field.html" with field=form.send_document_number %}
       {% include "expenses/setup/_field.html" with field=form.external_id_prefix %}
       {% include "expenses/setup/_field.html" with field=form.timeout %}
       {% include "expenses/setup/_field.html" with field=form.receipt_restlet_script_id %}

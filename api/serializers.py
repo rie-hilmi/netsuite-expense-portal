@@ -301,7 +301,7 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
     class Meta:
         model = ExpenseReport
         fields = [
-            "id", "reference", "employee", "employee_name", "entered_by", "transaction_type", "type_label", "kind",
+            "id", "reference", "document_number", "employee", "employee_name", "entered_by", "transaction_type", "type_label", "kind",
             "is_settlement", "settles", "settlement", "settlement_state", "advance_total", "amount_due",
             "amount_to_return", "return_payment_date", "return_proof", "tran_date", "purpose",
             "subsidiary", "department", "ns_class", "location", "currency",
@@ -314,7 +314,7 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
             "last_sync_error", "synced_at",
             "custom_fields", "lines", "permissions", "policy", "created_at", "updated_at",
         ]
-        read_only_fields = ["status", "submitted_at", "approved_at", "rejection_reason", "paid_date",
+        read_only_fields = ["document_number", "status", "submitted_at", "approved_at", "rejection_reason", "paid_date",
                             "is_settlement", "settles",
                             "payment_reference", "sync_status", "ns_internal_id", "ns_tran_id", "ns_status",
                             "ns_deleted_at", "ns_deleted_by",

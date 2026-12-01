@@ -2,7 +2,8 @@ import uuid
 from decimal import Decimal
 
 from django.conf import settings
-from django.core.validators import FileExtensionValidator, MinValueValidator, RegexValidator
+from django.core.exceptions import ValidationError
+from django.core.validators import FileExtensionValidator, MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 from django.db.models import F, Sum
 from django.utils import timezone
@@ -43,8 +44,29 @@ class NetSuiteRecord(TenantOwned):
         return self.name
 
 
-class Subsidiary(NetSuiteRecord):
+DOC_PREFIX_HELP = "Used by {%s} in Setup → Document numbering."
+
+
+class NetSuiteDocPrefix(models.Model):
+    """A document number prefix that comes from NetSuite (Transaction Prefix) and can be overridden."""
+
+    ns_doc_number_prefix = models.CharField("NetSuite transaction prefix", max_length=20, blank=True,
+                                            editable=False)
+    doc_number_prefix_overridden = models.BooleanField(default=False, editable=False)
+
+    class Meta:
+        abstract = True
+
+    def set_doc_number_prefix(self, value):
+        """Save a value entered in the portal: equal to NetSuite's means 'follow NetSuite' again."""
+        self.doc_number_prefix = value
+        self.doc_number_prefix_overridden = value != self.ns_doc_number_prefix
+
+
+class Subsidiary(NetSuiteRecord, NetSuiteDocPrefix):
     currency = models.ForeignKey("Currency", null=True, blank=True, on_delete=models.SET_NULL)
+    doc_number_prefix = models.CharField("document number prefix", max_length=20, blank=True,
+                                         help_text=DOC_PREFIX_HELP % "subsidiary")
 
     class Meta(NetSuiteRecord.Meta):
         verbose_name_plural = "subsidiaries"
@@ -55,6 +77,8 @@ class Segment(NetSuiteRecord):
 
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="children",
                                help_text="The parent in NetSuite (e.g. Sales East is under Sales).")
+    doc_number_prefix = models.CharField("document number prefix", max_length=20, blank=True,
+                                         help_text="Used in Setup → Document numbering.")
 
     class Meta(NetSuiteRecord.Meta):
         abstract = True
@@ -82,7 +106,7 @@ class NsClass(Segment):
         verbose_name_plural = "classes"
 
 
-class Location(Segment):
+class Location(Segment, NetSuiteDocPrefix):
     pass
 
 
@@ -252,6 +276,9 @@ class ExpenseReport(TenantOwned):
     external_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     ns_internal_id = models.CharField("NetSuite internal ID", max_length=32, blank=True)
     ns_tran_id = models.CharField("NetSuite document #", max_length=64, blank=True)
+    document_number = models.CharField(
+        max_length=64, blank=True, db_index=True,
+        help_text="From Setup → Document numbering, given when the report is first saved.")
     sync_attempts = models.PositiveIntegerField(default=0)
     last_sync_error = models.TextField(blank=True)
     synced_at = models.DateTimeField(null=True, blank=True)
@@ -271,6 +298,16 @@ class ExpenseReport(TenantOwned):
         permissions = [
             ("sync_expensereport", "Can push expense reports to NetSuite"),
         ]
+        constraints = [models.UniqueConstraint(fields=["tenant", "document_number"],
+                                               condition=~models.Q(document_number=""),
+                                               name="unique_document_number")]
+
+    def save(self, *args, **kwargs):
+        if kwargs.get("update_fields") is None and self.employee_id:
+            from .numbering import assign
+
+            assign(self)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"ER-{self.pk} {self.employee} {self.tran_date}"
@@ -294,7 +331,7 @@ class ExpenseReport(TenantOwned):
 
     @property
     def reference(self):
-        return self.ns_tran_id or f"ER-{self.pk:05d}"
+        return self.document_number or self.ns_tran_id or f"ER-{self.pk:05d}"
 
     @property
     def netsuite_external_id(self):
@@ -906,3 +943,53 @@ class CustomFieldOption(TenantScoped):
 
     def __str__(self):
         return self.label
+
+
+# ---------------------------------------------------------------------------
+# Document numbering (Setup → Document numbering)
+# ---------------------------------------------------------------------------
+class DocumentNumbering(TenantOwned):
+    """Prefix, suffix and minimum digits of one document type's numbers (see numbering.py)."""
+
+    class DocumentType(models.TextChoices):
+        CASH_ADVANCE = "cash_advance", "Cash Advance"
+        REIMBURSEMENT = "reimbursement", "Reimbursement"
+        PETTY_CASH = "petty_cash", "Petty Cash"
+        SETTLEMENT = "settlement", "Settlement"
+
+    document_type = models.CharField(max_length=20, choices=DocumentType.choices)
+    prefix = models.CharField(max_length=60, blank=True)
+    suffix = models.CharField(max_length=60, blank=True)
+    min_digits = models.PositiveSmallIntegerField(
+        "minimum digits", default=5, validators=[MinValueValidator(1), MaxValueValidator(10)])
+
+    history = audit_trail()
+
+    class Meta:
+        ordering = ["document_type"]
+        verbose_name = "document numbering"
+        verbose_name_plural = "document numbering"
+        constraints = [models.UniqueConstraint(fields=["tenant", "document_type"],
+                                               name="unique_document_numbering")]
+
+    def __str__(self):
+        return self.get_document_type_display()
+
+    def clean(self):
+        from .numbering import template_errors
+
+        errors = {name: template_errors(getattr(self, name)) for name in ("prefix", "suffix")}
+        errors = {k: v for k, v in errors.items() if v}
+        if errors:
+            raise ValidationError(errors)
+
+
+class DocumentNumberSequence(TenantOwned):
+    """The last number used for one rendered prefix/suffix and period (internal)."""
+
+    key = models.CharField(max_length=255)
+    last_number = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        default_permissions = ()
+        constraints = [models.UniqueConstraint(fields=["tenant", "key"], name="unique_document_sequence")]

@@ -156,6 +156,11 @@ class NetSuiteConnection(models.Model):
     # Behaviour
     sync_on_approve = models.BooleanField("post to NetSuite on approval", default=True)
     mark_supervisor_approved = models.BooleanField(default=True)
+    send_document_number = models.BooleanField(
+        "send the document number to NetSuite", default=False,
+        help_text="Posts the portal's document number (Setup → Document numbering) as the expense report's "
+                  "Transaction Number. NetSuite must allow it: Setup → Company → Auto-Generated Numbers → "
+                  "Expense Report → Allow Override.")
     external_id_prefix = models.CharField(max_length=30, default="EXPPORTAL-")
     receipt_restlet_script_id = models.CharField("receipt RESTlet script ID", max_length=100, blank=True)
     receipt_restlet_deploy_id = models.CharField("receipt RESTlet deployment ID", max_length=100, blank=True)
@@ -197,6 +202,7 @@ class NetSuiteConnection(models.Model):
             "TOKEN_ID": self.token_id, "TOKEN_SECRET": self.token_secret,
             "TIMEOUT": self.timeout, "SYNC_ON_APPROVE": self.sync_on_approve,
             "MARK_SUPERVISOR_APPROVED": self.mark_supervisor_approved,
+            "SEND_DOCUMENT_NUMBER": self.send_document_number,
             "EXTERNAL_ID_PREFIX": self.external_id_prefix,
             "RECEIPT_RESTLET_SCRIPT_ID": self.receipt_restlet_script_id,
             "RECEIPT_RESTLET_DEPLOY_ID": self.receipt_restlet_deploy_id,
