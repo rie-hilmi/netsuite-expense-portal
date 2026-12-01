@@ -840,6 +840,9 @@ one item does. On the page:
   categories allow only the portal's *receipt required* rule; employees only the
   *Portal login* link and *Expense delegates*; subsidiaries, departments, classes and
   locations only their *Document number prefix* (see [Document numbering](#document-numbering)).
+  Subsidiaries, departments, classes and locations are listed as a **tree**, like NetSuite:
+  each child right under its parent, indented one step per level (search keeps the
+  indentation). Parents come from NetSuite at every refresh.
 * Changes keep a **history** (who, when), shown at the bottom of each record.
 * The **Django admin** (`/admin/`) is the system owner's tool: only **superusers** can open
   it (a "staff" flag alone is not enough), and only they see its link at the bottom of

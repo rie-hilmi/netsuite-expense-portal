@@ -213,7 +213,7 @@ class MockNetSuiteClient:
         ],
         "subsidiary": [
             {"id": "1", "name": "Parent Company", "currency": "1", "tranprefix": "PC", "isinactive": "F"},
-            {"id": "2", "name": "Indonesia Operations", "currency": "3", "tranprefix": "ID", "isinactive": "F"},
+            {"id": "2", "name": "Indonesia Operations", "parent": "1", "currency": "3", "tranprefix": "ID", "isinactive": "F"},
         ],
         "department": [
             {"id": "1", "name": "Sales", "isinactive": "F"},

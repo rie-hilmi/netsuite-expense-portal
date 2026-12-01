@@ -353,3 +353,22 @@ class RolePermissionGroupsTests(BaseCase):
                          {"name": "Routing", "permissions": [change_rule.pk]})
         codenames = set(TenantRole.objects.get(name="Routing").permissions.values_list("codename", flat=True))
         self.assertEqual(codenames, {"change_approvalrule", "change_approvalrulestep"})
+
+
+class SegmentTreeTests(BaseCase):
+    """Departments, classes, locations and subsidiaries are listed as a tree, children indented."""
+
+    def test_children_follow_their_parent_indented(self):
+        from .models import tree_order
+
+        self.client.force_login(User.objects.create_superuser("root", "root@example.com", "pw"))
+        html = self.client.get(reverse("expenses:setup_list", args=["departments"])).content.decode()
+        order = [html.index(f">{name}</a>") for name in ("Engineering", "Finance", "Sales", "Sales East", "Sales West")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('style="padding-left: 20px"', html)
+        sub = self.client.get(reverse("expenses:setup_list", args=["subsidiaries"])).content.decode()
+        self.assertLess(sub.index(">Parent Company</a>"), sub.index(">Indonesia Operations</a>"))  # parent from NetSuite
+        # a filtered list keeps the depth; a loop in the data does not hang
+        east = Department.objects.get(name="Sales East")
+        Department.objects.filter(name="Sales").update(parent=east)
+        self.assertEqual([d.tree_depth for d in tree_order(Department, [east])], [1])

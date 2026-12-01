@@ -36,7 +36,7 @@
     {% for row in rows %}
       <tr data-href="{% url 'expenses:setup_edit' section.key row.obj.pk %}">
         {% for value, css in row.cells %}
-        <td class="{{ css }}">{% if forloop.first %}<a class="font-medium" href="{% url 'expenses:setup_edit' section.key row.obj.pk %}">{{ value|default:"–" }}</a>{% else %}{{ value }}{% endif %}</td>
+        <td class="{{ css }}">{% if forloop.first %}{% if row.depth %}<span class="inline-flex items-center gap-1.5" style="padding-left: {% widthratio row.depth 1 20 %}px"><i class="bi bi-arrow-return-right text-xs text-slate-400" aria-hidden="true"></i>{% endif %}<a class="font-medium" href="{% url 'expenses:setup_edit' section.key row.obj.pk %}">{{ value|default:"–" }}</a>{% if row.depth %}</span>{% endif %}{% else %}{{ value }}{% endif %}</td>
         {% endfor %}
       </tr>
     {% empty %}

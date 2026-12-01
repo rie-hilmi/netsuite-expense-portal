@@ -39,7 +39,7 @@ SIMPLE_QUERIES = [
     (Location, "SELECT id, name, parent, tranprefix, isinactive FROM location", {}),
     (ExpenseCategory, "SELECT id, name, description, isinactive FROM expensecategory", {"description": "description"}),
 ]
-SUBSIDIARY_QUERY = "SELECT id, name, currency, tranprefix, isinactive FROM subsidiary"
+SUBSIDIARY_QUERY = "SELECT id, name, parent, currency, tranprefix, isinactive FROM subsidiary"
 # Subsidiaries and locations bring NetSuite's Transaction Prefix (the default of their
 # Document number prefix). If an account's role cannot read it, they are pulled without it.
 OPTIONAL_COLUMN = ", tranprefix"
@@ -162,6 +162,8 @@ def pull_reference_data(client=None, stdout=None) -> dict:
         if subsidiaries is not None:
             for row in subsidiaries:
                 _upsert(Subsidiary, row, currency=_fk(Currency, row.get("currency")))
+            for row in subsidiaries:   # parents once every row exists
+                Subsidiary.objects.filter(ns_id=str(row["id"])).update(parent=_fk(Subsidiary, row.get("parent")))
             _set_doc_prefixes(Subsidiary, subsidiaries)
             counts["subsidiaries"] = len(subsidiaries)
         for row in employees:

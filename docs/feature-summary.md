@@ -112,7 +112,7 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
   - secrets encrypted with `FIELD_ENCRYPTION_KEYS`;
   - a *Test connection* button;
   - *Send the document number to NetSuite* (as `tranId`), off by default.
-- **Pulled nightly:** employees, categories, currencies, subsidiaries and locations (with NetSuite's Transaction Prefix), departments, classes and locations (with their parents), transaction types, accounting periods, exchange rates, and the options of custom-field lists.
+- **Pulled nightly:** employees, categories, currencies, subsidiaries, departments, classes and locations (with their parents; subsidiaries and locations also with NetSuite's Transaction Prefix), transaction types, accounting periods, exchange rates, and the options of custom-field lists.
 - **Pushed on approval:** the expense report is created or updated by external ID, with receipts uploaded through a RESTlet. Failures are retried. With the option on, the document number is sent as `tranId`.
 - **From NetSuite:** Paid status (and its reversal) and deleted transactions. On deletion, the approver rejects the report, the employee fixes it, and re-approval creates a new transaction. Each account has its own inbound key, which also identifies the account.
 - **Integration logs on both sides:** every call in either direction is logged (portal and a NetSuite custom record), with a failed-and-queued view and *Send* (Setup → NetSuite integration).
@@ -126,7 +126,7 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
   - **Expense:** My reports, Approvals, Team reports, Out of office;
   - **Setup:** each item shown only with a permission on it;
   - collapses to icons (remembered); slides in on phones.
-- **Setup pages in the portal:** approval rules and groups, category limits, expense categories, document numbering, custom fields, delegations, users, roles, employees, NetSuite data (read-only with parents, except the document number prefix), NetSuite connection, account settings (name, logo, time zone).
+- **Setup pages in the portal:** approval rules and groups, category limits, expense categories, document numbering, custom fields, delegations, users, roles, employees, NetSuite data (read-only except the document number prefix; subsidiaries, departments, classes and locations listed as an indented tree), NetSuite connection, account settings (name, logo, time zone).
 - **Time zone per account** for pages, dates and jobs.
 - **Audit trail:** each record shows who changed it and when.
 
@@ -314,7 +314,7 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 
 ## Known gaps / things to verify against a real NetSuite account
 - **Metadata catalog** used for the custom-field picker: `/services/rest/record/v1/metadata-catalog`. Field names and types may differ per account.
-- **Field names in the SuiteQL queries:** the `parent` fields on department/classification/location, `tranprefix` (Transaction Prefix) on subsidiary/location, and custom list options.
+- **Field names in the SuiteQL queries:** the `parent` fields on subsidiary/department/classification/location, `tranprefix` (Transaction Prefix) on subsidiary/location, and custom list options.
 - **Sending the document number as `tranId`** needs *Allow Override* on Expense Report auto-numbering; not yet tried against a real account.
 - **Payment status codes** sent by `customscript_exp_portal_payment_ue.js`, and the receipt RESTlet deployment.
 - Not built yet:

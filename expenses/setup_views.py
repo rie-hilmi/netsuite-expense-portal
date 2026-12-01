@@ -23,7 +23,8 @@ def _section(key, user, action=None):
 
 
 def _rows(section, objects):
-    return [{"obj": o, "cells": [(c.value(o), c.css) for c in section.columns]} for o in objects]
+    return [{"obj": o, "depth": getattr(o, "tree_depth", 0), "cells": [(c.value(o), c.css) for c in section.columns]}
+            for o in objects]
 
 
 @login_required
@@ -47,6 +48,9 @@ def setup_list(request, key):
         if value in options:
             qs = qs.filter(options[value])
         active_filters.append({"param": param, "label": label, "value": value, "choices": list(names.items())})
+    if section.tree:   # hierarchy order: parents first, children indented under them
+        from .models import tree_order
+        qs = tree_order(section.model, qs)
     page = _page(request, qs)
     return render(request, "expenses/setup/list.html", {
         "section": section, "rows": _rows(section, page), "page": page, "q": q, "filters": active_filters,

@@ -149,7 +149,7 @@ class DocumentNumberingForm(SetupForm):
 def prefix_form(model):
     """The edit form of a subsidiary/department/class/location: only its Document number prefix changes."""
     from_netsuite = issubclass(model, NetSuiteDocPrefix)
-    shown = ["name", "currency" if model is Subsidiary else "parent"]
+    shown = ["name", "parent", "currency"] if model is Subsidiary else ["name", "parent"]
     target, form_fields = model, [*shown, "doc_number_prefix"]
 
     class Form(SetupForm):
@@ -747,6 +747,7 @@ class Section:
     family: str = ""                  # sections shown as tabs on one page (e.g. NetSuite data)
     help: str = ""
     filters: list = field(default_factory=list)   # [(param, label, {value: Q})]
+    tree: bool = False                # records with a parent: listed in hierarchy order, indented
 
     @property
     def read_only(self):
@@ -785,8 +786,8 @@ def _reference(key, label, singular, model, icon="database", extra=(), form=None
 def _segment(key, label, singular, model, extra):
     return _reference(key, label, singular, model,
                       extra=[*extra, col("Document number prefix", _prefix_column, "font-mono text-xs")],
-                      form=prefix_form(model), search=("name", "doc_number_prefix"),
-                      queryset=lambda: model.objects.select_related(extra[0].label.lower()))
+                      form=prefix_form(model), search=("name", "doc_number_prefix"), tree=True,
+                      queryset=lambda: model.objects.select_related(*{"parent", extra[-1].label.lower()}))
 
 
 SECTIONS = [
@@ -884,7 +885,7 @@ SECTIONS = [
             help="Employees come from NetSuite. Here you set their portal login and their expense delegates: "
                  "people who can enter and submit expense reports for them."),
     # --- NetSuite reference data (read-only, shown as tabs on one page) ---------------
-    _segment("subsidiaries", "Subsidiaries", "subsidiary", Subsidiary, [col("Currency", "currency")]),
+    _segment("subsidiaries", "Subsidiaries", "subsidiary", Subsidiary, [col("Parent", "parent"), col("Currency", "currency")]),
     _segment("departments", "Departments", "department", Department, [col("Parent", "parent")]),
     _segment("classes", "Classes", "class", NsClass, [col("Parent", "parent")]),
     _segment("locations", "Locations", "location", Location, [col("Parent", "parent")]),

@@ -108,7 +108,7 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 
 ## Known gaps / things to verify against a real NetSuite account
 - **Metadata catalog** used for the custom-field picker: `/services/rest/record/v1/metadata-catalog`. Field names and types may differ per account.
-- **Field names in the SuiteQL queries:** the `parent` fields on department/classification/location, `tranprefix` (Transaction Prefix) on subsidiary/location, and custom list options.
+- **Field names in the SuiteQL queries:** the `parent` fields on subsidiary/department/classification/location, `tranprefix` (Transaction Prefix) on subsidiary/location, and custom list options.
 - **Sending the document number as `tranId`** needs *Allow Override* on Expense Report auto-numbering; not yet tried against a real account.
 - **Payment status codes** sent by `customscript_exp_portal_payment_ue.js`, and the receipt RESTlet deployment.
 - Not built yet:

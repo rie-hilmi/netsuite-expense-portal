@@ -63,7 +63,34 @@ class NetSuiteDocPrefix(models.Model):
         self.doc_number_prefix_overridden = value != self.ns_doc_number_prefix
 
 
+def tree_order(model, objects):
+    """
+    `objects` (records of a model with a `parent`) in NetSuite's hierarchy order: each parent followed
+    by its children, by name. Sets `tree_depth` on each (0 = top level), using the whole tree, so a
+    filtered list keeps its indentation.
+    """
+    rows = {pk: (parent_id, name) for pk, parent_id, name in model.objects.values_list("pk", "parent_id", "name")}
+
+    def path(pk):
+        names, seen = [], set()
+        while pk in rows and pk not in seen:     # cycles in bad data stop the walk
+            seen.add(pk)
+            parent_id, name = rows[pk]
+            names.append((name.lower(), pk))
+            pk = parent_id
+        return names[::-1]
+
+    keyed = []
+    for obj in objects:
+        p = path(obj.pk) or [(obj.name.lower(), obj.pk)]
+        obj.tree_depth = len(p) - 1
+        keyed.append((p, obj))
+    return [obj for _, obj in sorted(keyed, key=lambda item: item[0])]
+
+
 class Subsidiary(NetSuiteRecord, NetSuiteDocPrefix):
+    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="children",
+                               help_text="The parent subsidiary in NetSuite.")
     currency = models.ForeignKey("Currency", null=True, blank=True, on_delete=models.SET_NULL)
     doc_number_prefix = models.CharField("document number prefix", max_length=20, blank=True,
                                          help_text=DOC_PREFIX_HELP % "subsidiary")
