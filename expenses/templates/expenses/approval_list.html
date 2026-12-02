@@ -67,7 +67,7 @@
   const reason = form.querySelector('[data-bulk-reason]');
   const update = () => {
     const n = items().filter((i) => i.checked).length;
-    if (count) count.textContent = n ? '{{ _("%s selected")|escapejs }}'.replace('%s', n) : '{{ _("Tick reports to approve or reject several at once.")|escapejs }}';
+    if (count) count.textContent = n ? '{{ _("{n} selected")|escapejs }}'.replace('{n}', n) : '{{ _("Tick reports to approve or reject several at once.")|escapejs }}';
     form.querySelectorAll('[data-bulk-button]').forEach((b) => { b.disabled = !n; });
     const rej = form.querySelector('[data-bulk-reject]'); if (rej && n) rej.disabled = !reason.value.trim();
     if (all) all.checked = n && n === items().length;

@@ -227,6 +227,14 @@
   .btn-remove { @apply cursor-pointer px-1.5 py-1 text-slate-400 hover:text-red-600; }
   input[data-file]:focus-visible + .sublist-btn { @apply ring-2 ring-brand-500; }
 
+  /* Comments: @ mentions */
+  .mention { @apply rounded bg-brand-50 px-0.5 font-medium text-brand-700; }
+  .mention-list { @apply absolute left-0 z-20 mt-1 max-h-64 w-full max-w-sm overflow-y-auto rounded-md border border-slate-200 bg-white py-1 shadow-lg; }
+  .mention-option { @apply flex cursor-pointer flex-col px-3 py-1.5 text-sm text-slate-800 hover:bg-slate-50; }
+  .mention-option.active { @apply bg-brand-50; }
+  .mention-email { @apply text-xs text-slate-500; }
+  .mention-empty { @apply px-3 py-1.5 text-sm text-slate-500; }
+
   /* Dashboard charts: thin single-series bars (one brand hue), 4px rounded data ends, recessive tracks */
   .chart-columns { @apply flex h-48 items-end gap-0.5 sm:gap-2; }
   .chart-column { @apply flex h-full min-w-0 flex-1 flex-col items-center gap-1; }

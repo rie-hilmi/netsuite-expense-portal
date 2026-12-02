@@ -283,7 +283,11 @@ def report_detail(request, pk):
         "can_repeat": not report.is_settlement and not report.is_cash_advance
                       and services.acts_for(request.user, report.employee),
         "settlement": getattr(report, "settlement", None) if report.is_cash_advance else None,
-        "comments": report.comments.select_related("author"),
+        "comments": report.comments.filter(parent=None).select_related("author").prefetch_related(
+            "mentions", "replies__author", "replies__mentions"),
+        "comment_count": report.comments.count(),
+        "mention_people": [{"id": u.pk, "name": services.display_name(u), "email": u.email}
+                           for u in services.mentionable(report, request.user)],
     })
 
 
@@ -292,7 +296,11 @@ def report_detail(request, pk):
 def report_comment(request, pk):
     report = get_object_or_404(services.visible_reports(request.user), pk=pk)
     try:
-        services.add_comment(report, request.user, request.POST.get("text", ""))
+        parent = request.POST.get("parent") or None
+        if parent is not None and not parent.isdigit():
+            raise ValidationError(_("The comment you reply to is not on this report."))
+        services.add_comment(report, request.user, request.POST.get("text", ""), parent=parent and int(parent),
+                             mentions=request.POST.getlist("mention"))
         messages.success(request, _("Comment added."))
     except ValidationError as exc:
         messages.error(request, " ".join(exc.messages))

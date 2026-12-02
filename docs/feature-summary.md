@@ -145,6 +145,7 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
 - **Corporate cards** (Setup → Corporate cards, Card transactions → Import statement): CSV statements, charges routed to the card holder by the last 4 digits, duplicates skipped, refunds excluded; employees add charges to reports (Expense → Card transactions); card lines are fixed, not reimbursed, and sent to NetSuite as Non-reimbursable. API endpoints too.
 - **Recurring reports:** *Repeat monthly* on a report; a draft is created on the chosen day each month and the employee is e-mailed.
 - **Custom fields in rules and limits:** approval rules and category limits can require header custom field values (e.g. route by project or cost center); the rule tester takes them too.
+- **Comments with @ tags and replies:** type @ to tag anyone who can open the report (they get their own e-mail and follow the conversation); *Reply* answers a comment, shown under it. Also in the API.
 - **Single sign-on in the mobile app:** system browser → company provider → one-time code → `POST /api/v1/auth/sso/token/`; accepted by accounts that require SSO.
 
 ## 5. NetSuite integration

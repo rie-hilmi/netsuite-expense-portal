@@ -701,12 +701,29 @@ class ReportCommentSerializer(serializers.Serializer):
     id = serializers.IntegerField(read_only=True)
     author = serializers.SerializerMethodField()
     author_id = serializers.IntegerField(read_only=True, allow_null=True)
-    text = serializers.CharField(max_length=4000)
+    text = serializers.CharField(max_length=4000, help_text="Tag people by writing @ and their name exactly as "
+                                                            "GET …/comments/people/ returns it")
+    parent = serializers.IntegerField(source="parent_id", required=False, allow_null=True,
+                                      help_text="Reply to this comment (replies are one level deep)")
+    mentions = serializers.ListField(child=serializers.IntegerField(), required=False, write_only=True,
+                                     help_text="Ids of the people tagged in the text (from …/comments/people/); "
+                                               "returned as the people actually tagged")
     created_at = serializers.DateTimeField(read_only=True)
+
+    def to_representation(self, comment):
+        data = super().to_representation(comment)
+        data["mentions"] = [u.pk for u in comment.mentions.all()]
+        return data
 
     def get_author(self, comment) -> str:
         a = comment.author
         return (a.get_full_name() or a.email) if a else ""
+
+
+class MentionPersonSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField(help_text="Write it after @ in the comment text")
+    email = serializers.CharField()
 
 
 class BulkDecisionSerializer(serializers.Serializer):

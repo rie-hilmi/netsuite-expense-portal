@@ -32,10 +32,10 @@ from . import serializers as s
 from .idempotency import IdempotencyMixin
 
 
-def run_service(fn, *args):
+def run_service(fn, *args, **kwargs):
     """Translate the workflow's Django exceptions into API errors."""
     try:
-        return fn(*args)
+        return fn(*args, **kwargs)
     except DjangoValidationError as exc:
         raise exceptions.ValidationError({"detail": exc.messages})
     except DjangoPermissionDenied:
@@ -319,9 +319,20 @@ class ExpenseReportViewSet(IdempotencyMixin, viewsets.ModelViewSet):
         if request.method == "POST":
             ser = s.ReportCommentSerializer(data=request.data)
             ser.is_valid(raise_exception=True)
-            comment = run_service(services.add_comment, report, request.user, ser.validated_data["text"])
+            comment = run_service(services.add_comment, report, request.user, ser.validated_data["text"],
+                                  parent=ser.validated_data.get("parent_id"),
+                                  mentions=ser.validated_data.get("mentions") or ())
             return Response(s.ReportCommentSerializer(comment).data, status=status.HTTP_201_CREATED)
-        return Response(s.ReportCommentSerializer(report.comments.select_related("author"), many=True).data)
+        return Response(s.ReportCommentSerializer(report.comments.select_related("author").prefetch_related(
+            "mentions"), many=True).data)
+
+    @extend_schema(summary="People who can be tagged (@) in a comment on this report",
+                   responses=s.MentionPersonSerializer(many=True))
+    @action(detail=True, methods=["get"], url_path="comments/people")
+    def comment_people(self, request, pk=None):
+        report = self.get_object()
+        return Response([{"id": u.pk, "name": services.display_name(u), "email": u.email}
+                         for u in services.mentionable(report, request.user)])
 
     @extend_schema(summary="Create the settlement of a paid Cash Advance (pre-filled draft; idempotent)",
                    request=None, responses={201: s.ExpenseReportSerializer})

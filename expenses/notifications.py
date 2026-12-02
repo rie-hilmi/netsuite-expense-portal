@@ -26,8 +26,15 @@ EVENTS = {
     "netsuite_deleted": (gettext_noop("Action needed: the NetSuite transaction for {ref} was deleted"), "approver_of_record"),
     "settlement_reminder": (gettext_noop("Please settle your Cash Advance {ref}"), "employee"),
     "comment": (gettext_noop("New comment on {ref} ({employee})"), "participants"),
+    "mention": (gettext_noop("{author} mentioned you on {ref} ({employee})"), "mentioned"),
     "recurring_created": (gettext_noop("Your monthly report {ref} is ready to check and submit"), "employee"),
 }
+
+
+def services_display(user):
+    from .services import display_name
+
+    return display_name(user)
 
 
 def notify(event: str, report, **extra):
@@ -54,7 +61,13 @@ def recipients(event: str, report, extra=None) -> list[str]:
         if report.entered_on_behalf and report.entered_by and report.entered_by.is_active:
             addresses.append(report.entered_by.email)   # the expense delegate who entered it
     elif audience == "participants":
-        addresses = [u.email for u in services.comment_participants(report, extra.get("author_id"))]
+        addresses = [u.email for u in services.comment_participants(report, extra.get("author_id"),
+                                                                    extra.get("exclude_ids") or ())]
+    elif audience == "mentioned":
+        from django.contrib.auth import get_user_model
+
+        addresses = list(get_user_model().objects.filter(pk__in=extra.get("mention_ids") or [], is_active=True)
+                         .values_list("email", flat=True))
     elif audience == "approver_of_record" and report.approved_by and report.approved_by.is_active:
         addresses = [report.approved_by.email]
     else:
@@ -84,15 +97,18 @@ def send(event: str, report_id: int, extra=None) -> str:
         "url": settings.PORTAL_BASE_URL + reverse("expenses:report_detail", args=[report.pk]),
         **(extra or {}),
     }
-    if event == "comment":
+    if event in ("comment", "mention"):
         from .models import ReportComment
 
         context["comment"] = ReportComment.objects.select_related("author").filter(
             pk=(extra or {}).get("comment_id")).first()
         if context["comment"] is None:
             return "comment gone"
+
     def subject():
-        text = _(EVENTS[event][0]).format(ref=report.reference, employee=report.employee.name)
+        author = context.get("comment") and context["comment"].author
+        text = _(EVENTS[event][0]).format(ref=report.reference, employee=report.employee.name,
+                                          author=services_display(author) if author else "")
         if (extra or {}).get("reminder") and event != "reminder":
             text = _("Reminder: %(subject)s") % {"subject": text}
         return text

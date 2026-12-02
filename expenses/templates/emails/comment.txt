@@ -1,4 +1,4 @@
-{% load portal_extras i18n %}{% autoescape off %}{% blocktranslate with who=comment.author|person ref=report.reference name=report.employee.name %}{{ who }} commented on expense report {{ ref }} from {{ name }}:{% endblocktranslate %}
+{% load portal_extras i18n %}{% autoescape off %}{% if comment.parent_id %}{% blocktranslate with who=comment.author|person ref=report.reference name=report.employee.name %}{{ who }} replied in the comments on expense report {{ ref }} from {{ name }}:{% endblocktranslate %}{% else %}{% blocktranslate with who=comment.author|person ref=report.reference name=report.employee.name %}{{ who }} commented on expense report {{ ref }} from {{ name }}:{% endblocktranslate %}{% endif %}
 
 {{ comment.text }}
 

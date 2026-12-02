@@ -179,7 +179,7 @@
       const count = box.querySelector('[data-checklist-count]');
       const update = () => {
         const n = box.querySelectorAll('input[type=checkbox]:checked').length;
-        if (count) count.textContent = n ? '{{ _("%s selected")|escapejs }}'.replace('%s', n) : '{{ _("None selected")|escapejs }}';
+        if (count) count.textContent = n ? '{{ _("{n} selected")|escapejs }}'.replace('{n}', n) : '{{ _("None selected")|escapejs }}';
       };
       box.addEventListener('change', update);
       update();

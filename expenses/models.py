@@ -1204,6 +1204,10 @@ class ReportComment(TenantScoped):
     report = models.ForeignKey(ExpenseReport, on_delete=models.CASCADE, related_name="comments")
     author = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
     text = models.TextField(max_length=4000)
+    parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.CASCADE, related_name="replies",
+                               help_text="The comment this replies to (replies are one level deep).")
+    mentions = models.ManyToManyField(settings.AUTH_USER_MODEL, blank=True, related_name="+",
+                                      help_text="People tagged with @ (they get an e-mail).")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -639,8 +639,17 @@ Every report has a **Communication** section, like NetSuite's Communication subt
 * **Who is told:** a new comment is e-mailed to the employee, the delegate who entered the
   report, the current approvers, whoever approved it and everyone who commented before,
   except its author.
+* **Tag people (@):** type `@` and a few letters of a name or e-mail address, then pick the person
+  (arrow keys and Enter, or click). Only people who can open the report are offered: the employee
+  and their delegates, the supervisor chain, approvers, Finance and anyone whose role sees every
+  report. A tagged person gets their own e-mail ("… mentioned you on …") and follows the
+  conversation from then on. Tags are highlighted in the comment.
+* **Reply:** *Reply* under a comment answers it; replies are shown under it, one level deep. A
+  reply is e-mailed like a comment ("… replied").
 * Comments are kept as written (no editing or deleting), next to the report's history.
-* API: `GET` / `POST /reports/{id}/comments/`.
+* API: `GET` / `POST /reports/{id}/comments/` (with `parent` to reply and `mentions` with the ids of
+  the tagged people, written as `@Name` in the text) and `GET /reports/{id}/comments/people/` (who can
+  be tagged).
 
 ### Email notifications
 Emails are sent by the background worker, so a slow mail server never delays a page.
@@ -653,6 +662,7 @@ Each email has a plain-text and an HTML version with a link to the report.
 | Approved / returned (with the reason) | the employee |
 | Paid / payment reversed (reported by NetSuite) | the employee |
 | New comment | everyone involved in the report except its author (see [Communication](#communication-comments)) |
+| Tagged in a comment (@) | the tagged person (instead of the general comment e-mail) |
 | Cash Advance not settled after the *Remind after* days | the employee and their delegate; the last reminder also goes to their supervisor |
 
 * **Setup:** set `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,

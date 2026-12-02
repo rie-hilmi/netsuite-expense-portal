@@ -1,0 +1,7 @@
+{% load i18n portal_extras %}<div class="flex flex-wrap items-baseline gap-x-2 text-sm">
+  {% if reply %}<i class="bi bi-arrow-return-right text-slate-400" aria-hidden="true"></i>{% endif %}
+  <strong>{% if c.author %}{{ c.author|person }}{% else %}{% translate "Former user" %}{% endif %}</strong>
+  {% if c.author_id == report.employee.user_id %}<span class="badge badge-draft">{% translate "Employee" %}</span>{% endif %}
+  <span class="tabular-nums text-xs text-slate-500">{{ c.created_at|date:"Y-m-d H:i" }}</span>
+</div>
+<p class="mt-1 text-sm whitespace-pre-line text-slate-800">{{ c|comment_text }}</p>

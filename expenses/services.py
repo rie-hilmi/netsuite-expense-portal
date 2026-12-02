@@ -4,6 +4,7 @@ import logging
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
+from django.utils.translation import gettext as _
 from django.utils import timezone
 
 from . import routing
@@ -581,24 +582,83 @@ def can_comment(user, report) -> bool:
     return user.is_authenticated and visible_reports(user).filter(pk=report.pk).exists()
 
 
-def add_comment(report, user, text):
+def mentionable(report, user=None):
+    """People who can be tagged (@) in a comment: everyone involved in the report or able to see every
+    report, kept only if they can open this one. Sorted by name; `user` (the writer) left out."""
+    from django.contrib.auth import get_user_model
+
+    from tenants.models import Membership, Restriction
+
+    from .models import ApprovalGroup
+
+    cached = getattr(report, "_mentionable", None)
+    if cached is None:
+        User = get_user_model()
+        ids = set()
+        employee = report.employee
+        if employee.user_id:
+            ids.add(employee.user_id)
+        ids |= set(employee.expense_delegates.values_list("pk", flat=True))
+        if report.entered_by_id:
+            ids.add(report.entered_by_id)
+        boss, seen = employee.supervisor, set()
+        while boss is not None and boss.pk not in seen and len(seen) < 6:   # the supervisor chain
+            seen.add(boss.pk)
+            if boss.user_id:
+                ids.add(boss.user_id)
+            boss = boss.supervisor
+        for step in report.approval_steps.all():
+            ids |= {i for i in (step.user_id, step.acted_by_id) if i}
+            if step.group_id:
+                ids |= set(step.group.members.values_list("pk", flat=True))
+        if report.approved_by_id:
+            ids.add(report.approved_by_id)
+        finance = ApprovalGroup.finance()
+        if finance:
+            ids |= set(finance.members.values_list("pk", flat=True))
+        ids |= set(report.comments.exclude(author=None).values_list("author_id", flat=True))
+        ids |= set(Membership.objects.filter(is_active=True).filter(
+            Q(is_admin=True) | Q(roles__restriction=Restriction.NONE)).values_list("user_id", flat=True))
+        members = set(Membership.objects.filter(is_active=True, user_id__in=ids).values_list("user_id", flat=True))
+        people = [u for u in User.objects.filter(pk__in=members, is_active=True)
+                  if visible_reports(u).filter(pk=report.pk).exists()]
+        cached = sorted(people, key=lambda u: display_name(u).lower())
+        report._mentionable = cached
+    return [u for u in cached if user is None or u.pk != user.pk]
+
+
+def add_comment(report, user, text, parent=None, mentions=()):
+    """A comment, or a reply to one (`parent`). `mentions`: ids of people tagged with @Name in the text;
+    they get their own e-mail (only people who can open the report can be tagged)."""
     from .models import ReportComment
 
     text = (text or "").strip()
     if not text:
-        raise ValidationError("Write a comment first.")
+        raise ValidationError(_("Write a comment first."))
     if len(text) > 4000:
-        raise ValidationError("A comment can have at most 4,000 characters.")
+        raise ValidationError(_("A comment can have at most 4,000 characters."))
     if not can_comment(user, report):
         raise PermissionDenied
-    comment = ReportComment.objects.create(report=report, author=user, text=text)
-    notify("comment", report, comment_id=comment.pk, author_id=user.pk)
+    if parent is not None:
+        if not isinstance(parent, ReportComment):
+            parent = ReportComment.objects.filter(pk=parent, report=report).first()
+        if parent is None or parent.report_id != report.pk:
+            raise ValidationError(_("The comment you reply to is not on this report."))
+        parent = parent.parent or parent                   # replies stay one level deep
+    wanted = {int(m) for m in mentions if str(m).isdigit()}
+    tagged = [u for u in mentionable(report, user) if u.pk in wanted and f"@{display_name(u)}" in text]
+    comment = ReportComment.objects.create(report=report, author=user, text=text, parent=parent)
+    if tagged:
+        comment.mentions.set(tagged)
+        notify("mention", report, comment_id=comment.pk, author_id=user.pk, mention_ids=[u.pk for u in tagged])
+    notify("comment", report, comment_id=comment.pk, author_id=user.pk, exclude_ids=[u.pk for u in tagged])
     return comment
 
 
-def comment_participants(report, author_id=None):
+def comment_participants(report, author_id=None, exclude_ids=()):
     """Who hears about a new comment: the employee, the delegate who entered it, current approvers,
-    whoever approved it and earlier commenters, minus the author."""
+    whoever approved it, earlier commenters and people tagged before, minus the author (and `exclude_ids`,
+    e.g. people tagged in this comment, who get their own e-mail)."""
     users = []
     if report.employee.user_id:
         users.append(report.employee.user)
@@ -609,7 +669,10 @@ def comment_participants(report, author_id=None):
     if report.approved_by_id:
         users.append(report.approved_by)
     users += [c.author for c in report.comments.select_related("author") if c.author_id]
-    seen, out = set(), []
+    from django.contrib.auth import get_user_model
+
+    users += list(get_user_model().objects.filter(pk__in=report.comments.values("mentions")))
+    seen, out = set(exclude_ids or ()), []
     for u in users:
         if u and u.is_active and u.pk != author_id and u.pk not in seen and u.email:
             seen.add(u.pk)

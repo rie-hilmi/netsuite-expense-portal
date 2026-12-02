@@ -146,27 +146,36 @@
 {% endif %}
 
 <div class="card mb-4" id="comments">
-  <div class="card-header flex items-center gap-2"><i class="bi bi-chat-left-text"></i> {% translate "Communication" %}{% if comments %} <span class="text-slate-400">({{ comments|length }})</span>{% endif %}</div>
+  <div class="card-header flex items-center gap-2"><i class="bi bi-chat-left-text"></i> {% translate "Communication" %}{% if comment_count %} <span class="text-slate-400">({{ comment_count }})</span>{% endif %}</div>
   {% if comments %}
   <ol class="divide-y divide-slate-100">
     {% for c in comments %}
-    <li class="px-4 py-3">
-      <div class="flex flex-wrap items-baseline gap-x-2 text-sm">
-        <strong>{% if c.author %}{{ c.author|person }}{% else %}{% translate "Former user" %}{% endif %}</strong>
-        {% if c.author_id == report.employee.user_id %}<span class="badge badge-draft">{% translate "Employee" %}</span>{% endif %}
-        <span class="tabular-nums text-xs text-slate-500">{{ c.created_at|date:"Y-m-d H:i" }}</span>
-      </div>
-      <p class="mt-1 text-sm whitespace-pre-line text-slate-800">{{ c.text }}</p>
+    <li class="px-4 py-3" id="comment-{{ c.pk }}">
+      {% include "expenses/_comment.html" %}
+      {% if c.replies.all %}
+      <ol class="mt-2 space-y-2 border-l-2 border-slate-100 pl-4">
+        {% for c in c.replies.all %}<li id="comment-{{ c.pk }}">{% include "expenses/_comment.html" with reply=True %}</li>{% endfor %}
+      </ol>
+      {% endif %}
+      <button type="button" class="btn btn-link btn-sm mt-1 px-0" data-toggle="#reply-{{ c.pk }}"><i class="bi bi-reply"></i> {% translate "Reply" %}</button>
+      <form method="post" action="{% url 'expenses:report_comment' report.pk %}" id="reply-{{ c.pk }}" class="mention-form mt-2 hidden space-y-2 pl-4">{% csrf_token %}
+        <input type="hidden" name="parent" value="{{ c.pk }}">
+        <label class="sr-only" for="reply-text-{{ c.pk }}">{% translate "Reply" %}</label>
+        <div class="relative"><textarea id="reply-text-{{ c.pk }}" name="text" rows="2" maxlength="4000" class="input" data-mention placeholder="{% translate 'Write a reply. Type @ to tag someone.' %}" required></textarea></div>
+        <div class="flex gap-2"><button class="btn btn-secondary btn-sm"><i class="bi bi-send"></i> {% translate "Reply" %}</button>
+          <button type="button" class="btn btn-link btn-sm" data-toggle="#reply-{{ c.pk }}">{% translate "Cancel" %}</button></div>
+      </form>
     </li>
     {% endfor %}
   </ol>
   {% endif %}
-  <form method="post" action="{% url 'expenses:report_comment' report.pk %}" class="flex flex-col gap-2 border-t border-slate-100 p-4">{% csrf_token %}
+  <form method="post" action="{% url 'expenses:report_comment' report.pk %}" class="mention-form flex flex-col gap-2 border-t border-slate-100 p-4">{% csrf_token %}
     <label class="sr-only" for="comment-text">{% translate "Comment" %}</label>
-    <textarea id="comment-text" name="text" rows="2" maxlength="4000" class="input" placeholder="{% translate 'Ask a question or add a note. Everyone involved in this report gets it by e-mail.' %}" required></textarea>
+    <div class="relative"><textarea id="comment-text" name="text" rows="2" maxlength="4000" class="input" data-mention placeholder="{% translate 'Ask a question or add a note. Type @ to tag someone. Everyone involved in this report gets it by e-mail.' %}" required></textarea></div>
     <button class="btn btn-secondary self-start"><i class="bi bi-send"></i> {% translate "Add comment" %}</button>
   </form>
 </div>
+{{ mention_people|json_script:"mention-people" }}
 
 {% if history %}
 <details class="card mb-4" {% if request.GET.history %}open{% endif %}>
@@ -205,4 +214,70 @@
 <h2 class="mb-2 text-sm font-semibold text-slate-500">{% translate "Integration log (this report)" %}</h2>
 {% with logs=integration_logs %}{% include "expenses/_integration_log_table.html" %}{% endwith %}
 {% endif %}
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ csp_nonce }}">
+  // @ mentions: type @ in a comment and pick a person; the form sends their id as "mention"
+  (() => {
+    const people = JSON.parse(document.getElementById('mention-people').textContent || '[]');
+    const noMatch = '{{ _("Nobody with that name can see this report")|escapejs }}';
+    document.querySelectorAll('textarea[data-mention]').forEach((area) => {
+      const form = area.closest('form');
+      const list = document.createElement('ul');
+      list.className = 'mention-list hidden';
+      list.setAttribute('role', 'listbox');
+      area.parentElement.appendChild(list);
+      let start = -1, active = 0, shown = [];
+      const close = () => { list.classList.add('hidden'); start = -1; };
+      const choose = (p) => {
+        const before = area.value.slice(0, start), after = area.value.slice(area.selectionStart);
+        area.value = `${before}@${p.name} ${after}`;
+        const caret = before.length + p.name.length + 2;
+        area.setSelectionRange(caret, caret);
+        if (!form.querySelector(`input[name=mention][value="${p.id}"]`)) {
+          const input = document.createElement('input');
+          input.type = 'hidden'; input.name = 'mention'; input.value = p.id;
+          form.appendChild(input);
+        }
+        close(); area.focus();
+      };
+      const render = () => {
+        list.innerHTML = '';
+        if (!shown.length) {
+          const li = document.createElement('li'); li.className = 'mention-empty'; li.textContent = noMatch;
+          list.appendChild(li);
+        }
+        shown.forEach((p, i) => {
+          const li = document.createElement('li');
+          li.className = 'mention-option' + (i === active ? ' active' : '');
+          li.setAttribute('role', 'option');
+          const name = document.createElement('span'); name.textContent = p.name;
+          const email = document.createElement('span'); email.className = 'mention-email'; email.textContent = p.email;
+          li.append(name, email);
+          li.addEventListener('mousedown', (e) => { e.preventDefault(); choose(p); });
+          list.appendChild(li);
+        });
+        list.classList.remove('hidden');
+      };
+      area.addEventListener('input', () => {
+        const upto = area.value.slice(0, area.selectionStart);
+        const match = upto.match(/(^|\s)@([^@\n]{0,40})$/);
+        if (!match) { close(); return; }
+        start = upto.length - match[2].length - 1;
+        const q = match[2].toLowerCase();
+        shown = people.filter((p) => p.name.toLowerCase().includes(q) || p.email.toLowerCase().includes(q)).slice(0, 8);
+        active = 0;
+        render();
+      });
+      area.addEventListener('keydown', (e) => {
+        if (list.classList.contains('hidden') || !shown.length) return;
+        if (e.key === 'ArrowDown') { active = (active + 1) % shown.length; render(); e.preventDefault(); }
+        else if (e.key === 'ArrowUp') { active = (active - 1 + shown.length) % shown.length; render(); e.preventDefault(); }
+        else if (e.key === 'Enter' || e.key === 'Tab') { choose(shown[active]); e.preventDefault(); }
+        else if (e.key === 'Escape') close();
+      });
+      area.addEventListener('blur', () => setTimeout(close, 150));
+    });
+  })();
+</script>
 {% endblock %}

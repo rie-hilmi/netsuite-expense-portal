@@ -1425,6 +1425,11 @@ Each e-mail has a plain-text and an HTML part; the link opens the report.
 | SPD-18 | Setup → Category limits: Meals 250 USD for cost center Head Office (demo) | A Meals line of 200 USD with cost center Head Office: no warning; with another cost center: over the general limit |
 | SPD-19 | Mobile app (or curl): open `/accounts/sso/?email=…&app_redirect=claimbucket://sso&code_challenge=…`, sign in at the provider | Browser opens `claimbucket://sso?code=…`; `POST /api/v1/auth/sso/token/` with the verifier returns tokens; a second use of the code fails |
 
+| SPD-20 | As Alex on a report waiting for him: in Communication type `Hi @fi` | A list shows Fiona Finance (only people who can open the report) |
+| SPD-21 | Press Enter, finish the sentence and *Add comment* | "@Fiona Finance" is highlighted; Fiona gets "Alex Manager mentioned you on …"; Sam gets "New comment on …" |
+| SPD-22 | Click *Reply* under the comment, write and send | The reply appears under the comment; Sam and Fiona get an e-mail saying Alex replied |
+| SPD-23 | Type `@eve` (someone who cannot see the report) | "Nobody with that name can see this report" |
+
 **Result:** ☐ Pass ☐ Fail · Notes:
 
 ---
@@ -1442,7 +1447,7 @@ Each e-mail has a plain-text and an HTML part; the link opens the report.
 | Document numbering and segments (DN, SEG) | 12 | | | | |
 | Setup (SET) | 6 | | | | |
 | Production hardening (HARD) | 25 | | | | |
-| Spending features (SPD) | 19 | | | | |
+| Spending features (SPD) | 23 | | | | |
 | Saved searches (SS) | 7 | | | | |
 | NetSuite integration (NS) | 7 | | | | |
 | Search, API, e-mail, security (SR, API, MAIL, SEC) | 6 groups | | | | |
