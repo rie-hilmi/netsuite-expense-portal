@@ -54,7 +54,7 @@ class Provider:
         return mock.Mock(get_signing_key_from_jwt=lambda token: mock.Mock(key=KEY.public_key()))
 
 
-class SsoTests(TenantTestCase):
+class SsoBase(TenantTestCase):
     def setUp(self):
         super().setUp()
         cache.clear()
@@ -79,6 +79,8 @@ class SsoTests(TenantTestCase):
         self.provider.claims = {"email": email, **claims}
         return self.client.get(reverse("sso_callback"), {"code": "abc", "state": query["state"][0]})
 
+
+class SsoTests(SsoBase):
     def test_sign_in_existing_member(self):
         r = self.sign_in()
         self.assertEqual(r.status_code, 302)
@@ -180,3 +182,56 @@ class SsoTests(TenantTestCase):
         self.assertEqual(r.status_code, 302)
         self.config.refresh_from_db()
         self.assertEqual((self.config.client_id, self.config.client_secret), ("client-2", "s3cret"))   # secret kept
+
+
+class MobileSsoTests(SsoBase):
+    """The app: system browser → provider → app_redirect?code=… → POST /auth/sso/token/."""
+
+    VERIFIER = "v" * 64
+
+    def challenge(self, verifier=None):
+        import base64
+        import hashlib
+
+        digest = hashlib.sha256((verifier or self.VERIFIER).encode()).digest()
+        return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+    def app_code(self, redirect_uri="claimbucket://sso"):
+        r = self.client.get(reverse("sso_start"), {"email": "ann@acme.com", "app_redirect": redirect_uri,
+                                                   "code_challenge": self.challenge()})
+        self.assertEqual(r.status_code, 302, r.content[:300])
+        query = parse_qs(urlparse(r["Location"]).query)
+        self.provider.nonce = query["nonce"][0]
+        self.provider.claims = {"email": "ann@acme.com"}
+        r = self.client.get(reverse("sso_callback"), {"code": "abc", "state": query["state"][0]})
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r["Location"].startswith("claimbucket://sso?code="))
+        self.assertNotIn("_auth_user_id", self.client.session)          # no web session for the app
+        return parse_qs(urlparse(r["Location"]).query)["code"][0]
+
+    def test_full_flow_and_enforced_account(self):
+        from rest_framework.test import APIClient
+
+        self.config.enforce = True
+        self.config.save()
+        code = self.app_code()
+        api = APIClient()
+        r = api.post("/api/v1/auth/sso/token/", {"code": code, "code_verifier": self.VERIFIER}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        access = r.json()["access"]
+        r = api.get("/api/v1/me/", HTTP_AUTHORIZATION=f"Bearer {access}")
+        self.assertEqual(r.status_code, 200, r.content)       # accepted although the account requires SSO
+        r = api.post("/api/v1/auth/sso/token/", {"code": code, "code_verifier": self.VERIFIER}, format="json")
+        self.assertEqual(r.status_code, 400)                  # once only
+
+    def test_wrong_verifier(self):
+        from rest_framework.test import APIClient
+
+        code = self.app_code()
+        r = APIClient().post("/api/v1/auth/sso/token/", {"code": code, "code_verifier": "w" * 64}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+    def test_unregistered_redirect_refused(self):
+        r = self.client.get(reverse("sso_start"), {"email": "ann@acme.com", "app_redirect": "evil://steal",
+                                                   "code_challenge": self.challenge()})
+        self.assertEqual(r.status_code, 400)

@@ -226,6 +226,18 @@
   .sublist-btn.attach { @apply px-1.5 py-px; }
   .btn-remove { @apply cursor-pointer px-1.5 py-1 text-slate-400 hover:text-red-600; }
   input[data-file]:focus-visible + .sublist-btn { @apply ring-2 ring-brand-500; }
+
+  /* Dashboard charts: thin single-series bars (one brand hue), 4px rounded data ends, recessive tracks */
+  .chart-columns { @apply flex h-48 items-end gap-0.5 sm:gap-2; }
+  .chart-column { @apply flex h-full min-w-0 flex-1 flex-col items-center gap-1; }
+  .chart-column-track { @apply flex w-full flex-1 items-end border-b border-slate-200; }
+  .chart-column-bar { @apply mx-auto w-full max-w-10 rounded-t bg-brand-500 hover:bg-brand-700; }
+  .chart-column-label { @apply text-[11px] text-slate-500; }
+  .chart-row { @apply grid grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-3 text-sm sm:grid-cols-[minmax(0,12rem)_1fr_auto]; }
+  .chart-row-label { @apply truncate text-slate-700; }
+  .chart-row-track { @apply h-2.5 rounded-r bg-slate-100; }
+  .chart-row-bar { @apply h-2.5 rounded-r bg-brand-500 hover:bg-brand-700; }
+  .chart-row-value { @apply text-right text-xs tabular-nums text-slate-600; }
 }
 
 /* Sidebar states (set on <html> by the menu button) */
@@ -242,4 +254,5 @@ html[data-sidebar-open] .sidebar { translate: 0 0; }
   html[data-sidebar="collapsed"] .sidebar nav { padding-left: 0.5rem; padding-right: 0.5rem; }
   html[data-sidebar="collapsed"] .side-collapse { justify-content: center; padding-left: 0; padding-right: 0; }
   html[data-sidebar="collapsed"] .side-collapse-icon { transform: rotate(180deg); }
+
 }

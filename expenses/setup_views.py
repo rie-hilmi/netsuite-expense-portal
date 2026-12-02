@@ -59,6 +59,7 @@ def setup_list(request, key):
         "section": section, "rows": _rows(section, page), "page": page, "q": q, "filters": active_filters,
         "tabs": family_tabs(section, request.user), "family_label": FAMILIES.get(section.family, ""),
         "can_add": section.allowed(request.user, "add"),
+        "can_import": bool(section.action) and request.user.has_perm(section.perm("add")),
     })
 
 

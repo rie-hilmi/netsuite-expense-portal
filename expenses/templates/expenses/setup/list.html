@@ -9,7 +9,10 @@
     {% if section.help %}<p class="page-lead">{{ section.help }}</p>{% endif %}
     {% if section.read_only %}<p class="page-lead"><i class="bi bi-cloud-download"></i> Read-only: comes from NetSuite with the reference-data refresh.</p>{% endif %}
   </div>
+  <div class="flex flex-wrap gap-2">
+  {% if section.action and can_import %}<a href="{% url section.action.1 %}" class="btn btn-secondary"><i class="bi bi-{{ section.action.2 }}"></i> {{ section.action.0 }}</a>{% endif %}
   {% if can_add %}<a href="{% url 'expenses:setup_add' section.key %}" class="btn btn-primary"><i class="bi bi-plus-lg"></i> New {{ section.singular }}</a>{% endif %}
+  </div>
 </div>
 
 <form method="get" class="mb-4 flex flex-wrap items-end gap-2">

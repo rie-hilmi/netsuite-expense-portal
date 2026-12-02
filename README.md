@@ -58,6 +58,9 @@ SuiteTalk REST Web Services.
     override the rules.
   * Nobody can approve their own report.
   * Expense categories can require a receipt (`requires_receipt`, managed in the admin).
+* **Spending:** dashboard (by month, category, department, project…, top spenders), budgets with
+  warnings or blocks, corporate card statements imported and added to reports, and recurring
+  monthly reports.
 * **Security:** two-factor authentication, account password rules, sign-in lockout, single
   sign-on (Microsoft Entra ID, Google Workspace, Okta), a strict Content Security Policy and an
   audit trail.
@@ -340,8 +343,64 @@ is edited in the portal).
   the **lowest** maximum applies. Example: Meals 100 USD for everyone, 150 USD for Sales.
 * **Block submission:** unticked, an over-limit line is a warning and the approver
   decides. Ticked, the employee cannot submit until the amount is reduced (web and API).
-* The demo data loads examples: Meals (warning; higher for Sales) and Lodging (blocking;
-  lower for the Jakarta Office in IDR).
+* **Custom fields:** a limit can also require values of the account's **header custom fields**
+  (list, checkbox or text), e.g. Meals 250 USD for cost center *Head Office*. Each value counts
+  towards "most specific". The same conditions are available in **approval rules** (route by
+  project or cost center) and in the rule tester.
+* The demo data loads examples: Meals (warning; higher for Sales; 250 USD for cost center Head
+  Office) and Lodging (blocking; lower for the Jakarta Office in IDR).
+
+### Budgets
+**Setup → Budgets.** An amount per **month, quarter or year** for any combination of subsidiary,
+department, class and location (each including its children) and expense category; empty = all.
+
+* **Spending** = lines of submitted reports (Pending Approval, Approved, Paid) dated in the period,
+  in the subsidiary currency; only reports of subsidiaries in the budget's currency count. A Cash
+  Advance counts until its settlement is submitted; then the settlement's actual amounts count.
+* **Before submitting**, a report that would take a budget over its amount gets a message such as
+  *"Budget Sales travel (Dec 2026): 3,800.00 USD of 4,000.00 USD is already used; this report adds
+  350.00 USD, 150.00 USD over budget."* With *Block submission* it cannot be submitted; otherwise
+  it is a warning that the approver also sees.
+* The **Dashboard** shows budget against actual for the current period of each budget.
+
+### Corporate cards
+* **Setup → Corporate cards:** who holds which card (last 4 digits).
+* **Setup → Card transactions → Import statement:** a CSV from the bank. The first row names the
+  columns; recognised: *Date*, *Merchant* (or *Description*), *Amount*, *Currency*, *Card* (number or
+  last 4 digits) and *Reference* (the bank's transaction ID). Date format and a default currency are
+  chosen on the page; `1,234.50` and `1.234,50` both work; commas, semicolons or tabs.
+  * Each charge goes to the card holder; charges of unknown cards wait under *Unknown card* until
+    the card is added and assigned.
+  * Rows already imported (same reference) are skipped; refunds and payments (zero or negative)
+    are imported as excluded.
+* **Expense → Card transactions** (employees and their expense delegates, with a count in the
+  menu): tick charges, choose a category and **Add to report** (a draft or a new report).
+  * Each charge becomes a line marked **Card**: date, currency and amount come from the
+    statement and cannot be changed; the employee adds the category, memo, custom fields and the
+    receipt.
+  * Card lines are **not reimbursed**: the report shows "… paid by corporate card · … to reimburse",
+    and NetSuite receives them as **Non-reimbursable** (`isNonReimbursable`).
+  * Removing the line or deleting the draft makes the charge available again.
+* API: `GET /card-transactions/` and `POST /card-transactions/add-to-report/`.
+* The demo has three cards (Andi, Dewi, Sam) with charges, a refund and two charges of an unknown
+  card; two of Sam's charges are already on a draft report.
+
+### Recurring reports
+Monthly expenses (phone, internet, parking): on a report, **Repeat monthly** creates a template.
+Every month on the chosen day (1–28) a **draft** with the same type, purpose, custom fields and
+lines is created (exchange rates of that day) and the employee gets an e-mail to check it,
+attach the receipt and submit. **Expense → Recurring reports** lists them: change the day or
+purpose, stop or delete. Card lines and mileage lines are not repeated. Job: *Create recurring
+reports* (daily 05:30).
+
+### Dashboard
+**Expense → Dashboard**, for everyone: the spending of the reports the person may see (their own;
+their team's or everyone's as their role allows), for one **year** and one **currency**.
+* Headline figures: spent this year, number of reports, amount waiting for approval, average
+  approval time (submission to final approval).
+* Spending by month; a breakdown by category, department, class, location, employee or a header
+  custom list field (e.g. project, cost center); top spenders; budget against actual.
+* Every chart has a table view (*Show as table*) and a tooltip per bar.
 
 ### Exchange rates
 The portal uses **NetSuite's currency exchange rates**, so expense amounts match what
@@ -835,6 +894,7 @@ Redis is needed.
   | Record usage | daily 03:45 |
   | Purge old sign-in attempts / expired data exports | daily 03:50 / 03:55 |
   | Check operations (worker heartbeat, owner alerts) | every 10 minutes |
+  | Create recurring reports | daily 05:30 |
 
   You can see them, and every job run, in `/admin` under *Django Q*.
 * **Development:** while `DJANGO_DEBUG` is true, jobs run immediately inside the web
@@ -900,7 +960,8 @@ works (Keycloak too).
 * The provider's own MFA applies: ClaimBucket's two-factor step is skipped for SSO sessions.
 * **Require single sign-on:** everyone except account administrators must come through the
   provider (administrators keep their password, so a provider outage cannot lock everyone out).
-  The mobile API refuses password tokens for them for now.
+  The API then refuses password tokens for them; the app signs in with single sign-on (see the
+  REST API section).
 * Security: authorization code flow with PKCE, state and nonce; the ID token's signature
   (provider's published keys), issuer, audience and expiry are verified; unverified e-mails are
   refused. The client secret is stored encrypted.
@@ -1297,6 +1358,7 @@ filters: `GET /reports/?number=&date_from=YYYY-MM-DD&date_to=YYYY-MM-DD`.
 | Line date / category | `expense.items[].expenseDate` / `category` |
 | Line currency / amount / rate | `currency` / `foreignAmount` / `exchangeRate`, and `amount` = foreign × rate |
 | Line memo and segments | `memo`, `department`, `class`, `location` (fall back to header values) |
+| Corporate card line | `isNonReimbursable = true` |
 | Receipt | File Cabinet file attached to the transaction (RESTlet) |
 
 Accounting approval stays in NetSuite. Finance reviews the posted reports there
@@ -1336,6 +1398,12 @@ call the same `expenses/services.py`.
      **rotated**: store the new one, because the old one stops working.
   4. `POST /auth/logout/` with `refresh` revokes it.
   * Login attempts are limited to 10 per minute per IP.
+  * **Single sign-on in the app:** open
+    `/accounts/sso/?email=<work e-mail>&app_redirect=<registered URI>&code_challenge=<S256 hash of a
+    random verifier>` in the system browser. After the company's provider, the browser opens
+    `<app_redirect>?code=…`; post `code` and `code_verifier` to `POST /auth/sso/token/` within two
+    minutes to get `access` and `refresh`. These tokens are accepted by accounts that require single
+    sign-on. Allowed redirect URIs: `MOBILE_SSO_REDIRECTS` (default `claimbucket://sso`).
 * **Subsidiaries:** the API keeps no session state. `GET /me/` lists the user's employee
   records (one per subsidiary). The app passes the chosen one as `employee` when creating
   a report. If the user has only one record, it can be left out.
@@ -1343,6 +1411,9 @@ call the same `expenses/services.py`.
 | Endpoint | Purpose |
 |---|---|
 | `GET /me/` | User, employee records (subsidiary, currency, department, class, location), `is_finance`, `has_team`, `approval_count` |
+| `POST /auth/sso/token/` | Single sign-on in the app: exchange the one-time code and PKCE verifier for tokens |
+| `GET /card-transactions/` | Corporate card charges waiting to be added to a report |
+| `POST /card-transactions/add-to-report/` | `transactions`, `category`, optional `report` (a draft) or `purpose` (new report) |
 | `GET /expense-categories/`, `GET /currencies/` | Active reference data for pickers |
 | `GET /reports/?scope=mine\|team\|approvals&status=&employee=&number=&date_from=&date_to=` | Paginated lists: own reports, everyone below you in the hierarchy (drafts excluded), or reports waiting for your approval |
 | `GET /custom-fields/` | The account's custom fields (key, type, options, which types they apply to) |

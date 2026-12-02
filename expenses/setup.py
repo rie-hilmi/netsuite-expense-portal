@@ -33,7 +33,7 @@ from .forms import StyledFieldsMixin
 from .models import (
     CustomField, CustomFieldOption,
     AccountingPeriod, ApprovalDelegation, ApprovalGroup, ApprovalRule, ApprovalRuleStep, ApproverType,
-    AdvancePolicy, AllowanceRate, CategoryLimit, Currency, CurrencyRate, Department, DocumentNumbering, Employee, ExpenseCategory,
+    AdvancePolicy, AllowanceRate, Budget, CardTransaction, CategoryLimit, CorporateCard, Currency, CurrencyRate, Department, DocumentNumbering, Employee, ExpenseCategory,
     ExpenseTransactionType, IntegrationLog, Location, NetSuiteDocPrefix, NsClass, Subsidiary,
 )
 from . import numbering
@@ -120,7 +120,27 @@ def tree_choices(field, model):
     field.tree = checklist     # one column in the checklist, so children sit under their parent
 
 
-class CategoryLimitForm(SetupForm):
+class CustomConditionsMixin:
+    """Header custom field conditions (custom_conditions) as extra fields, after the built-in ones."""
+
+    def add_custom_conditions(self):
+        from . import custom_fields as cf
+
+        cf.add_condition_fields(self, self.instance.custom_conditions)
+        for f in self.fields.values():
+            if getattr(f, "custom_condition", False) and isinstance(f.widget, forms.Select):
+                f.widget.attrs["class"] = "select"
+            elif getattr(f, "custom_condition", False) and isinstance(f.widget, forms.TextInput):
+                f.widget.attrs["class"] = "input"
+
+    def save(self, commit=True):
+        from . import custom_fields as cf
+
+        self.instance.custom_conditions = cf.collect_conditions(self.cleaned_data)
+        return super().save(commit)
+
+
+class CategoryLimitForm(CustomConditionsMixin, SetupForm):
     class Meta:
         model = CategoryLimit
         fields = ["category", "currency", "max_amount", "blocking", "departments", "classes", "locations"]
@@ -132,6 +152,59 @@ class CategoryLimitForm(SetupForm):
         self.fields["currency"].queryset = _active(Currency)
         for name, model in (("departments", Department), ("classes", NsClass), ("locations", Location)):
             tree_choices(self.fields[name], model)
+        self.add_custom_conditions()
+
+
+class BudgetForm(SetupForm):
+    class Meta:
+        model = Budget
+        fields = ["name", "is_active", "year", "period", "amount", "currency", "subsidiary", "department",
+                  "ns_class", "location", "category", "blocking"]
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        from django.utils import timezone
+
+        self.fields["year"].initial = self.fields["year"].initial or timezone.localdate().year
+        self.fields["currency"].queryset = _active(Currency)
+        self.fields["category"].queryset = _active(ExpenseCategory)
+        self.fields["category"].empty_label = "Any"
+        for name, model in (("subsidiary", Subsidiary), ("department", Department), ("ns_class", NsClass),
+                            ("location", Location)):
+            tree_choices(self.fields[name], model)
+            self.fields[name].empty_label = "Any"
+            self.fields[name].help_text = "Includes its children. Empty: all."
+
+
+class CorporateCardForm(SetupForm):
+    class Meta:
+        model = CorporateCard
+        fields = ["employee", "name", "last4", "is_active"]
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.fields["employee"].queryset = Employee.objects.filter(is_active=True).select_related(
+            "subsidiary").order_by("name")
+        self.fields["employee"].label_from_instance = lambda e: f"{e.name} – {e.subsidiary or ''}"
+
+
+class CardTransactionForm(SetupForm):
+    class Meta:
+        model = CardTransaction
+        fields = ["card", "excluded"]
+        help_texts = {"card": "The card holder gets the transaction to add to a report."}
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.fields["card"].queryset = CorporateCard.objects.select_related("employee")
+        self.fields["card"].label_from_instance = lambda c: f"{c} – {c.employee.name}"
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        obj.employee = obj.card.employee if obj.card_id else None
+        if commit:
+            obj.save()
+        return obj
 
 
 class ApprovalGroupForm(SetupForm):
@@ -324,7 +397,7 @@ class DelegationAdminForm(SetupForm):
         return data
 
 
-class ApprovalRuleForm(SetupForm):
+class ApprovalRuleForm(CustomConditionsMixin, SetupForm):
     class Meta:
         model = ApprovalRule
         fields = ["name", "priority", "is_active", "description", "subsidiary", "department", "ns_class",
@@ -340,6 +413,7 @@ class ApprovalRuleForm(SetupForm):
             self.fields[name].empty_label = "Any"
         self.fields["transaction_type"].queryset = _active(ExpenseTransactionType)
         self.fields["transaction_type"].empty_label = "Any"
+        self.add_custom_conditions()
 
     def clean(self):
         data = super().clean()
@@ -471,6 +545,7 @@ PERMISSION_GROUPS = [
         "approvalrule": "Approval rules", "approvalgroup": "Approval groups", "categorylimit": "Category limits",
         "customfield": "Custom fields", "documentnumbering": "Document numbering",
         "advancepolicy": "Cash advance policy", "allowancerate": "Mileage and per diem rates",
+        "budget": "Budgets", "corporatecard": "Corporate cards", "cardtransaction": "Card transactions",
         "approvaldelegation": "Out-of-office delegations",
         "membership": "Users", "tenantrole": "Roles", "netsuiteconnection": "NetSuite connection",
         "integrationlog": "Integration log", "synclog": "Sync log"}),
@@ -870,6 +945,7 @@ class Section:
     help: str = ""
     filters: list = field(default_factory=list)   # [(param, label, {value: Q})]
     tree: bool = False                # records with a parent: listed in hierarchy order, indented
+    action: tuple = ()                # an extra page button: (label, url name, icon), e.g. Import
 
     @property
     def read_only(self):
@@ -913,6 +989,18 @@ def _segment(key, label, singular, model, extra):
 
 
 
+def _custom_conditions(obj):
+    from .custom_fields import describe_conditions
+
+    return describe_conditions(obj.custom_conditions) or "–"
+
+
+def _card_status(t):
+    if t.status == "on_report":
+        return f"On {t.line.report.reference}"
+    return "Excluded" if t.status == "excluded" else "Not on a report"
+
+
 def _email_bounces():
     """Annotation: the member's e-mail address is suppressed (bounced or complained, tenants/mail.py)."""
     from django.db.models import Exists, OuterRef
@@ -939,7 +1027,8 @@ SECTIONS = [
              col("Max per line", lambda l: f"{l.max_amount:,.2f}", "text-right tabular-nums"),
              col("Action", lambda l: "Blocks submission" if l.blocking else "Warning"),
              col("Departments", lambda l: _names(l.departments)), col("Classes", lambda l: _names(l.classes)),
-             col("Locations", lambda l: _names(l.locations))],
+             col("Locations", lambda l: _names(l.locations)),
+             col("Custom fields", lambda l: _custom_conditions(l))],
             form=CategoryLimitForm, search=("category__name", "currency__symbol"),
             queryset=lambda: CategoryLimit.objects.select_related("category", "currency").prefetch_related(
                 "departments", "classes", "locations"),
@@ -947,6 +1036,41 @@ SECTIONS = [
                  "specific one applies; on a tie, the lowest.",
             filters=[("blocking", "Action", {"1": Q(blocking=True), "0": Q(blocking=False)},
                       {"1": "Blocks submission", "0": "Warning"})]),
+    Section("budgets", "Budgets", "budget", "piggy-bank", Budget,
+            [col("Name", "name"), col("Year", "year"), col("Period", lambda b: b.get_period_display()),
+             col("Amount", lambda b: f"{b.amount:,.2f} {b.currency.symbol}", "text-right tabular-nums"),
+             col("For", lambda b: " · ".join(str(getattr(b, f)) for f in ("subsidiary", "department", "ns_class",
+                                                                           "location", "category")
+                                             if getattr(b, f + "_id")) or "Everything"),
+             col("Action", lambda b: "Blocks submission" if b.blocking else "Warning"), col("Active", "is_active")],
+            form=BudgetForm, search=("name",),
+            queryset=lambda: Budget.objects.select_related("currency", "subsidiary", "department", "ns_class",
+                                                           "location", "category"),
+            help="Spending of submitted reports per month, quarter or year against an amount. Reports that would "
+                 "exceed a budget get a warning, or cannot be submitted. Budget against actual is on the "
+                 "Dashboard.",
+            filters=[("active", "Status", {"1": Q(is_active=True), "0": Q(is_active=False)},
+                      {"1": "Active", "0": "Inactive"})]),
+    Section("corporate-cards", "Corporate cards", "corporate card", "credit-card", CorporateCard,
+            [col("Card", lambda c: str(c)), col("Employee", "employee"), col("Active", "is_active")],
+            form=CorporateCardForm, search=("last4", "name", "employee__name"),
+            queryset=lambda: CorporateCard.objects.select_related("employee"),
+            help="Who holds which card. Imported card transactions go to the card holder by the last 4 digits."),
+    Section("card-transactions", "Card transactions", "card transaction", "credit-card-2-front", CardTransaction,
+            [col("Date", "transaction_date"), col("Merchant", "merchant"),
+             col("Amount", lambda t: f"{t.amount:,.2f} {t.currency.symbol}", "text-right tabular-nums"),
+             col("Card", lambda t: str(t.card) if t.card_id else "Unknown card"),
+             col("Employee", lambda t: t.employee.name if t.employee_id else "–"),
+             col("Status", _card_status)],
+            form=CardTransactionForm, can_add=False, search=("merchant", "reference", "employee__name"),
+            queryset=lambda: CardTransaction.objects.select_related("currency", "card", "employee", "line__report"),
+            action=("Import statement", "expenses:card_import", "upload"),
+            help="Charges on corporate cards, imported from the card statement. Employees add them to their "
+                 "reports (Expense → Card transactions); they are not reimbursed.",
+            filters=[("status", "Status", {"open": Q(line=None, excluded=False), "report": Q(line__isnull=False),
+                                           "excluded": Q(excluded=True), "unknown": Q(card=None)},
+                      {"open": "Not on a report", "report": "On a report", "excluded": "Excluded",
+                       "unknown": "Unknown card"})]),
     Section("expense-categories", "Expense categories", "expense category", "tags", ExpenseCategory,
             [col("Name", "name"), col("Description", "description", "text-slate-500"),
              col("Receipt required", "requires_receipt"), col("Limits", lambda c: c.limit_count or "", "tabular-nums"),
@@ -1093,6 +1217,19 @@ def menu(request, approval_count=0, has_team=False, onboarding=None):
     ]
     if has_team:
         expense.append(item(_("Team reports"), reverse("expenses:team_list"), "people", url_name == "team_list"))
+    expense.append(item(_("Dashboard"), reverse("expenses:dashboard"), "bar-chart", url_name == "dashboard"))
+    from . import cards
+
+    from .models import CorporateCard
+    from .services import enterable_employees
+
+    card_count = cards.open_for(user).count()
+    if card_count or url_name == "card_transactions" or CorporateCard.objects.filter(
+            employee__in=enterable_employees(user)).exists():
+        expense.append(item(_("Card transactions"), reverse("expenses:card_transactions"), "credit-card",
+                            url_name == "card_transactions", card_count or None))
+    expense.append(item(_("Recurring reports"), reverse("expenses:recurring_list"), "arrow-repeat",
+                        url_name in ("recurring_list", "recurring_edit")))
     expense.append(item(_("Out of office"), reverse("expenses:delegations"), "calendar-x", url_name == "delegations"))
 
     setup = []

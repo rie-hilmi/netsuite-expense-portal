@@ -1,0 +1,2 @@
+{% load i18n %}{% autoescape off %}{% blocktranslate with ref=report.reference purpose=report.purpose %}Your recurring expense report {{ ref }} ({{ purpose }}) was created as a draft. Check the amounts, attach the receipts and submit it.{% endblocktranslate %}
+{% include "emails/_details.txt" %}{% endautoescape %}

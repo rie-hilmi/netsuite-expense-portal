@@ -139,6 +139,14 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
 - **Leaving:** *Export all data* (zip with CSV per record type, users and every receipt; 7 days to download); the system owner can delete an inactive account permanently (typed confirmation).
 - **Languages:** English and Bahasa Indonesia per person (Security & language) or per account (default language); employee and approver pages, e-mails and policy messages translated; dates and amounts in the language's format.
 
+## 4d. Spending
+- **Dashboard** (Expense → Dashboard): the reports the person may see, per year and currency: spent, number of reports, waiting for approval, average approval time; spending by month; breakdown by category, department, class, location, employee or a header custom list field; top spenders; budget against actual. Bar charts with table views; works on phones.
+- **Budgets** (Setup → Budgets): amount per month, quarter or year for subsidiary/department/class/location (with children) and category; reports that would exceed it get a warning or cannot be submitted.
+- **Corporate cards** (Setup → Corporate cards, Card transactions → Import statement): CSV statements, charges routed to the card holder by the last 4 digits, duplicates skipped, refunds excluded; employees add charges to reports (Expense → Card transactions); card lines are fixed, not reimbursed, and sent to NetSuite as Non-reimbursable. API endpoints too.
+- **Recurring reports:** *Repeat monthly* on a report; a draft is created on the chosen day each month and the employee is e-mailed.
+- **Custom fields in rules and limits:** approval rules and category limits can require header custom field values (e.g. route by project or cost center); the rule tester takes them too.
+- **Single sign-on in the mobile app:** system browser → company provider → one-time code → `POST /api/v1/auth/sso/token/`; accepted by accounts that require SSO.
+
 ## 5. NetSuite integration
 - **NetSuite connection per account** (Setup → NetSuite connection):
   - sign-in: OAuth 2.0 machine-to-machine (recommended), TBA, or Demo (simulated); a private key that cannot be read is refused when saving;

@@ -13,11 +13,13 @@ router.register("integration/sync-logs", views.SyncLogViewSet, basename="synclog
 router.register("integration/logs", views.IntegrationLogViewSet, basename="integrationlog")
 router.register("delegations", views.DelegationViewSet, basename="delegation")
 router.register("saved-searches", views.SavedSearchViewSet, basename="savedsearch")
+router.register("card-transactions", views.CardTransactionViewSet, basename="cardtransaction")
 
 urlpatterns = [
     path("auth/token/", views.LoginView.as_view(), name="token"),
     path("auth/token/refresh/", views.RefreshView.as_view(), name="token-refresh"),
     path("auth/logout/", views.LogoutView.as_view(), name="logout"),
+    path("auth/sso/token/", views.SsoTokenView.as_view(), name="sso-token"),
     path("me/", views.MeView.as_view(), name="me"),
     path("expense-categories/", views.ExpenseCategoryList.as_view(), name="expense-categories"),
     path("currencies/", views.CurrencyList.as_view(), name="currencies"),

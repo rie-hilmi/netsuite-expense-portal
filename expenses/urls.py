@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import approval_views, search_views, setup_views, views
+from . import approval_views, card_views, dashboard_views, recurring_views, search_views, setup_views, views
 
 app_name = "expenses"
 
@@ -27,6 +27,12 @@ urlpatterns = [
     path("integration/", views.integration, name="integration"),
     path("receipts/<int:line_id>/", views.receipt_download, name="receipt_download"),
     path("exchange-rate/", views.exchange_rate, name="exchange_rate"),
+    path("cards/", card_views.my_card_transactions, name="card_transactions"),
+    path("setup/card-transactions/import/", card_views.card_import, name="card_import"),
+    path("dashboard/", dashboard_views.dashboard, name="dashboard"),
+    path("recurring/", recurring_views.recurring_list, name="recurring_list"),
+    path("recurring/<int:pk>/", recurring_views.recurring_edit, name="recurring_edit"),
+    path("reports/<int:pk>/repeat/", recurring_views.make_recurring, name="make_recurring"),
     path("searches/", search_views.search_list, name="search_list"),
     path("searches/new/", search_views.search_edit, name="search_add"),
     path("searches/<int:pk>/", search_views.search_run, name="search_run"),

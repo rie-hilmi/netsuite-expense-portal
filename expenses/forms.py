@@ -132,6 +132,10 @@ class ExpenseLineForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
         self.fields["allowance_rate"].empty_label = "–"
         for name in ("category", "currency", "amount"):     # taken from the rate on mileage / per diem lines
             self.fields[name].required = False
+        if self.instance.pk and self.instance.paid_by_company:  # corporate card: fixed by the card transaction
+            for name in ("expense_date", "currency", "amount", "allowance_rate", "quantity"):
+                self.fields[name].disabled = True
+            self.fields["amount"].widget.attrs["title"] = _("Paid with a corporate card: the amount comes from the card statement")
         if default_currency and not self.instance.pk:
             self.fields["currency"].initial = default_currency.pk
         if self.instance.pk:  # show 1.08 rather than 1.08000000

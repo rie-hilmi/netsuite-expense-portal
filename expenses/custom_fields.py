@@ -250,3 +250,93 @@ def refresh_options(field, client=None) -> int:
 def refresh_all_options(client=None) -> int:
     fields = CustomField.objects.filter(field_type=T.NETSUITE_LIST, is_active=True).exclude(ns_list="")
     return sum(refresh_options(f, client) for f in fields)
+
+
+# --- conditions in approval rules and category limits -------------------------------------------------
+# A rule or limit can require header custom field values: {key: [allowed, ...]} in `custom_conditions`.
+# Allowed values: a list option's value, "yes"/"no" for a checkbox, any text (compared ignoring case).
+CONDITION_TYPES = {T.LIST, T.NETSUITE_LIST, T.CHECKBOX, T.TEXT, T.NUMBER}
+COND_PREFIX = "cond__"
+
+
+def condition_fields():
+    return [f for f in definitions(CustomField.Scope.HEADER) if f.field_type in CONDITION_TYPES]
+
+
+def condition_value(stored) -> str:
+    """A stored value as compared with a condition."""
+    if isinstance(stored, dict):
+        return str(stored.get("id", "")).lower()
+    if isinstance(stored, bool):
+        return "yes" if stored else "no"
+    return "" if stored is None else str(stored).strip().lower()
+
+
+def conditions_match(conditions, values) -> bool:
+    for key, allowed in (conditions or {}).items():
+        if allowed and condition_value((values or {}).get(key)) not in {str(a).strip().lower() for a in allowed}:
+            return False
+    return True
+
+
+def conditions_cover(mine, other) -> bool:
+    """Every report `other`'s conditions accept is also accepted by `mine` (for rule shadowing)."""
+    for key, allowed in (mine or {}).items():
+        theirs = (other or {}).get(key)
+        if allowed and (not theirs or not {str(v).lower() for v in theirs} <= {str(a).lower() for a in allowed}):
+            return False
+    return True
+
+
+def add_condition_fields(form, stored):
+    stored = stored or {}
+    for f in condition_fields():
+        name, current = COND_PREFIX + f.key, stored.get(f.key) or []
+        if f.is_list:
+            field = forms.MultipleChoiceField(
+                label=f.label, required=False, choices=[(o.value, o.label) for o in options(f)],
+                widget=forms.CheckboxSelectMultiple(attrs={"class": "size-4 rounded border-slate-300"}),
+                help_text="Leave empty for any value.")
+            field.initial = current
+        elif f.field_type == T.CHECKBOX:
+            field = forms.ChoiceField(label=f.label, required=False,
+                                      choices=[("", "Any"), ("yes", "Ticked"), ("no", "Not ticked")])
+            field.initial = current[0] if current else ""
+        else:
+            field = forms.CharField(label=f.label, required=False, max_length=500,
+                                    help_text="Exact values, separated by commas. Leave empty for any value.")
+            field.initial = ", ".join(current)
+        field.custom_condition = True
+        form.fields[name] = field
+
+
+def collect_conditions(cleaned_data) -> dict:
+    out = {}
+    for name, value in cleaned_data.items():
+        if not name.startswith(COND_PREFIX) or value in (None, "", []):
+            continue
+        key = name[len(COND_PREFIX):]
+        if isinstance(value, str):
+            values = [v.strip() for v in value.split(",") if v.strip()] if "," in value or value else []
+        else:
+            values = list(value)
+        if values:
+            out[key] = values
+    return out
+
+
+def describe_conditions(conditions) -> str:
+    """'Project code: PRJ-1, PRJ-2 · Billable: yes' for lists and rule descriptions."""
+    if not conditions:
+        return ""
+    fields = {f.key: f for f in definitions(CustomField.Scope.HEADER, active_only=False)}
+    parts = []
+    for key, allowed in conditions.items():
+        f = fields.get(key)
+        if f is not None and f.is_list:
+            labels = {o.value: o.label for o in f.options.all()}
+            shown = [labels.get(v, v) for v in allowed]
+        else:
+            shown = allowed
+        parts.append(f"{f.label if f else key}: {', '.join(shown)}")
+    return " · ".join(parts)

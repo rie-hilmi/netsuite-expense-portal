@@ -278,6 +278,10 @@ def report_detail(request, pk):
         "integration_logs": report.integration_logs.all()[:25],
         "reject_form": RejectForm(),
         "can_create_settlement": services.can_create_settlement(request.user, report),
+        "company_paid": report.company_paid_total,
+        "reimbursable": report.reimbursable_total,
+        "can_repeat": not report.is_settlement and not report.is_cash_advance
+                      and services.acts_for(request.user, report.employee),
         "settlement": getattr(report, "settlement", None) if report.is_cash_advance else None,
         "comments": report.comments.select_related("author"),
     })
@@ -539,6 +543,17 @@ def approval_rules(request):
         def __init__(self, *a, **kw):
             super().__init__(*a, **kw)
             self.fields["employee"].label_from_instance = lambda e: f"{e.name} – {e.subsidiary or 'no subsidiary'}"
+            from . import custom_fields as cf
+
+            for f in cf.condition_fields():      # rules can depend on header custom fields
+                if f.is_list:
+                    self.fields[cf.COND_PREFIX + f.key] = dj_forms.ChoiceField(
+                        label=f.label, required=False,
+                        choices=[("", "–")] + [(o.value, o.label) for o in cf.options(f)])
+                elif f.field_type == cf.T.CHECKBOX:
+                    self.fields[cf.COND_PREFIX + f.key] = dj_forms.BooleanField(label=f.label, required=False)
+                else:
+                    self.fields[cf.COND_PREFIX + f.key] = dj_forms.CharField(label=f.label, required=False)
             for f in self.fields.values():
                 f.widget.attrs.setdefault("class", "size-4" if isinstance(f.widget, dj_forms.CheckboxInput)
                                           else ("select" if isinstance(f.widget, dj_forms.Select) else "input"))
@@ -547,8 +562,16 @@ def approval_rules(request):
     result = None
     if form.is_bound and form.is_valid():
         data = form.cleaned_data
+        from . import custom_fields as cf
+
+        values = {}
+        for name, value in data.items():
+            if name.startswith(cf.COND_PREFIX) and value not in (None, ""):
+                key = name[len(cf.COND_PREFIX):]
+                values[key] = value if isinstance(value, bool) else {"id": value} if any(
+                    f.key == key and f.is_list for f in cf.condition_fields()) else value
         rule, rows = routing.preview(data["employee"], data["transaction_type"] or ExpenseTransactionType.default(),
-                                     data["is_settlement"], data["amount"])
+                                     data["is_settlement"], data["amount"], custom_values=values)
         result = {"rule": rule, "rows": rows}
     rules = list(ApprovalRule.objects.select_related("subsidiary", "department", "ns_class", "location",
                                                      "transaction_type").prefetch_related("steps__user", "steps__group"))

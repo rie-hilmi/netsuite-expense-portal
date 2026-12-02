@@ -1401,6 +1401,34 @@ Each e-mail has a plain-text and an HTML part; the link opens the report.
 
 ---
 
+## 19b. Spending features (SPD)
+
+| ID | Step | Expected result |
+|---|---|---|
+| SPD-01 | As admin open Expense → Dashboard | Spent, reports, waiting, approval time; monthly bars; By Category; Top spenders; Budget against actual |
+| SPD-02 | Change Breakdown to Department, then Cost center | Bars per department / per cost center; *Show as table* lists the figures |
+| SPD-03 | As `staff@example.com` open the Dashboard | Only Rina's own spending |
+| SPD-04 | Dashboard on a phone | Charts fit the width; the budget table scrolls sideways |
+| SPD-05 | Setup → Budgets: new monthly budget 100 USD for Sales, warning | Saved |
+| SPD-06 | As a Sales employee enter a report over 100 USD this month | Expense policy shows "Budget …: … this report adds …, … over budget"; Submit still works |
+| SPD-07 | Tick *Block submission* on the budget and try again | Submit refused with the same message |
+| SPD-08 | Setup → Corporate cards → New: Sam, last 4 digits 4403 (demo already has it) | Saved; duplicate last 4 digits refused |
+| SPD-09 | Setup → Card transactions → Import statement with a CSV (Date, Merchant, Amount, Currency, Card, Reference) | "*n* imported"; a second import of the same file: all skipped as already imported |
+| SPD-10 | Import a row with an unknown card | Listed under *Unknown card*; edit it and choose the card: it goes to that card holder |
+| SPD-11 | As `employee@example.com`: Expense → Card transactions (badge with a count) | Open charges; tick two, choose a category, *Add to report*: a draft opens with two Card lines |
+| SPD-12 | On the report form, try to change a card line's amount | Amount, date and currency cannot be changed; line shows *Card* on the report |
+| SPD-13 | Report detail | "… paid by corporate card · … to reimburse"; after approval NetSuite receives the lines as Non-reimbursable |
+| SPD-14 | Delete the draft | The charges are back under Card transactions |
+| SPD-15 | On a report click *Repeat monthly* | Recurring report created; Expense → Recurring reports lists it with the next date |
+| SPD-16 | Change the day to today's day (or run `python manage.py shell -c "from expenses.tasks import create_recurring_reports as r; r()"` when it is due) | A new draft with the same lines; e-mail "Your monthly report … is ready" |
+| SPD-17 | Setup → Approval rules → New: condition Cost center = Sales East | Rule shows "Cost center: Sales East"; the rule tester with that cost center picks the rule |
+| SPD-18 | Setup → Category limits: Meals 250 USD for cost center Head Office (demo) | A Meals line of 200 USD with cost center Head Office: no warning; with another cost center: over the general limit |
+| SPD-19 | Mobile app (or curl): open `/accounts/sso/?email=…&app_redirect=claimbucket://sso&code_challenge=…`, sign in at the provider | Browser opens `claimbucket://sso?code=…`; `POST /api/v1/auth/sso/token/` with the verifier returns tokens; a second use of the code fails |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+---
+
 ## 20. Sign-off
 
 | Area | Cases | Passed | Failed | Tester | Date |
@@ -1414,6 +1442,7 @@ Each e-mail has a plain-text and an HTML part; the link opens the report.
 | Document numbering and segments (DN, SEG) | 12 | | | | |
 | Setup (SET) | 6 | | | | |
 | Production hardening (HARD) | 25 | | | | |
+| Spending features (SPD) | 19 | | | | |
 | Saved searches (SS) | 7 | | | | |
 | NetSuite integration (NS) | 7 | | | | |
 | Search, API, e-mail, security (SR, API, MAIL, SEC) | 6 groups | | | | |

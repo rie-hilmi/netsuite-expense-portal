@@ -206,7 +206,9 @@ class ExpenseLineSerializer(serializers.ModelSerializer):
         model = ExpenseLine
         fields = ["id", "expense_date", "category", "category_name", "memo", "currency", "currency_symbol",
                   "allowance_rate", "quantity",
-                  "amount", "advance_amount", "exchange_rate", "base_amount", "receipt", "custom_fields"]
+                  "amount", "advance_amount", "exchange_rate", "base_amount", "receipt", "custom_fields",
+                  "paid_by_company"]
+        read_only_fields = ["paid_by_company"]
         extra_kwargs = {"memo": {"required": False}, "amount": {"required": False}}
 
     def validate(self, attrs):
@@ -531,6 +533,16 @@ class LogoutSerializer(serializers.Serializer):
     refresh = serializers.CharField()
 
 
+class SsoTokenSerializer(serializers.Serializer):
+    code = serializers.CharField(help_text="The one-time code ClaimBucket sent to the app's redirect URI")
+    code_verifier = serializers.CharField(help_text="The PKCE verifier whose S256 hash was sent as code_challenge")
+
+
+class TokenPairSerializer(serializers.Serializer):
+    access = serializers.CharField(read_only=True)
+    refresh = serializers.CharField(read_only=True)
+
+
 # ---------------------------------------------------------------------------
 # Inbound from NetSuite
 # ---------------------------------------------------------------------------
@@ -750,3 +762,28 @@ class LoginSerializer(TokenObtainPairSerializer):
                 raise serializers.ValidationError({"otp": "The code is not right."})
         lockout.record(request, email, True)
         return data
+
+
+class CardTransactionSerializer(serializers.ModelSerializer):
+    currency_symbol = serializers.CharField(source="currency.symbol", read_only=True)
+    card = serializers.CharField(source="card.__str__", read_only=True, default="")
+    employee_name = serializers.CharField(source="employee.name", read_only=True, default="")
+    report = serializers.SerializerMethodField(help_text="The report the charge is on, if any")
+
+    class Meta:
+        from expenses.models import CardTransaction
+
+        model = CardTransaction
+        fields = ["id", "transaction_date", "merchant", "amount", "currency", "currency_symbol", "card", "employee",
+                  "employee_name", "report"]
+
+    def get_report(self, obj) -> int | None:
+        return obj.line.report_id if obj.line_id else None
+
+
+class AddCardTransactionsSerializer(serializers.Serializer):
+    transactions = serializers.ListField(child=serializers.IntegerField(), help_text="IDs of open card transactions")
+    category = serializers.IntegerField(help_text="Expense category for the new lines")
+    report = serializers.IntegerField(required=False, allow_null=True,
+                                      help_text="A draft report of the card holder; empty: create a new report")
+    purpose = serializers.CharField(required=False, allow_blank=True, help_text="Purpose of a new report")

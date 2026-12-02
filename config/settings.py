@@ -386,6 +386,9 @@ MONITOR_FAILED_JOBS_MAX = int(os.environ.get("MONITOR_FAILED_JOBS_MAX", "0"))
 MONITOR_SYNC_FAILED_MAX = int(os.environ.get("MONITOR_SYNC_FAILED_MAX", "20"))
 MONITOR_REALERT_MINUTES = int(os.environ.get("MONITOR_REALERT_MINUTES", "60"))
 
+# Mobile app single sign-on: redirect URIs the app may receive its one-time code at (tenants/sso.py)
+MOBILE_SSO_REDIRECTS = [u for u in os.environ.get("MOBILE_SSO_REDIRECTS", "claimbucket://sso").split() if u]
+
 # Content Security Policy (config/csp.py)
 CSP_ENABLED = env_bool("CSP_ENABLED", True)
 CSP_REPORT_ONLY = env_bool("CSP_REPORT_ONLY", False)

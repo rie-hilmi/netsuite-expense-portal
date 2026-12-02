@@ -10,12 +10,13 @@
     {% if choices %}
     <p class="mb-2 text-sm">{% translate "Which account?" %}</p>
     <div class="space-y-2">
-      {% for c in choices %}<a class="btn btn-secondary w-full" href="?{% if email %}email={{ email|urlencode }}&amp;{% endif %}account={{ c.tenant.slug|urlencode }}{% if next %}&amp;next={{ next|urlencode }}{% endif %}">{{ c.tenant.name }} · {{ c.get_provider_display }}</a>{% endfor %}
+      {% for c in choices %}<a class="btn btn-secondary w-full" href="?{% if email %}email={{ email|urlencode }}&amp;{% endif %}account={{ c.tenant.slug|urlencode }}{% if next %}&amp;next={{ next|urlencode }}{% endif %}{% if app %}&amp;app_redirect={{ app.redirect|urlencode }}&amp;code_challenge={{ app.challenge|urlencode }}{% endif %}">{{ c.tenant.name }} · {{ c.get_provider_display }}</a>{% endfor %}
     </div>
     {% else %}
     <form method="get" class="space-y-4">
       <div><label class="label" for="sso-email">{% translate "Work e-mail" %}</label><input id="sso-email" name="email" type="email" class="input" value="{{ email }}" autocomplete="username" autofocus required></div>
       <input type="hidden" name="next" value="{{ next }}">
+      {% if app %}<input type="hidden" name="app_redirect" value="{{ app.redirect }}"><input type="hidden" name="code_challenge" value="{{ app.challenge }}">{% endif %}
       <button class="btn btn-primary w-full">{% translate "Continue" %}</button>
     </form>
     {% endif %}

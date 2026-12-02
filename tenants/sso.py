@@ -86,12 +86,13 @@ def _pkce():
     return verifier, challenge
 
 
-def authorization_url(request, config, email="", next_url=""):
+def authorization_url(request, config, email="", next_url="", app=None):
     doc = discovery(config.issuer)
     verifier, challenge = _pkce()
     state, nonce = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     request.session[SESSION] = {"state": state, "nonce": nonce, "verifier": verifier, "config": config.pk,
-                                "next": next_url if next_url.startswith("/") and not next_url.startswith("//") else ""}
+                                "next": next_url if next_url.startswith("/") and not next_url.startswith("//") else "",
+                                "app": app}
     params = {"response_type": "code", "client_id": config.client_id, "redirect_uri": redirect_uri(),
               "scope": "openid email profile", "state": state, "nonce": nonce,
               "code_challenge": challenge, "code_challenge_method": "S256"}
@@ -167,7 +168,11 @@ def start(request):
     email = (request.GET.get("email") or "").strip()
     next_url = request.GET.get("next", "")
     account = request.GET.get("account", "")
-    context = {"email": email, "next": next_url}
+    app = _app_request(request)
+    if app is False:
+        return render(request, "registration/sso_start.html", {"error": "This app is not allowed to sign in here."},
+                      status=400)
+    context = {"email": email, "next": next_url, "app": app}
     if email:
         configs = configs_for(email)
         if account:
@@ -178,7 +183,7 @@ def start(request):
             context["choices"] = configs
         else:
             try:
-                url = authorization_url(request, configs[0], email, next_url)
+                url = authorization_url(request, configs[0], email, next_url, app=app)
             except SsoError as exc:
                 context["error"] = str(exc)
             else:
@@ -225,6 +230,9 @@ def callback(request):
     except SsoError as exc:
         lockout.record(request, request.GET.get("login_hint", ""), False, stage="sso")
         return render(request, "registration/sso_start.html", {"error": str(exc)}, status=400)
+    if pending.get("app"):            # the mobile app: hand it a one-time code, no web session
+        lockout.record(request, email, True, stage="sso")
+        return _app_redirect(pending["app"], user, config)
     request._sso_login = True
     login(request, user, backend="tenants.backends.EmailBackend")
     request.session[SSO_TENANT] = config.tenant_id
@@ -233,3 +241,55 @@ def callback(request):
         with tenant_context(config.tenant):
             set_choice(request, choice)
     return redirect(pending.get("next") or "/")
+
+
+# --- the mobile app -------------------------------------------------------------------------------------
+# 1. The app opens /accounts/sso/?email=…&app_redirect=<registered URI>&code_challenge=<S256 of a verifier>
+#    in the system browser.
+# 2. After the provider, ClaimBucket redirects to app_redirect?code=<one-time code> (valid 2 minutes, once).
+# 3. The app posts code + code_verifier to /api/v1/auth/sso/token/ and gets access and refresh tokens; they
+#    carry the account (claim sso_tenant), so an account that requires single sign-on accepts them.
+APP_CODE_SECONDS = 120
+
+
+def _app_request(request):
+    """None (web sign-in), the app parameters, or False when the redirect URI is not registered."""
+    redirect_to = request.GET.get("app_redirect", "")
+    if not redirect_to:
+        return None
+    challenge = request.GET.get("code_challenge", "")
+    if redirect_to not in settings.MOBILE_SSO_REDIRECTS or not (43 <= len(challenge) <= 128):
+        return False
+    return {"redirect": redirect_to, "challenge": challenge}
+
+
+def _app_redirect(app, user, config):
+    from urllib.parse import urlparse
+
+    from django.http import HttpResponseRedirect
+
+    code = secrets.token_urlsafe(32)
+    cache.set(f"sso-app:{hashlib.sha256(code.encode()).hexdigest()}",
+              {"user": user.pk, "tenant": config.tenant_id, "challenge": app["challenge"]}, APP_CODE_SECONDS)
+
+    class Redirect(HttpResponseRedirect):
+        allowed_schemes = ["https", "http", urlparse(app["redirect"]).scheme]
+
+    separator = "&" if "?" in app["redirect"] else "?"
+    return Redirect(f"{app['redirect']}{separator}code={code}")
+
+
+def redeem_app_code(code, verifier):
+    """(user, tenant id) for a one-time app code and its PKCE verifier; raises SsoError otherwise."""
+    key = f"sso-app:{hashlib.sha256((code or '').encode()).hexdigest()}"
+    data = cache.get(key)
+    cache.delete(key)                              # once, whatever happens
+    if not data:
+        raise SsoError("The code expired or was already used. Sign in again.")
+    expected = base64.urlsafe_b64encode(hashlib.sha256((verifier or "").encode()).digest()).rstrip(b"=").decode()
+    if not secrets.compare_digest(expected, data["challenge"]):
+        raise SsoError("The code verifier does not match.")
+    user = get_user_model().objects.filter(pk=data["user"], is_active=True).first()
+    if user is None:
+        raise SsoError("This login is no longer active.")
+    return user, data["tenant"]

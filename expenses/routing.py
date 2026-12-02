@@ -171,13 +171,14 @@ def recipients(report, chart):
     return [chart.users[i] for i in dict.fromkeys(ids) if i in chart.users]
 
 
-def preview(employee, transaction_type=None, is_settlement=False, total=Decimal("0"), chart=None):
+def preview(employee, transaction_type=None, is_settlement=False, total=Decimal("0"), chart=None, custom_values=None):
     """For the rule tester: which rule applies and who would approve, without saving anything."""
     from .models import ExpenseReport
     from .org import get_chart
 
     chart = chart or get_chart()
-    report = ExpenseReport(employee=employee, transaction_type=transaction_type, is_settlement=is_settlement)
+    report = ExpenseReport(employee=employee, transaction_type=transaction_type, is_settlement=is_settlement,
+                           custom_values=custom_values or {})
     report.apply_employee_segments()
     rule = match_rule(report, total)
     if rule is None:

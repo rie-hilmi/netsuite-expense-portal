@@ -14,7 +14,7 @@ from tenants import roles
 from tenants.context import _current, _role
 
 
-def activate_for(request, user):
+def activate_for(request, user, token=None):
     choices = roles.choices_for(user)
     wanted = request.headers.get("X-Role", "").strip()
     if wanted:
@@ -31,12 +31,13 @@ def activate_for(request, user):
         if not has_two_factor(user):
             raise exceptions.PermissionDenied(f"{choice.tenant.name} requires two-factor authentication: "
                                               "set it up in the portal (user menu → Security) first.")
-    if choice.role_key != "admin":
+    via_sso = token is not None and token.get("sso_tenant") == choice.tenant.pk   # tokens from /auth/sso/token/
+    if choice.role_key != "admin" and not via_sso:
         from tenants.models import SsoConfig
 
         if SsoConfig.all_tenants.filter(tenant=choice.tenant, enabled=True, enforce=True).exists():
-            raise exceptions.PermissionDenied(f"{choice.tenant.name} requires single sign-on, which the mobile "
-                                              "API does not support yet: use the web portal.")
+            raise exceptions.PermissionDenied(f"{choice.tenant.name} requires single sign-on: sign in with "
+                                              "single sign-on in the app (see /auth/sso/token/).")
     _current.set(choice.tenant)   # reset by TenantMiddleware when the request ends
     from tenants.context import activate_time_zone
 
@@ -51,7 +52,7 @@ class TenantJWTAuthentication(JWTAuthentication):
     def authenticate(self, request):
         result = super().authenticate(request)
         if result is not None:
-            activate_for(request, result[0])
+            activate_for(request, result[0], result[1])
         return result
 
 

@@ -1,0 +1,5 @@
+{% load humanize %}<div class="chart-row" title="{{ b.label }}: {{ b.amount|intcomma }}">
+  <div class="chart-row-label">{{ b.label }}</div>
+  <div class="chart-row-track"><div class="chart-row-bar" style="width: {{ b.pct|floatformat:'1u' }}%"></div></div>
+  <div class="chart-row-value">{{ b.amount|intcomma }}</div>
+</div>

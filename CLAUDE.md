@@ -10,7 +10,7 @@ git clone https://github.com/rie-hilmi/netsuite-expense-portal.git && cd netsuit
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt
 python manage.py migrate && python manage.py load_demo_data
-python manage.py test --parallel 2          # all ~425 tests must pass
+python manage.py test --parallel 2          # all ~460 tests must pass
 python manage.py runserver                   # http://localhost:8000, admin@example.com / demo1234
 ```
 - Work on `main` unless the user asks for a branch. Commit and push only when the user asks.
@@ -49,12 +49,17 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 | `expenses/email_actions.py` + `approval_views.py` | Signed Approve / Reject links in approval e-mails (`links`, `resolve`; token bound to user, report and step) and bulk approval (`services.decide_many`) |
 | `tenants/security.py` + `auth_views.py` | TOTP two-factor (`verify`, recovery codes), account password rules (`check_password`: strictest of the person's accounts), login code step, Security page, set/forgot password; `AccountSecurityMiddleware` enforces required 2FA and the inactivity timeout |
 | `tenants/lockout.py` | Sign-in lockout per e-mail and IP (`locked_minutes`, `record`, `client_ip` with `NUM_PROXIES`); checked in `EmailBackend.authenticate`, the 2FA code step and the API login; `LoginAttempt` |
-| `tenants/sso.py` | Per-account OpenID Connect single sign-on (`SsoConfig`): discovery, PKCE/state/nonce, ID-token verification, `find_login` (JIT logins for employees); session key `sso_tenant` skips 2FA and satisfies "require SSO" (`AccountSecurityMiddleware`) |
+| `tenants/sso.py` | Per-account OpenID Connect single sign-on (`SsoConfig`): discovery, PKCE/state/nonce, ID-token verification, `find_login` (JIT logins for employees); session key `sso_tenant` skips 2FA and satisfies "require SSO" (`AccountSecurityMiddleware`); the app flow (`app_redirect` + `code_challenge` → one-time code → `POST /api/v1/auth/sso/token/`, tokens with claim `sso_tenant`) |
 | `tenants/i18n.py` + `locale/` | Languages: `LanguageMiddleware` (person → account default → browser), `language_for(user)` for e-mails, `set_language` view; `UserSettings.language`, `Tenant.language` |
 | `tenants/mail.py` | Bounce/complaint webhooks per provider → `EmailSuppression`; `SuppressingBackend` (the `EMAIL_BACKEND`) drops suppressed recipients before `EMAIL_DELIVERY_BACKEND` sends |
 | `tenants/monitoring.py` | `/healthz/deep/` checks (database, worker heartbeat, queue, failed jobs, NetSuite posting), `check_operations` alerts (once an hour per problem, plus "resolved"); `Heartbeat` |
 | `tenants/lifecycle.py` | Account data export zip (`request_export` → `build_export`, `AccountExport`) and permanent deletion (`delete_account`: rows in dependency order, audit history, files, logins of no other account) |
 | `config/csp.py` | Content Security Policy middleware with a per-request script nonce (`{{ csp_nonce }}`), `/csp-report/` |
+| `expenses/analytics.py` | What counts as spending (submitted reports; a Cash Advance until its settlement is submitted), `period_bounds`; shared by budgets and the dashboard |
+| `expenses/budgets.py` | `Budget` checks before submitting (`problems`, via `policy.py`), usage per period (`Budgets.used`, segment trees), `overview` for the dashboard |
+| `expenses/dashboard_views.py` | Expense → Dashboard: spending of `visible_reports`, per year and currency; HTML/CSS bar charts (`.chart-*` in `assets/app.css`) with table views |
+| `expenses/cards.py` + `card_views.py` | Corporate cards: CSV statement import (`import_statement`), `open_for(user)`, `add_to_report` (card lines: `ExpenseLine.paid_by_company`, amount fixed by `ExpenseLine.save`, `isNonReimbursable` to NetSuite) |
+| `expenses/recurring.py` + `recurring_views.py` | Monthly recurring reports: `from_report`, `create_draft`, daily `run_due` (job *Create recurring reports*) |
 | `expenses/onboarding.py` | Getting started steps (detected from data), invitations (`invite_employees`, set-password links) |
 | `tenants/usage.py` | Plans and usage: monthly figures (`compute`, `record`), estimated bill, user limit (`user_limit_problem`); admin views in `tenants/admin.py` |
 | `expenses/numbering.py` | Document numbering: parameter validation, rendering, restart keys, `assign(report)` (called from `ExpenseReport.save`), `next_number` with a locked `DocumentNumberSequence` |
@@ -83,6 +88,9 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 - **Approval:** only rules/groups decide who approves (`routing.py`). Nobody approves their own report, or one they entered as a delegate. When that leaves nobody, `OrgChart.last_resort` sends it up the supervisor chain, then to account administrators (`routing.default_approvers` for reports without a rule); keep a report from ever waiting for nobody.
 - **E-mail approval links act as the approver without a login:** keep every action behind `services.approve` / `reject` (they re-check `can_approve`), keep the GET confirmation step, and include anything that changes the approval state in `email_actions._step_key` so old links stop working.
 - **Passwords:** always validate with `tenants.security.check_password` (account rules + Django's), never `validate_password` alone.
+- **Custom field conditions:** `custom_conditions` on `ApprovalRule` and `CategoryLimit` ({header field key: [allowed values]}); match with `custom_fields.conditions_match`, shadowing with `conditions_cover`. Forms add them with `CustomConditionsMixin` (`setup.py`).
+- **Spending figures** (dashboard, budgets) always come from `analytics.counted_reports` / `spending_lines`, so both agree; the dashboard starts from `services.visible_reports`.
+- **Corporate card lines:** created only through `cards.add_to_report`; `ExpenseLine.save` keeps their date, currency and amount equal to the card transaction. Reimbursement figures use `ExpenseReport.reimbursable_total` (`amount_due`).
 - **Mileage / per diem lines:** `ExpenseLine.save` sets category, currency and amount from the rate; keep it there so every path agrees.
 - **Content Security Policy:** inline `<script>` blocks need `nonce="{{ csp_nonce }}"`; never use inline event handlers (`onclick=`, `onsubmit=`…). Use the data attributes handled in `templates/base.html`: `data-confirm="…"` (forms/buttons), `data-autosubmit` (selects), `data-href` (table rows), `data-select-all`. `config/tests.py` fails on inline handlers. No CDN: every asset is local.
 - **Translations:** wrap every text employees or approvers see: templates with `{% load i18n %}` + `{% translate %}` / `{% blocktranslate with x=… %}` (whole sentences, never fragments glued around variables), Python with `gettext`/`gettext_lazy` and `%(name)s` placeholders (never f-strings), model choice labels with `gettext_lazy`. Text inside page scripts: `'{{ _("…")|escapejs }}'`. Then `python manage.py makemessages -l id --ignore=node_modules --ignore=staticfiles --ignore="*/test*" --ignore=docs`, translate the new entries in `locale/id/LC_MESSAGES/django.po` (no fuzzy entries), `python manage.py compilemessages -l id` and commit `.po` and `.mo` (`tenants/test_i18n.py` fails on untranslated or fuzzy entries). Don't name a local variable `_` in a function that calls `_()`. Setup pages are English for now.
@@ -139,11 +147,10 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 - **Field names in the SuiteQL queries:** the `parent` fields on subsidiary/department/classification/location, `tranprefix` (Transaction Prefix) on subsidiary/location, and custom list options.
 - **Sending the document number as `tranId`** needs *Allow Override* on Expense Report auto-numbering; not yet tried against a real account.
 - **Payment status codes** sent by `customscript_exp_portal_payment_ue.js`, and the receipt RESTlet deployment.
-- **SSO** is tested against a simulated provider only; try it with a real Entra ID / Google / Okta tenant. The mobile API has no SSO flow yet (accounts that require SSO get 403 for non-admins).
+- **SSO** is tested against a simulated provider only; try it with a real Entra ID / Google / Okta tenant, and the app flow with the real mobile app.
+- **Card lines as `isNonReimbursable`** on the expense sublist: verify the field name in your account (some accounts use the Corporate Card feature with `corporatecard` instead).
 - Not built yet:
-  - SSO for the mobile app;
   - translated Setup pages (administrators see English);
   - the inventory app;
-  - custom fields as rule/limit conditions;
   - self-service expense delegates.
 - The README's API table still describes `scope=team` as "everyone below you in the hierarchy". It now follows the role restriction; update that row when you next touch the API docs.

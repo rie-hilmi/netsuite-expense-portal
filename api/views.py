@@ -60,6 +60,37 @@ class LoginView(TokenObtainPairView):
         return [ScopedRateThrottle()]
 
 
+@extend_schema(tags=["auth"], summary="Single sign-on for the app: exchange the one-time code for tokens",
+               description=(
+                   "1. Open `/accounts/sso/?email=<work e-mail>&app_redirect=<registered URI>&code_challenge="
+                   "<base64url SHA-256 of a random verifier>` in the system browser.\n"
+                   "2. After signing in with the company's provider, the browser opens `<app_redirect>?code=…`.\n"
+                   "3. Post the code and the verifier here within 2 minutes. The tokens work like password tokens "
+                   "and are accepted by accounts that require single sign-on."),
+               request=s.SsoTokenSerializer, responses={200: s.TokenPairSerializer})
+class SsoTokenView(APIView):
+    authentication_classes = []
+    permission_classes = []
+    throttle_scope = "auth"
+
+    def get_throttles(self):
+        from rest_framework.throttling import ScopedRateThrottle
+        return [ScopedRateThrottle()]
+
+    def post(self, request):
+        from tenants.sso import SsoError, redeem_app_code
+
+        ser = s.SsoTokenSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        try:
+            user, tenant_id = redeem_app_code(ser.validated_data["code"], ser.validated_data["code_verifier"])
+        except SsoError as exc:
+            raise exceptions.ValidationError({"code": str(exc)})
+        refresh = RefreshToken.for_user(user)
+        refresh["sso_tenant"] = tenant_id
+        return Response({"access": str(refresh.access_token), "refresh": str(refresh)})
+
+
 @extend_schema(tags=["auth"], summary="Get a new access token (the refresh token is rotated)")
 class RefreshView(TokenRefreshView):
     throttle_scope = "auth"
@@ -567,3 +598,45 @@ class AllowanceRateList(ListAPIView):
         from expenses.models import AllowanceRate
 
         return AllowanceRate.objects.filter(is_active=True).select_related("currency")
+
+
+@extend_schema(tags=["cards"])
+class CardTransactionViewSet(viewsets.GenericViewSet, mixins.ListModelMixin):
+    """Corporate card charges of the user (and of people they enter for) not yet on a report."""
+
+    serializer_class = s.CardTransactionSerializer
+
+    def get_queryset(self):
+        from expenses import cards
+
+        return cards.open_for(self.request.user)
+
+    @extend_schema(summary="Add card transactions to a draft report (or a new one)",
+                   request=s.AddCardTransactionsSerializer, responses={201: s.ExpenseReportSerializer})
+    @action(detail=False, methods=["post"], url_path="add-to-report")
+    def add_to_report(self, request):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        from expenses import cards
+        from expenses.models import ExpenseCategory, ExpenseReport
+
+        ser = s.AddCardTransactionsSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        data = ser.validated_data
+        chosen = list(self.get_queryset().filter(pk__in=data["transactions"]))
+        if len(chosen) != len(set(data["transactions"])):
+            raise exceptions.ValidationError({"transactions": "Some transactions are not yours or already used."})
+        category = ExpenseCategory.objects.filter(pk=data["category"], is_active=True).first()
+        if category is None:
+            raise exceptions.ValidationError({"category": "Unknown category."})
+        report = None
+        if data.get("report"):
+            report = services.visible_reports(request.user).filter(pk=data["report"]).first()
+            if report is None:
+                raise exceptions.ValidationError({"report": "Unknown report."})
+        try:
+            report = cards.add_to_report(request.user, chosen, category, report, data.get("purpose", ""))
+        except DjangoValidationError as exc:
+            raise exceptions.ValidationError({"transactions": exc.messages})
+        report = ExpenseReport.objects.get(pk=report.pk)
+        return Response(s.ExpenseReportSerializer(report, context={"request": request}).data, status=201)

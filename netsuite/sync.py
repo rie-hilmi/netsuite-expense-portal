@@ -320,6 +320,8 @@ def build_expense_report_payload(report: ExpenseReport) -> dict:
             # mileage / per diem: NetSuite's expense line quantity and rate (amount = quantity × rate)
             **({"quantity": float(line.quantity), "rate": float(line.allowance_rate.rate)}
                if line.allowance_rate_id and line.quantity else {}),
+            # paid with a corporate card: not reimbursed to the employee
+            **({"isNonReimbursable": True} if line.paid_by_company else {}),
             # Segments always equal the header (which follows the employee record)
             "department": _ref(report.department),
             "class": _ref(report.ns_class),

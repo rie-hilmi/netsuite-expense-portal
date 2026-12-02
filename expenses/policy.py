@@ -71,6 +71,13 @@ class _Context:
             if self.advance_policy and self.advance_policy.is_active:
                 self.open_advances = open_advances({r.employee_id for r in advances})
 
+        # Budgets (Setup → Budgets): only for reports that can still be submitted or approved
+        self.budgets = None
+        if any(r.status in (ExpenseReport.Status.DRAFT, ExpenseReport.Status.PENDING_APPROVAL) for r in reports):
+            from .budgets import Budgets
+
+            self.budgets = Budgets()
+
     def period(self, day):
         return next((p for p in self.periods if p.start_date <= day <= p.end_date), None)
 
@@ -89,17 +96,20 @@ class _Limit:
     classes: frozenset
     locations: frozenset
     scope: str
+    conditions: dict = field(default_factory=dict)      # header custom field values (custom_fields.py)
 
     @property
     def specificity(self) -> int:
-        return sum(1 for ids in (self.departments, self.classes, self.locations) if ids)
+        return sum(1 for ids in (self.departments, self.classes, self.locations) if ids) + len(self.conditions)
 
     def matches(self, report) -> bool:
+        from .custom_fields import conditions_match
+
         return all(not ids or value in ids for ids, value in (
             (self.departments, report.department_id),
             (self.classes, report.ns_class_id),
             (self.locations, report.location_id),
-        ))
+        )) and conditions_match(self.conditions, getattr(report, "custom_values", None))
 
 
 def _load_limits():
@@ -109,9 +119,13 @@ def _load_limits():
     for l in qs:
         deps, classes, locs = list(l.departments.all()), list(l.classes.all()), list(l.locations.all())
         scope = "; ".join(", ".join(o.name for o in objs) for objs in (deps, classes, locs) if objs)
+        if l.custom_conditions:
+            from .custom_fields import describe_conditions
+
+            scope = "; ".join(filter(None, [scope, describe_conditions(l.custom_conditions)]))
         limits.setdefault((l.category_id, l.currency_id), []).append(_Limit(
             l.max_amount, l.blocking, frozenset(o.pk for o in deps), frozenset(o.pk for o in classes),
-            frozenset(o.pk for o in locs), scope))
+            frozenset(o.pk for o in locs), scope, dict(l.custom_conditions or {})))
     return limits
 
 
@@ -217,6 +231,14 @@ def _check(report: ExpenseReport, ctx: _Context) -> PolicyResult:
                     _("%(line)s: exchange rate %(rate)s differs from NetSuite's %(ns)s by more than %(pct)s.") % {
                         "line": label, "rate": f"{line.exchange_rate.normalize():f}", "ns": f"{ns.rate.normalize():f}",
                         "pct": f"{settings.EXPENSE_RATE_TOLERANCE:.0%}"})
+
+    # --- budgets (Setup → Budgets) -------------------------------------------------------
+    if ctx.budgets is not None and report.status in (ExpenseReport.Status.DRAFT, ExpenseReport.Status.PENDING_APPROVAL):
+        from .budgets import problems as budget_problems
+
+        errors, warnings = budget_problems(report, lines, base, ctx.budgets, _money)
+        result.errors.extend(errors)
+        result.warnings.extend(warnings)
 
     # --- cash advance controls (Setup → Cash advance policy) ---------------------------
     if ctx.advance_policy is not None and report.is_cash_advance and not report.is_settlement \

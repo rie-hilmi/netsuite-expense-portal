@@ -11,6 +11,7 @@ SCHEDULES = {
     "Purge old integration logs": ("expenses.tasks.purge_integration_logs", Schedule.DAILY, None, time(3, 30)),
     "Send approval reminders": ("expenses.tasks.send_approval_reminders", Schedule.DAILY, None, time(7, 0)),
     "Send settlement reminders": ("expenses.tasks.send_settlement_reminders", Schedule.DAILY, None, time(7, 15)),
+    "Create recurring reports": ("expenses.tasks.create_recurring_reports", Schedule.DAILY, None, time(5, 30)),
     "Record usage": ("expenses.tasks.record_usage", Schedule.DAILY, None, time(3, 45)),
     "Check operations (heartbeat and alerts)": ("expenses.tasks.check_operations", Schedule.MINUTES, 10, None),
     "Purge expired data exports": ("expenses.tasks.purge_exports", Schedule.DAILY, None, time(3, 55)),

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Import card statement · Setup · ClaimBucket{% endblock %}
+{% block content %}
+<div class="page-header"><div>
+  <div class="eyebrow">Setup · <a href="{% url 'expenses:setup_list' 'card-transactions' %}">Card transactions</a></div>
+  <h1 class="page-title">Import card statement</h1>
+  <p class="page-lead">Charges go to the card holder by the card's last 4 digits (<a href="{% url 'expenses:setup_list' 'corporate-cards' %}">Corporate cards</a>). Rows already imported (same reference) are skipped; refunds and payments are imported as excluded.</p>
+</div></div>
+{% if result %}
+<div class="alert {% if result.errors %}alert-warning{% else %}alert-success{% endif %}"><div>
+  <strong>{{ result.imported }} imported</strong>{% if result.duplicates %} · {{ result.duplicates }} already imported (skipped){% endif %}{% if result.excluded %} · {{ result.excluded }} refunds/payments excluded{% endif %}{% if result.unknown_card %} · <a href="{% url 'expenses:setup_list' 'card-transactions' %}?status=unknown">{{ result.unknown_card }} with an unknown card</a>: add the card under Corporate cards, then assign them{% endif %}.
+  {% if result.errors %}<ul class="mt-2 list-disc pl-5 text-sm">{% for e in result.errors|slice:":20" %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+</div></div>
+{% endif %}
+<form method="post" enctype="multipart/form-data" class="card card-body max-w-2xl space-y-5" novalidate>{% csrf_token %}
+  {% for field in form %}{% include "expenses/setup/_field.html" %}{% endfor %}
+  <div class="border-t border-slate-200 pt-4"><button class="btn btn-primary"><i class="bi bi-upload"></i> Import</button></div>
+</form>
+{% endblock %}

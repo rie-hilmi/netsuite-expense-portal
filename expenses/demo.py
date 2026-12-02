@@ -210,3 +210,82 @@ def load(stdout=None):
             enabled=True, prefix=prefix, suffix=suffix, min_digits=digits)
     say("  document numbering: " + ", ".join(p + "…" + s for _, p, s, _ in DOCUMENT_NUMBERING))
 
+
+
+# --- budgets, corporate cards, recurring reports --------------------------------------------------------
+DEMO_BUDGETS = [
+    # name, period, amount, currency, subsidiary, department, category, blocking
+    ("Sales travel and meals", "month", "4000", "USD", None, "Sales", None, False),
+    ("Engineering", "quarter", "15000", "USD", None, "Engineering", None, False),
+    ("Meals – whole company", "month", "2500", "USD", None, None, "Meals", False),
+    ("Indonesia operations", "year", "500000000", "IDR", "Indonesia Operations", None, None, True),
+]
+DEMO_CARDS = [("9101", "4401"), ("9002", "4402"), ("11", "4403")]       # employee ns_id, card last 4 digits
+MERCHANTS = [("Grab", "18.40"), ("Starbucks", "9.75"), ("Hotel Mulia", "245.00"), ("Garuda Indonesia", "380.00"),
+             ("Uber", "27.10"), ("Sushi Tei", "64.20"), ("Shell", "41.00"), ("Blue Bird Taxi", "12.30")]
+
+
+def load_extras(stdout=None):
+    """Budgets, corporate cards with charges (some on a report), a recurring report and a cost-center limit."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from . import cards, recurring
+    from .models import (
+        Budget, CardTransaction, CategoryLimit, CorporateCard, Currency, ExpenseCategory, ExpenseReport,
+        RecurringReport,
+    )
+
+    say = stdout.write if stdout else (lambda *_: None)
+    today = timezone.localdate()
+    curs = {c.symbol: c for c in Currency.objects.all()}
+    cats = {c.name: c for c in ExpenseCategory.objects.all()}
+    for name, period, amount, symbol, subsidiary, department, category, blocking in DEMO_BUDGETS:
+        if symbol not in curs:
+            continue
+        Budget.objects.update_or_create(name=name, year=today.year, defaults={
+            "period": period, "amount": Decimal(amount), "currency": curs[symbol], "blocking": blocking,
+            "subsidiary": Subsidiary.objects.filter(name=subsidiary).first() if subsidiary else None,
+            "department": Department.objects.filter(name=department).first() if department else None,
+            "category": cats.get(category) if category else None})
+
+    count = 0
+    for ns_id, last4 in DEMO_CARDS:
+        employee = Employee.objects.filter(ns_id=ns_id).first()
+        if employee is None:
+            continue
+        card, _ = CorporateCard.objects.get_or_create(last4=last4, defaults={"employee": employee,
+                                                                             "name": "Company Visa"})
+        for n, (merchant, amount) in enumerate(MERCHANTS):
+            _, created = CardTransaction.objects.get_or_create(reference=f"DEMO-{last4}-{n}", defaults={
+                "card": card, "employee": card.employee, "transaction_date": today - timedelta(days=3 + 5 * n),
+                "merchant": merchant, "amount": Decimal(amount), "currency": card.employee.currency or curs["USD"]})
+            count += created
+        CardTransaction.objects.get_or_create(reference=f"DEMO-{last4}-refund", defaults={
+            "card": card, "employee": card.employee, "transaction_date": today - timedelta(days=9),
+            "merchant": "Refund – Hotel Mulia", "amount": Decimal("-45.00"),
+            "currency": card.employee.currency or curs["USD"], "excluded": True})
+    for n in range(2):        # a card nobody has registered yet
+        CardTransaction.objects.get_or_create(reference=f"DEMO-9999-{n}", defaults={
+            "transaction_date": today - timedelta(days=4 + n), "merchant": "AirAsia", "amount": Decimal("120.00"),
+            "currency": curs["USD"]})
+    sam = Employee.objects.filter(ns_id="11").first()
+    if sam and sam.user and not CardTransaction.objects.filter(employee=sam).exclude(line=None).exists():
+        first_two = list(CardTransaction.objects.filter(employee=sam, line=None, excluded=False)
+                         .order_by("transaction_date")[:2])
+        if first_two:
+            cards.add_to_report(sam.user, first_two, cats.get("Ground Transport") or cats["Meals"],
+                                purpose="Corporate card – client visits (demo)")
+    if sam and not RecurringReport.objects.filter(employee=sam).exists():
+        template = ExpenseReport(employee=sam, purpose="Mobile phone plan (demo)", tran_date=today.replace(day=5))
+        RecurringReport.objects.create(
+            employee=sam, created_by=sam.user, purpose=template.purpose, day_of_month=5,
+            lines=[{"category": cats["Ground Transport"].pk if "Ground Transport" in cats else cats["Meals"].pk,
+                    "memo": "Phone plan", "amount": "45.00", "currency": curs["USD"].pk, "custom_values": {}}],
+            next_date=recurring.next_occurrence(5, today))
+    if "Meals" in cats and not CategoryLimit.objects.filter(custom_conditions__has_key="cost_center").exists():
+        CategoryLimit.objects.create(category=cats["Meals"], currency=curs["USD"], max_amount=Decimal("250"),
+                                     custom_conditions={"cost_center": ["1"]})
+    say(f"  budgets: {len(DEMO_BUDGETS)}, corporate cards: {len(DEMO_CARDS)} ({count} new charges), "
+        "a recurring report, a cost-center limit")

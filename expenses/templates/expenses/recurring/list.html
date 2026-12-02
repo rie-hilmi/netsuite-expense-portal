@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% load i18n %}
+{% block title %}{% translate "Recurring reports" %} · ClaimBucket{% endblock %}
+{% block content %}
+<div class="page-header"><div>
+  <h1 class="page-title">{% translate "Recurring reports" %}</h1>
+  <p class="page-lead">{% translate "Monthly expenses such as phone, internet or parking: a draft is created by itself every month. Check it, attach the receipt and submit. To start one, open a report and click Repeat monthly." %}</p>
+</div></div>
+<div class="card overflow-x-auto">
+<table class="table table-hover">
+  <thead><tr><th>{% translate "Purpose" %}</th><th>{% translate "Employee" %}</th><th>{% translate "Every month on day" %}</th><th>{% translate "Next draft" %}</th><th>{% translate "Last draft" %}</th><th>{% translate "Status" %}</th></tr></thead>
+  <tbody>
+  {% for r in items %}
+    <tr data-href="{% url 'expenses:recurring_edit' r.pk %}"><td class="font-medium">{{ r.purpose }}</td><td>{{ r.employee.name }}</td><td>{{ r.day_of_month }}</td>
+      <td>{% if r.is_active %}{{ r.next_date }}{% else %}–{% endif %}</td><td>{% if r.last_report %}{{ r.last_report.reference }}{% else %}–{% endif %}</td>
+      <td>{% if r.is_active %}<span class="badge badge-approved">{% translate "Active" %}</span>{% else %}<span class="badge badge-draft">{% translate "Stopped" %}</span>{% endif %}</td></tr>
+  {% empty %}
+    <tr><td colspan="6" class="py-8 text-center text-slate-500">{% translate "No recurring reports yet." %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

@@ -128,3 +128,11 @@ def purge_exports():
     from tenants.lifecycle import purge_exports as run
 
     return f"{run()} expired export(s) deleted"
+
+
+@per_tenant
+def create_recurring_reports():
+    """Drafts of recurring reports that are due (expenses/recurring.py)."""
+    from expenses.recurring import run_due
+
+    return f"{run_due()} draft(s) created"

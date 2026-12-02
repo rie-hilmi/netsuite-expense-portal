@@ -26,6 +26,7 @@ EVENTS = {
     "netsuite_deleted": (gettext_noop("Action needed: the NetSuite transaction for {ref} was deleted"), "approver_of_record"),
     "settlement_reminder": (gettext_noop("Please settle your Cash Advance {ref}"), "employee"),
     "comment": (gettext_noop("New comment on {ref} ({employee})"), "participants"),
+    "recurring_created": (gettext_noop("Your monthly report {ref} is ready to check and submit"), "employee"),
 }
 
 

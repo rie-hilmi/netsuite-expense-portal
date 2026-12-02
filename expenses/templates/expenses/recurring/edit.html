@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% load i18n %}
+{% block title %}{{ obj.purpose }} · {% translate "Recurring reports" %} · ClaimBucket{% endblock %}
+{% block content %}
+<div class="page-header"><div>
+  <div class="eyebrow"><a href="{% url 'expenses:recurring_list' %}">{% translate "Recurring reports" %}</a> · {{ obj.employee.name }}</div>
+  <h1 class="page-title">{{ obj.purpose }}</h1>
+  <p class="page-lead">{% if obj.is_active %}{% blocktranslate with d=obj.next_date %}The next draft is created on {{ d }}.{% endblocktranslate %}{% else %}{% translate "Stopped: no drafts are created." %}{% endif %}{% if obj.last_report %} {% translate "Last draft:" %} <a href="{% url 'expenses:report_detail' obj.last_report_id %}">{{ obj.last_report.reference }}</a>{% endif %}</p>
+</div></div>
+<div class="grid max-w-5xl gap-6 lg:grid-cols-2">
+  <form method="post" class="card card-body space-y-4" novalidate>{% csrf_token %}
+    {% for field in form %}{% include "expenses/setup/_field.html" %}{% endfor %}
+    <div class="flex gap-2 border-t border-slate-200 pt-4"><button class="btn btn-primary">{% translate "Save" %}</button></div>
+  </form>
+  <div class="card self-start">
+    <div class="card-header"><i class="bi bi-list-ul"></i> {% translate "Lines of each draft" %}</div>
+    <table class="table"><tbody>{% for l in lines %}<tr><td>{{ l.category|default:"–" }}{% if l.memo %}<div class="text-xs text-slate-500">{{ l.memo }}</div>{% endif %}</td><td class="text-right tabular-nums">{{ l.amount }} {{ l.currency.symbol }}</td></tr>{% empty %}<tr><td class="text-slate-500">{% translate "No lines." %}</td></tr>{% endfor %}</tbody></table>
+    <p class="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">{% translate "Amounts can be changed on each draft before submitting. To change the lines for every month, repeat a corrected report and delete this one." %}</p>
+  </div>
+</div>
+<form method="post" class="mt-6" data-confirm="{% translate "Delete this recurring report?" %}">{% csrf_token %}<input type="hidden" name="action" value="delete"><button class="btn btn-danger btn-sm"><i class="bi bi-trash"></i> {% translate "Delete" %}</button></form>
+{% endblock %}

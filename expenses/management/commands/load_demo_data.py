@@ -52,6 +52,7 @@ class Command(BaseCommand):
             demo_samples.ensure_employees()          # 24 people in a hierarchy across both subsidiaries
             if options["samples"] != 0:
                 demo_samples.generate(stdout=self.stdout, limit=options["samples"])
+            demo.load_extras(stdout=self.stdout)
             # Expense delegate: Fiona (Finance) can enter expense reports for Alex Manager
             from expenses.models import Employee
             for emp in Employee.objects.filter(email__iexact="manager@example.com"):

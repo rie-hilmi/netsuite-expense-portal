@@ -2,7 +2,7 @@ import uuid
 from decimal import Decimal
 
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.validators import FileExtensionValidator, MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -418,7 +418,19 @@ class ExpenseReport(TenantOwned):
         What the company owes the employee. For a settlement: actual - advance;
         negative means the employee returns that much to the company.
         """
-        return self.total - self.advance_total if self.is_settlement else self.total
+        return self.total - self.advance_total if self.is_settlement else self.reimbursable_total
+
+    @property
+    def company_paid_total(self) -> Decimal:
+        """Lines paid with a corporate card (not reimbursed)."""
+        cache = getattr(self, "_prefetched_objects_cache", {})
+        lines = cache["lines"] if "lines" in cache else self.lines.filter(paid_by_company=True)
+        return sum((l.amount * l.exchange_rate for l in lines if l.paid_by_company), Decimal("0")).quantize(
+            Decimal("0.01"))
+
+    @property
+    def reimbursable_total(self) -> Decimal:
+        return self.total - self.company_paid_total
 
     @property
     def amount_to_return(self) -> Decimal:
@@ -478,6 +490,9 @@ class ExpenseLine(TenantScoped):
         help_text="On a settlement: the Cash Advance line this line reports the actual spending for.")
     custom_values = models.JSONField(default=dict, blank=True,
                                      help_text="Values of the account's custom line fields, by key.")
+    paid_by_company = models.BooleanField(
+        "corporate card", default=False, editable=False,
+        help_text="Paid with a corporate card: not reimbursed to the employee (NetSuite: Non-reimbursable).")
 
     history = audit_trail()
 
@@ -485,7 +500,13 @@ class ExpenseLine(TenantScoped):
         ordering = ["expense_date", "id"]
 
     def save(self, *args, **kwargs):
-        """Mileage / per diem lines: category, currency and amount always come from the rate."""
+        """Mileage / per diem lines: category, currency and amount always come from the rate.
+        Corporate card lines: date, currency and amount always come from the card transaction."""
+        card = self.card_transaction_or_none()
+        self.paid_by_company = card is not None
+        if card is not None:
+            self.expense_date, self.currency_id, self.amount = card.transaction_date, card.currency_id, card.amount
+            self.allowance_rate_id, self.quantity = None, None
         if self.allowance_rate_id and self.quantity:
             rate = self.allowance_rate
             self.category_id, self.currency_id = rate.category_id, rate.currency_id
@@ -496,6 +517,14 @@ class ExpenseLine(TenantScoped):
 
     def __str__(self):
         return f"{self.category} {self.amount} {self.currency}"
+
+    def card_transaction_or_none(self):
+        if not self.pk:
+            return getattr(self, "_pending_card", None)
+        try:
+            return self.card_transaction
+        except ObjectDoesNotExist:
+            return None
 
     @property
     def receipt_filename(self) -> str:
@@ -641,6 +670,8 @@ class CategoryLimit(TenantOwned):
     blocking = models.BooleanField("block submission", default=False,
                                    help_text="Ticked: a line over the limit stops the report from being "
                                              "submitted. Unticked: warning only, the approver decides.")
+    custom_conditions = models.JSONField(default=dict, blank=True, help_text=(
+        "Header custom field values the report must have, {field key: [values]} (empty = any)."))
 
     history = audit_trail(m2m_fields=["departments", "classes", "locations"])
 
@@ -761,6 +792,8 @@ class ApprovalRule(TenantOwned):
                                                "(in the report's subsidiary currency).")
     max_amount = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True,
                                      help_text="Applies when the report total is at most this.")
+    custom_conditions = models.JSONField(default=dict, blank=True, help_text=(
+        "Header custom field values the report must have, {field key: [values]} (empty = any)."))
 
     history = audit_trail()
 
@@ -776,6 +809,11 @@ class ApprovalRule(TenantOwned):
         for field in self.CONDITION_FIELDS:
             wanted = getattr(self, field)
             if wanted is not None and getattr(report, field) != wanted:
+                return False
+        if self.custom_conditions:
+            from .custom_fields import conditions_match
+
+            if not conditions_match(self.custom_conditions, getattr(report, "custom_values", None)):
                 return False
         if self.settlement == self.Settlement.ONLY and not report.is_settlement:
             return False
@@ -794,6 +832,10 @@ class ApprovalRule(TenantOwned):
             if mine is not None and mine != getattr(other, field):
                 return False
         if self.settlement != self.Settlement.ANY and self.settlement != other.settlement:
+            return False
+        from .custom_fields import conditions_cover
+
+        if not conditions_cover(self.custom_conditions, other.custom_conditions):
             return False
         if self.min_amount is not None and (other.min_amount is None or other.min_amount < self.min_amount):
             return False
@@ -1207,3 +1249,126 @@ class AllowanceRate(TenantOwned):
 
     def amount_for(self, quantity) -> Decimal:
         return (Decimal(quantity) * self.rate).quantize(Decimal("0.01"))
+
+
+# ---------------------------------------------------------------------------
+# Budgets (Setup → Budgets): spending per period against an amount
+# ---------------------------------------------------------------------------
+class Budget(TenantOwned):
+    """
+    An amount per month, quarter or year for part of the company: any combination of subsidiary, department,
+    class, location (each including its children) and expense category; empty = all. Spending counts reports
+    from submission on (expenses/analytics.py), in the subsidiary currency.
+    """
+
+    class Period(models.TextChoices):
+        MONTH = "month", _("Month")
+        QUARTER = "quarter", _("Quarter")
+        YEAR = "year", _("Year")
+
+    name = models.CharField(max_length=150)
+    is_active = models.BooleanField(default=True)
+    year = models.PositiveSmallIntegerField(help_text="The budget applies to reports dated in this year.")
+    period = models.CharField(max_length=8, choices=Period.choices, default=Period.MONTH,
+                              help_text="The amount is available each month, each quarter, or once for the year.")
+    amount = models.DecimalField(max_digits=16, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+    currency = models.ForeignKey(Currency, on_delete=models.PROTECT, related_name="+",
+                                 help_text="Only reports of subsidiaries in this currency count.")
+    subsidiary = models.ForeignKey(Subsidiary, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    department = models.ForeignKey(Department, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    ns_class = models.ForeignKey(NsClass, null=True, blank=True, on_delete=models.CASCADE, related_name="+",
+                                 verbose_name="class")
+    location = models.ForeignKey(Location, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    category = models.ForeignKey(ExpenseCategory, null=True, blank=True, on_delete=models.CASCADE, related_name="+",
+                                 help_text="Empty: every category.")
+    blocking = models.BooleanField("block submission", default=False, help_text=(
+        "Ticked: a report that would exceed the budget cannot be submitted. Unticked: warning only, the "
+        "approver decides."))
+
+    history = audit_trail()
+
+    class Meta:
+        ordering = ["-year", "name"]
+
+    def __str__(self):
+        return f"{self.name} ({self.year})"
+
+    SEGMENTS = ("subsidiary", "department", "ns_class", "location")
+
+
+# ---------------------------------------------------------------------------
+# Corporate cards: imported card transactions that employees add to reports
+# ---------------------------------------------------------------------------
+class CorporateCard(TenantOwned):
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name="corporate_cards")
+    name = models.CharField(max_length=100, blank=True, help_text="e.g. Company Visa")
+    last4 = models.CharField("last 4 digits", max_length=4, validators=[RegexValidator(r"^\d{4}$")],
+                             help_text="Used to match imported transactions to the card holder.")
+    is_active = models.BooleanField(default=True)
+
+    history = audit_trail()
+
+    class Meta:
+        ordering = ["employee__name", "last4"]
+        constraints = [models.UniqueConstraint(fields=["tenant", "last4"], name="unique_card_last4")]
+
+    def __str__(self):
+        return f"{self.name or 'Card'} ••{self.last4}"
+
+
+class CardTransaction(TenantOwned):
+    """A charge on a corporate card, imported from the card statement (Setup → Card transactions)."""
+
+    card = models.ForeignKey(CorporateCard, null=True, blank=True, on_delete=models.SET_NULL, related_name="transactions")
+    employee = models.ForeignKey(Employee, null=True, blank=True, on_delete=models.SET_NULL, related_name="card_transactions",
+                                 help_text="The card holder (empty until the card is known).")
+    transaction_date = models.DateField()
+    merchant = models.CharField(max_length=255)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    currency = models.ForeignKey(Currency, on_delete=models.PROTECT, related_name="+")
+    reference = models.CharField(max_length=100, blank=True, help_text="The bank's transaction ID (avoids duplicates).")
+    line = models.OneToOneField(ExpenseLine, null=True, blank=True, on_delete=models.SET_NULL,
+                                related_name="card_transaction")
+    excluded = models.BooleanField(default=False, help_text="Not an expense to report (e.g. a refund or payment).")
+    imported_at = models.DateTimeField(auto_now_add=True)
+    imported_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name="+")
+
+    class Meta:
+        ordering = ["-transaction_date", "-pk"]
+        constraints = [models.UniqueConstraint(fields=["tenant", "reference"], condition=~models.Q(reference=""),
+                                               name="unique_card_transaction_reference")]
+
+    def __str__(self):
+        return f"{self.transaction_date} {self.merchant} {self.amount} {self.currency}"
+
+    @property
+    def status(self) -> str:
+        if self.excluded:
+            return "excluded"
+        return "on_report" if self.line_id else "open"
+
+
+# ---------------------------------------------------------------------------
+# Recurring reports: a monthly template that creates a draft by itself
+# ---------------------------------------------------------------------------
+class RecurringReport(TenantOwned):
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name="recurring_reports")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    transaction_type = models.ForeignKey(ExpenseTransactionType, null=True, blank=True, on_delete=models.SET_NULL)
+    purpose = models.CharField(max_length=255)
+    lines = models.JSONField(default=list, help_text="[{category, memo, amount, currency, custom_values}]")
+    custom_values = models.JSONField(default=dict, blank=True)
+    day_of_month = models.PositiveSmallIntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(28)])
+    next_date = models.DateField(help_text="When the next draft is created.")
+    is_active = models.BooleanField(default=True)
+    last_report = models.ForeignKey(ExpenseReport, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    history = audit_trail()
+
+    class Meta:
+        ordering = ["employee__name", "purpose"]
+
+    def __str__(self):
+        return f"{self.purpose} (monthly, day {self.day_of_month})"

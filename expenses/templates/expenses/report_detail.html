@@ -24,6 +24,9 @@
     {% elif settlement %}
       <a href="{% url 'expenses:report_detail' settlement.pk %}" class="btn btn-secondary"><i class="bi bi-arrow-right-circle"></i> {% translate "Settlement" %} {{ settlement.reference }}</a>
     {% endif %}
+    {% if can_repeat %}
+      <form method="post" action="{% url 'expenses:make_recurring' report.pk %}" data-confirm="{% translate 'Create a draft like this one every month?' %}">{% csrf_token %}<button class="btn btn-secondary" title="{% translate 'Create a draft like this one every month' %}"><i class="bi bi-arrow-repeat"></i> {% translate "Repeat monthly" %}</button></form>
+    {% endif %}
     {% if can_sync_report %}
       <form method="post" action="{% url 'expenses:report_sync' report.pk %}">{% csrf_token %}<button class="btn btn-secondary"><i class="bi bi-cloud-upload"></i> {% if report.sync_status == 'sent' %}{% translate "Re-send" %}{% else %}{% translate "Send" %}{% endif %} {% translate "to NetSuite" %}</button></form>
     {% endif %}
@@ -82,7 +85,8 @@
 {% endif %}
 
 <div class="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-  <div class="card card-body"><div class="stat-label">{% if report.is_settlement %}{% translate "Actual total" %}{% elif report.is_cash_advance %}{% translate "Advance requested" %}{% else %}{% translate "Total" %}{% endif %}</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</div></div>
+  <div class="card card-body"><div class="stat-label">{% if report.is_settlement %}{% translate "Actual total" %}{% elif report.is_cash_advance %}{% translate "Advance requested" %}{% else %}{% translate "Total" %}{% endif %}</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</div>
+    {% if company_paid %}<div class="text-xs text-slate-500"><i class="bi bi-credit-card"></i> {% blocktranslate with paid=company_paid|intcomma due=reimbursable|intcomma %}{{ paid }} paid by corporate card · {{ due }} to reimburse{% endblocktranslate %}</div>{% endif %}</div>
   <div class="card card-body"><div class="stat-label">{% translate "Approval" %}</div>
     <div class="mt-1 text-sm">{% if report.approved_at %}{% translate "Approved" %} {{ report.approved_at|date:"DATE_FORMAT" }} {% translate "by" %} {{ report.approved_by|person }}{% if report.approved_on_behalf_of %} <span class="text-slate-500">{% translate "on behalf of" %} {{ report.approved_on_behalf_of|person }}</span>{% endif %}{% elif report.submitted_at and report.status == 'pending_approval' %}{% translate "Submitted" %} {{ report.submitted_at|date:"DATE_FORMAT" }}{% if pending_with %}<div class="text-slate-500">{% translate "Waiting for" %} {{ pending_with|join:", " }}</div>{% endif %}{% else %}–{% endif %}</div></div>
   <div class="card card-body"><div class="stat-label">NetSuite</div>
@@ -115,7 +119,7 @@
   <tbody>
   {% for line in lines %}
   <tr>
-    <td class="whitespace-nowrap">{{ line.expense_date }}</td><td>{{ line.category }}{% if line.allowance_rate_id %}<span class="block text-xs text-slate-500"><i class="bi bi-speedometer2"></i> {{ line.allowance_rate.name }}: {{ line.quantity|floatformat:"-2" }} {{ line.allowance_rate.unit }}{% if line.allowance_rate.unit == "day" %}{{ line.quantity|pluralize }}{% endif %} × {{ line.allowance_rate.rate|floatformat:"-4" }}</span>{% endif %}</td><td>{{ line.memo }}</td>
+    <td class="whitespace-nowrap">{{ line.expense_date }}</td><td>{{ line.category }}{% if line.allowance_rate_id %}<span class="block text-xs text-slate-500"><i class="bi bi-speedometer2"></i> {{ line.allowance_rate.name }}: {{ line.quantity|floatformat:"-2" }} {{ line.allowance_rate.unit }}{% if line.allowance_rate.unit == "day" %}{{ line.quantity|pluralize }}{% endif %} × {{ line.allowance_rate.rate|floatformat:"-4" }}</span>{% endif %}</td><td>{{ line.memo }}{% if line.paid_by_company %} <span class="badge badge-approved" title="{% translate 'Paid with a corporate card: not reimbursed' %}"><i class="bi bi-credit-card"></i> {% translate "Card" %}</span>{% endif %}</td>
     {% if report.is_settlement %}<td class="text-right whitespace-nowrap tabular-nums text-slate-500">{{ line.advance_line.amount|default_if_none:"–"|intcomma }} {{ line.currency }}</td>{% endif %}
     <td class="text-right whitespace-nowrap tabular-nums">{{ line.amount|intcomma }} {{ line.currency }}</td>
     <td class="text-right tabular-nums">{{ line.exchange_rate|floatformat:"-6" }}</td>

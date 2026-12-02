@@ -234,6 +234,10 @@ def describe_conditions(rule) -> str:
         parts.append(f"≥ {rule.min_amount:,.2f}")
     if rule.max_amount is not None:
         parts.append(f"≤ {rule.max_amount:,.2f}")
+    if rule.custom_conditions:
+        from .custom_fields import describe_conditions as describe_custom
+
+        parts.append(describe_custom(rule.custom_conditions))
     return " · ".join(parts) or "all reports"
 
 
