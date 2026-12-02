@@ -85,8 +85,8 @@ def deleted(tenant, kind="", user_id=None, date_from=None, date_to=None):
         if date_to:
             qs = qs.filter(history_date__date__lte=date_to)
         for record in qs.select_related("history_user").order_by("-history_date")[:LIMIT]:
-            row = {"key": key, "label": label, "id": record.id, "history_id": record.history_id,
-                   "name": _name(record, label), "when": record.history_date, "user": record.history_user,
+            row = {"key": key, "label": label, "id": record.id, "history_id": record.history_id, "record": record,
+                   "when": record.history_date, "user": record.history_user,
                    "source": SOURCES.get(getattr(record, "history_source", ""), ""), "parts": [],
                    "parent": (_parent_field(model), getattr(record, f"{_parent_field(model)}_id", None))
                    if _parent_field(model) else None}
@@ -100,6 +100,15 @@ def deleted(tenant, kind="", user_id=None, date_from=None, date_to=None):
         elif not kind or kind == part["key"]:
             rows.append(part)
     return sorted(rows, key=lambda r: r["when"], reverse=True)
+
+
+def name_rows(rows):
+    """Fill in display names (needs the related records, so only for the rows actually shown)."""
+    for row in rows:
+        if "name" not in row:
+            row["name"] = _name(row["record"], row["label"])
+            name_rows(row["parts"])
+    return rows
 
 
 def detail(tenant, key, history_id):
@@ -146,7 +155,7 @@ def to_csv(rows, filename="deleted-records.csv"):
     response.write("﻿")
     writer = csv.writer(response)
     writer.writerow(["Deleted at", "Record type", "Record", "Internal ID", "Deleted by", "From", "Deleted with it"])
-    for r in rows:
+    for r in name_rows(rows):
         writer.writerow([timezone.localtime(r["when"]).strftime("%Y-%m-%d %H:%M:%S"), r["label"], r["name"], r["id"],
                          display_name(r["user"]) if r["user"] else "System", r["source"],
                          "; ".join(f"{p['label']}: {p['name']}" for p in r["parts"])])

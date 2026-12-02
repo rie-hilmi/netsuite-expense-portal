@@ -16,13 +16,15 @@ from django.views.decorators.http import require_POST
 from netsuite.exceptions import NetSuiteError
 from netsuite.sync import pull_reference_data, push_expense_report
 
+from tenants.features import enabled
+
 from . import services
 from .employee_context import set_active_employee
 from .audit import history_for
 from .policy import check as policy_check
 from .policy import check_many as policy_check_many
 from .forms import ExpenseLineFormSet, ExpenseReportForm, RejectForm, ReportSearchForm
-from .models import ExpenseLine, ExpenseReport, IntegrationLog, SyncLog
+from .models import ExpenseLine, ExpenseReport, IntegrationLog
 
 
 PAGE_SIZE = 50
@@ -88,7 +90,7 @@ def report_list(request):
     emp = request.employee
     # Own reports (active subsidiary) plus those of people who made the user their expense delegate
     mine = Q(employee=emp) if emp else Q(pk__in=[])
-    reports = ExpenseReport.objects.filter(mine | Q(employee__expense_delegates=request.user)).distinct().for_lists()
+    reports = ExpenseReport.objects.filter(mine | services.delegated_to(request.user)).distinct().for_lists()
     delegators = services.enterable_employees(request.user).exclude(user=request.user)
     current_for = request.GET.get("for", "")
     if current_for.isdigit():   # one employee: yourself or someone you enter for
@@ -238,15 +240,20 @@ def return_proof_download(request, pk):
 
 @login_required
 def report_detail(request, pk):
-    report = get_object_or_404(
-        services.visible_reports(request.user).select_related("employee__subsidiary"), pk=pk
-    )
+    from django.db.models import Prefetch
+
+    from .models import ExpenseLine
+
+    report = get_object_or_404(   # lines prefetched: totals, amounts due and the policy check reuse them
+        services.visible_reports(request.user).select_related("employee__subsidiary").prefetch_related(
+            Prefetch("lines", queryset=ExpenseLine.objects.select_related(
+                "category", "currency", "advance_line", "allowance_rate"))), pk=pk)
     is_own = report.employee.user_id == request.user.id
     is_active = request.employee is not None and report.employee_id == request.employee.pk
     from . import custom_fields as cf
     from .models import CustomField
 
-    lines = list(report.lines.select_related("category", "currency", "advance_line", "allowance_rate"))
+    lines = list(report.lines.all())
     line_fields = [f for f in cf.definitions(CustomField.Scope.LINE, active_only=False)
                    if (f.is_active and f.applies_to(report.transaction_type_id))
                    or any(f.key in line.custom_values for line in lines)]
@@ -280,14 +287,13 @@ def report_detail(request, pk):
         "can_create_settlement": services.can_create_settlement(request.user, report),
         "company_paid": report.company_paid_total,
         "reimbursable": report.reimbursable_total,
-        "can_repeat": not report.is_settlement and not report.is_cash_advance
+        "can_repeat": not report.is_settlement and not report.is_cash_advance and enabled("recurring_reports")
                       and services.acts_for(request.user, report.employee),
         "settlement": getattr(report, "settlement", None) if report.is_cash_advance else None,
         "comments": report.comments.filter(parent=None).select_related("author").prefetch_related(
             "mentions", "replies__author", "replies__mentions"),
         "comment_count": report.comments.count(),
-        "mention_people": [{"id": u.pk, "name": services.display_name(u), "email": u.email}
-                           for u in services.mentionable(report, request.user)],
+
     })
 
 
@@ -526,7 +532,6 @@ def receipt_download(request, line_id):
 @login_required
 def approval_rules(request):
     """Approval rules in priority order, with a tester: which rule applies and who approves."""
-    from decimal import Decimal, InvalidOperation
 
     from django import forms as dj_forms
 
@@ -599,6 +604,23 @@ def approval_rules(request):
 
 
 @login_required
+def setup_manager(request):
+    """Setup manager: every Setup page this user may open, grouped (like NetSuite's Setup Manager)."""
+    from .setup import is_account_admin, setup_overview
+
+    onboarding = None
+    if request.tenant is not None and is_account_admin(request.user):
+        from .onboarding import progress
+
+        onboarding = progress(request)
+    groups = setup_overview(request, onboarding)
+    if not groups:
+        raise PermissionDenied
+    return render(request, "expenses/setup/manager.html", {
+        "groups": groups, "can_enable": request.tenant is not None and is_account_admin(request.user)})
+
+
+@login_required
 def getting_started(request):
     """Setup → Getting started (account administrators)."""
     from . import onboarding
@@ -623,3 +645,13 @@ def getting_started(request):
     required = [s for s in steps if s.required]
     return render(request, "expenses/getting_started.html", {
         "steps": steps, "done": sum(1 for s in required if s.done), "total": len(required)})
+
+
+@login_required
+def comment_people(request, pk):
+    """People who can be tagged (@) on this report, loaded by the comment box when someone types @."""
+    from django.http import JsonResponse
+
+    report = get_object_or_404(services.visible_reports(request.user), pk=pk)
+    return JsonResponse([{"id": u.pk, "name": services.display_name(u), "email": u.email}
+                         for u in services.mentionable(report, request.user)], safe=False)

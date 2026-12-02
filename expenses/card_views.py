@@ -66,7 +66,7 @@ def my_card_transactions(request):
     transactions = list(cards.open_for(request.user))
     drafts = ExpenseReport.objects.filter(
         employee__in=services.enterable_employees(request.user), status=ExpenseReport.Status.DRAFT,
-        is_settlement=False).select_related("employee").order_by("-pk")
+        is_settlement=False).exclude(transaction_type__kind="cash_advance").select_related("employee").order_by("-pk")
     form = AddForm(request.POST or None, drafts=drafts)
     if request.method == "POST" and form.is_valid():
         chosen = [t for t in transactions if str(t.pk) in request.POST.getlist("transaction")]

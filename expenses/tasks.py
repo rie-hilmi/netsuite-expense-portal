@@ -83,6 +83,10 @@ def purge_integration_logs():
 
 @per_tenant
 def send_approval_reminders():
+    from tenants.features import enabled
+
+    if not enabled("approvals"):
+        return "approval routing is turned off"
     from expenses.services import send_approval_reminders as run
 
     return f"{run()} reminder(s) sent"
@@ -90,6 +94,10 @@ def send_approval_reminders():
 
 @per_tenant
 def send_settlement_reminders():
+    from tenants.features import enabled
+
+    if not enabled("cash_advance"):
+        return "cash advances are turned off"
     from expenses.advances import send_settlement_reminders as run
 
     return f"{run()} settlement reminder(s) sent"
@@ -133,6 +141,10 @@ def purge_exports():
 @per_tenant
 def create_recurring_reports():
     """Drafts of recurring reports that are due (expenses/recurring.py)."""
+    from tenants.features import enabled
+
+    if not enabled("recurring_reports"):
+        return "recurring reports are turned off"
     from expenses.recurring import run_due
 
     return f"{run_due()} draft(s) created"

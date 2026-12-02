@@ -13,7 +13,8 @@ from . import roles
 from .context import _current, _role, activate_time_zone
 
 SESSION_KEY = "tenant_role"
-OPEN_PATHS = ("/accounts/", "/static/", "/media/", "/healthz", "/api/", "/admin/", "/switch-role/", "/no-access/")
+OPEN_PATHS = ("/accounts/", "/static/", "/media/", "/healthz", "/api/", "/admin/", "/switch-role/", "/no-access/",
+              "/csp-report/", "/webhooks/")
 
 
 def set_choice(request, choice):

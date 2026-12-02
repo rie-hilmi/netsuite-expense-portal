@@ -1,5 +1,5 @@
 {% load static i18n %}<!doctype html>
-{% get_current_language as LANGUAGE_CODE %}<html lang="{{ LANGUAGE_CODE }}">
+{% get_current_language as LANGUAGE_CODE %}<html lang="{{ LANGUAGE_CODE }}" data-decimal="{{ number_separators.0 }}" data-group="{{ number_separators.1 }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -83,13 +83,20 @@
   {% endif %}
   <nav class="flex-1 overflow-y-auto px-3 py-4">
     {% for group in menu %}
-    <div class="{% if not forloop.first %}mt-6{% endif %}">
-      <div class="side-label side-group px-3 pb-1.5">{{ group.label }}</div>
+    <div class="{% if not forloop.first %}{% if group.label %}mt-6{% else %}mt-2{% endif %}{% endif %}">
+      {% if group.label %}<div class="side-label side-group px-3 pb-1.5">{{ group.label }}</div>{% endif %}
       <ul class="space-y-0.5">
         {% for item in group.items %}
-        <li><a href="{{ item.url }}" class="side-link{% if item.active %} active{% endif %}" title="{{ item.label }}"{% if item.active %} aria-current="page"{% endif %}>
-          <i class="bi bi-{{ item.icon }}"></i><span class="side-text flex-1 truncate">{{ item.label }}</span>
-          {% if item.badge %}<span class="side-badge">{{ item.badge }}</span>{% endif %}</a></li>
+        {% if item.children %}
+        <li><details class="side-sub" data-side-sub="{{ item.label|slugify }}"{% if item.active %} open{% endif %}>
+          <summary class="side-link{% if item.active %} has-active{% endif %}" title="{{ item.label }}">
+            <i class="bi bi-{{ item.icon }}"></i><span class="side-text flex-1 truncate">{{ item.label }}</span>
+            <i class="bi bi-chevron-right side-text side-chevron"></i></summary>
+          <ul class="side-children">
+            {% for child in item.children %}{% include "_side_link.html" with item=child %}{% endfor %}
+          </ul>
+        </details></li>
+        {% else %}{% include "_side_link.html" %}{% endif %}
         {% endfor %}
       </ul>
     </div>
@@ -189,6 +196,18 @@
         box.querySelectorAll('.checklist-item').forEach((item) => {
           item.classList.toggle('hidden', q !== '' && !item.textContent.toLowerCase().includes(q));
         });
+      });
+    });
+    // Setup sub-groups in the menu: remember which ones were opened (the current page's group is always open)
+    let opened = [];
+    try { opened = JSON.parse(localStorage.getItem('side-open') || '[]'); } catch (e) {}
+    document.querySelectorAll('[data-side-sub]').forEach((d) => {
+      if (opened.includes(d.dataset.sideSub)) d.open = true;
+      d.querySelector('summary').addEventListener('click', () => {   // a click only: not the open state on load
+        const keys = new Set(opened);
+        if (!d.open) keys.add(d.dataset.sideSub); else keys.delete(d.dataset.sideSub);
+        opened = [...keys];
+        try { localStorage.setItem('side-open', JSON.stringify(opened)); } catch (e) {}
       });
     });
   })();

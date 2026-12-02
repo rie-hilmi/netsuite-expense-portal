@@ -7,6 +7,8 @@ from django.db.models import Q
 from django.utils.translation import gettext as _
 from django.utils import timezone
 
+from tenants.features import enabled
+
 from . import routing
 from .models import ExpenseReport
 from .org import get_chart
@@ -18,6 +20,14 @@ S = ExpenseReport.Status
 # Drafts that were never submitted are private to their author. A draft that an
 # approver returned stays visible to the team, so the approver can follow it.
 PRIVATE_DRAFT = Q(status=S.DRAFT, rejection_reason="")
+
+
+def delegated_to(user, prefix="employee__"):
+    """A Q for records of employees who made `user` their expense delegate (nothing when the
+    account turned expense delegates off in Setup → Enable features)."""
+    if not enabled("expense_delegates"):
+        return Q(pk__in=[])
+    return Q(**{f"{prefix}expense_delegates": user})
 
 
 # ---------------------------------------------------------------------------
@@ -91,13 +101,13 @@ def approval_role(user, report: ExpenseReport, chart=None) -> str:
     if fallback.kind == "supervisor":
         approver_id = fallback.ids[0]
         if approver_id == user.pk:
-            return "Escalated: supervisor unavailable" if fallback.escalated else "Direct supervisor"
+            return _("Escalated: supervisor unavailable") if fallback.escalated else _("Direct supervisor")
         if user.pk in chart.delegates.get(approver_id, []):
-            return f"Delegated by {chart.name(chart.users.get(approver_id))}"
+            return _("Delegated by %(name)s") % {"name": chart.name(chart.users.get(approver_id))}
         return ""
     if user.pk in fallback.ids:
-        return ("Finance: no supervisor available" if fallback.kind == "finance"
-                else "Account administrator: nobody else can approve")
+        return (_("Finance: no supervisor available") if fallback.kind == "finance"
+                else _("Account administrator: nobody else can approve"))
     return ""
 
 
@@ -213,7 +223,7 @@ def visible_reports(user):
     restriction = others_filter(user)
     if restriction is None:          # role restriction "None"
         return ExpenseReport.objects.all()
-    own = Q(employee__user=user) | Q(employee__expense_delegates=user) | Q(entered_by=user)
+    own = Q(employee__user=user) | delegated_to(user) | Q(entered_by=user)
     team = restriction & ~PRIVATE_DRAFT
     awaiting = Q(pk__in=reports_awaiting(user).values("pk"))  # e.g. as a delegate
     approved = Q(approved_by=user)                             # keeps access to what they approved
@@ -227,7 +237,8 @@ def acts_for(user, employee) -> bool:
     """The employee themself, or one of their expense delegates (who enter reports for them)."""
     if not user.is_authenticated or employee is None:
         return False
-    return employee.user_id == user.id or employee.expense_delegates.filter(pk=user.pk).exists()
+    return employee.user_id == user.id or (enabled("expense_delegates")
+                                           and employee.expense_delegates.filter(pk=user.pk).exists())
 
 
 def enterable_employees(user):
@@ -236,7 +247,7 @@ def enterable_employees(user):
 
     if not user.is_authenticated:
         return Employee.objects.none()
-    return Employee.objects.filter(Q(user=user) | Q(expense_delegates=user), is_active=True) \
+    return Employee.objects.filter(Q(user=user) | delegated_to(user, prefix=""), is_active=True) \
         .select_related("subsidiary__currency", "user").distinct().order_by("name", "subsidiary__name")
 
 
@@ -301,6 +312,11 @@ def submit(report: ExpenseReport, user):
     report.rejection_reason = ""
     report.last_reminded_at = None
     rule = routing.match_rule(report)
+    if not enabled("approvals"):      # Setup → Enable features: no approval routing
+        report._change_reason = "Submitted; approved automatically (approval routing is turned off)"
+        report.save()
+        _approved(report, None)
+        return
     report._change_reason = "Submitted for approval" + (f" (approval rule: {rule.name})" if rule else "")
     report.save()
     routing.build_chain(report, get_chart())   # configured rule's steps, or none -> default routing
@@ -343,7 +359,23 @@ def approve(report: ExpenseReport, user):
                                           if report.approved_on_behalf_of else "")
     report.save()
     notify("approved", report)
+    _send_to_netsuite(report)
 
+
+def _approved(report: ExpenseReport, user):
+    """Approval without an approver (approval routing turned off): approved at submission."""
+    report.status = S.APPROVED
+    report.sync_status = ExpenseReport.SyncStatus.NOT_SENT
+    report.approved_by = user
+    report.approved_on_behalf_of = None
+    report.approved_at = timezone.now()
+    report.save(update_fields=["status", "sync_status", "approved_by", "approved_on_behalf_of", "approved_at",
+                               "updated_at"])
+    notify("approved", report)
+    _send_to_netsuite(report)
+
+
+def _send_to_netsuite(report: ExpenseReport):
     from tenants.netsuite import ns_config
 
     if ns_config()["SYNC_ON_APPROVE"]:
@@ -578,8 +610,9 @@ def approval_chain(report, chart=None):
 # Comments (Communication)
 # ---------------------------------------------------------------------------
 def can_comment(user, report) -> bool:
-    """Anyone who may open the report: the employee, their delegates, approvers, Finance."""
-    return user.is_authenticated and visible_reports(user).filter(pk=report.pk).exists()
+    """Anyone who may open the report: the employee, their delegates, approvers, Finance
+    (unless the account turned comments off in Setup → Enable features)."""
+    return enabled("comments") and user.is_authenticated and visible_reports(user).filter(pk=report.pk).exists()
 
 
 def mentionable(report, user=None):
@@ -632,6 +665,8 @@ def add_comment(report, user, text, parent=None, mentions=()):
     they get their own e-mail (only people who can open the report can be tagged)."""
     from .models import ReportComment
 
+    if not enabled("comments"):
+        raise ValidationError(_("Comments are turned off for this account."))
     text = (text or "").strip()
     if not text:
         raise ValidationError(_("Write a comment first."))

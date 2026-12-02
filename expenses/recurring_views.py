@@ -12,7 +12,7 @@ from django.utils.translation import gettext as _, gettext_lazy
 from django.views.decorators.http import require_POST
 
 from . import recurring, services
-from .models import Currency, ExpenseCategory, ExpenseReport, RecurringReport
+from .models import Currency, ExpenseCategory, RecurringReport
 
 
 def _mine(user):

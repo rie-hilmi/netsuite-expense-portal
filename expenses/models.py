@@ -9,6 +9,7 @@ from django.utils.translation import gettext_lazy as _
 from django.db.models import F, Sum
 from django.utils import timezone
 
+from .local_formats import DATE_FORMATS, NUMBER_FORMAT_CHOICES
 from tenants.audit import audit_trail, history_user  # noqa: F401 (history_user: used by migrations)
 from tenants.scoping import TenantManager, TenantOwned, TenantQuerySet, TenantScoped
 
@@ -83,6 +84,11 @@ class Subsidiary(NetSuiteRecord, NetSuiteDocPrefix):
     currency = models.ForeignKey("Currency", null=True, blank=True, on_delete=models.SET_NULL)
     doc_number_prefix = models.CharField("document number prefix", max_length=20, blank=True,
                                          help_text=DOC_PREFIX_HELP % "subsidiary")
+    # Portal settings (not from NetSuite): how dates and amounts are shown (local_formats.py)
+    date_format = models.CharField(max_length=20, blank=True, choices=DATE_FORMATS,
+                                   help_text="Empty: the person's language decides.")
+    number_format = models.CharField("amount format", max_length=12, blank=True, choices=NUMBER_FORMAT_CHOICES,
+                                     help_text="Empty: the person's language decides.")
 
     class Meta(NetSuiteRecord.Meta):
         verbose_name_plural = "subsidiaries"
@@ -162,6 +168,13 @@ class ExpenseTransactionType(NetSuiteRecord):
     @classmethod
     def default(cls):
         return cls.objects.filter(is_active=True, kind=cls.Kind.REIMBURSEMENT).order_by("pk").first()
+
+    @classmethod
+    def available(cls):
+        """Active types whose kind the account has not turned off (Setup → Enable features)."""
+        from tenants.features import disabled_kinds
+
+        return cls.objects.filter(is_active=True).exclude(kind__in=disabled_kinds())
 
 
 class Employee(NetSuiteRecord):
@@ -336,11 +349,14 @@ class ExpenseReport(TenantOwned):
         record; users cannot change them. Called whenever an editable report is
         saved or submitted, so changes synced from NetSuite are picked up.
         """
+        from tenants.features import segment_on
+
         emp = self.employee
         self.subsidiary = emp.subsidiary
-        self.department = emp.department
-        self.ns_class = emp.ns_class
-        self.location = emp.location
+        # segments turned off in Setup → Enable features stay empty
+        self.department = emp.department if segment_on("department") else None
+        self.ns_class = emp.ns_class if segment_on("ns_class") else None
+        self.location = emp.location if segment_on("location") else None
 
     @property
     def entered_on_behalf(self) -> bool:
@@ -398,7 +414,12 @@ class ExpenseReport(TenantOwned):
 
     @property
     def advance_total(self) -> Decimal:
-        return self.settles.total if self.is_settlement and self.settles_id else Decimal("0.00")
+        if not (self.is_settlement and self.settles_id):
+            return Decimal("0.00")
+        cached = getattr(self, "_advance_total", None)          # the advance doesn't change while a page is built
+        if cached is None or cached[0] != self.settles_id:
+            cached = self._advance_total = (self.settles_id, self.settles.total)
+        return cached[1]
 
     @property
     def amount_due(self) -> Decimal:
@@ -995,7 +1016,7 @@ class CustomField(TenantOwned):
         return set(self.transaction_types.values_list("pk", flat=True))
 
     def is_used(self) -> bool:
-        lookup = {f"custom_values__has_key": self.key}
+        lookup = {"custom_values__has_key": self.key}
         if self.scope == self.Scope.HEADER:
             return ExpenseReport.objects.filter(**lookup).exists()
         return ExpenseLine.objects.filter(**lookup).exists()
@@ -1092,13 +1113,13 @@ class SavedSearch(TenantOwned):
     """A search definition; the engine is expenses/searches.py."""
 
     class SearchType(models.TextChoices):
-        REPORT = "report", "Expense report"
-        LINE = "line", "Expense report line"
+        REPORT = "report", _("Expense report")
+        LINE = "line", _("Expense report line")
 
     class Audience(models.TextChoices):
-        PRIVATE = "private", "Only me"
-        ROLES = "roles", "Selected roles"
-        EVERYONE = "everyone", "Everyone in the account"
+        PRIVATE = "private", _("Only me")
+        ROLES = "roles", _("Selected roles")
+        EVERYONE = "everyone", _("Everyone in the account")
 
     name = models.CharField(max_length=120)
     search_type = models.CharField("search type", max_length=10, choices=SearchType.choices,

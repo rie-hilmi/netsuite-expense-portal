@@ -1,0 +1,3 @@
+<li><a href="{{ item.url }}" class="side-link{% if item.active %} active{% endif %}" title="{{ item.label }}"{% if item.active %} aria-current="page"{% endif %}>
+  <i class="bi bi-{{ item.icon }}"></i><span class="side-text flex-1 truncate">{{ item.label }}</span>
+  {% if item.badge %}<span class="side-badge">{{ item.badge }}</span>{% endif %}</a></li>

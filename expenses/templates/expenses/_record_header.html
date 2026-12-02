@@ -14,4 +14,8 @@ Expects `report`; `actions` block content can be passed via the including templa
       {% with state=report.settlement_state %}{% if state and state != "awaiting_payment" %}<span class="ns-status ns-status-ca-{{ state }}">{% if state == "settled" %}{% translate "Settled" %}{% elif state == "in_progress" %}{% translate "Settlement in progress" %}{% else %}{% translate "Not settled" %}{% endif %}</span>{% endif %}{% endwith %}
     </div>
   </div>
+  <nav class="record-nav" aria-label="{% translate 'Expense reports' %}">
+    <a href="{% url 'expenses:report_list' %}"><i class="bi bi-list-ul"></i> {% translate "List" %}</a>
+    {% if features.saved_searches %}<a href="{% url 'expenses:search_list' %}"><i class="bi bi-search"></i> {% translate "Search" %}</a>{% endif %}
+  </nav>
 </div>

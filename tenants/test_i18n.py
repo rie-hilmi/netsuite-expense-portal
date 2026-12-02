@@ -7,7 +7,6 @@ from django.urls import reverse
 from django.utils import translation
 
 from .i18n import language_for, set_user_language
-from .models import Membership
 from .testing import TenantTestCase
 
 User = get_user_model()

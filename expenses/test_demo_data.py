@@ -111,5 +111,6 @@ class DemoSampleTransactionsTests(TestCase):
         for employee, kind in per:
             self.assertGreaterEqual(reports.filter(employee=employee, transaction_type__kind=kind).count(), 10)
         pending = list(ExpenseReport.objects.filter(status="pending_approval").for_lists())
-        self.assertFalse([r.reference for r in pending if check_many(pending)[r.pk].errors])   # all submittable
+        results = check_many(pending)                                                         # once, not per report
+        self.assertFalse([r.reference for r in pending if results[r.pk].errors])               # all submittable
         self.assertIsNone(demo_samples.generate(limit=4))                                     # only once

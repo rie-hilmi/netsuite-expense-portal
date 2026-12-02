@@ -4,7 +4,7 @@ from django.test import override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from . import lockout, security
+from . import lockout
 from .models import LoginAttempt
 from .test_security import enable_two_factor
 from .testing import TenantTestCase

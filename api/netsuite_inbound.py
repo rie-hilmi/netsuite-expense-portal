@@ -6,7 +6,6 @@ import json
 import time
 import uuid
 
-from django.conf import settings
 from django.db import transaction
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
 from drf_spectacular.utils import OpenApiResponse, extend_schema

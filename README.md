@@ -365,6 +365,8 @@ department, class and location (each including its children) and expense categor
 
 ### Corporate cards
 * **Setup → Corporate cards:** who holds which card (last 4 digits).
+* Card transactions are bank records: they can't be deleted, only marked *excluded*; one that is on a
+  report can't be changed until its line is removed from the report.
 * **Setup → Card transactions → Import statement:** a CSV from the bank. The first row names the
   columns; recognised: *Date*, *Merchant* (or *Description*), *Amount*, *Currency*, *Card* (number or
   last 4 digits) and *Reference* (the bank's transaction ID). Date format and a default currency are
@@ -374,7 +376,8 @@ department, class and location (each including its children) and expense categor
   * Rows already imported (same reference) are skipped; refunds and payments (zero or negative)
     are imported as excluded.
 * **Expense → Card transactions** (employees and their expense delegates, with a count in the
-  menu): tick charges, choose a category and **Add to report** (a draft or a new report).
+  menu): tick charges, choose a category and **Add to report** (a draft expense report or a new one;
+  not a Cash Advance or a settlement).
   * Each charge becomes a line marked **Card**: date, currency and amount come from the
     statement and cannot be changed; the employee adds the category, memo, custom fields and the
     receipt.
@@ -1016,7 +1019,16 @@ works (Keycloak too).
 * E-mails (notifications, approval requests, invitations, password resets) go out in each
   recipient's language.
 * Dates and amounts follow the language: `1,234.50` and `Dec. 1, 2026` in English,
-  `1.234,50` and `1 Des. 2026` in Indonesian.
+  `1.234,50` and `1 Des. 2026` in Indonesian, unless the subsidiary sets its own formats
+  (below).
+* **Date and amount formats per subsidiary** (*Setup → Company → Regional formats*, which
+  opens the subsidiaries list; edit a subsidiary): a date format (`31/12/2026`, `12/31/2026`,
+  `2026-12-31`, `31.12.2026`, `31-12-2026`, `31 Dec 2026`, `Dec 31, 2026`) and an amount format
+  (`1,234.56`, `1.234,56`, `1 234,56`, `1'234.56`). Empty: the person's language decides. They
+  apply to the pages of everyone working in that subsidiary, to the running totals on the report
+  form, and to e-mails about that subsidiary's reports (whatever the recipient works in). Input is
+  not affected: dates use the date picker, amounts are typed with a dot. The demo's Indonesia
+  Operations uses `31/12/2026` and `1.234,56` (`expenses/local_formats.py`).
 * Translated: everything employees and approvers use (reports, approvals, team reports, out of
   office, saved search results, sign-in, security, e-mails, policy messages). Setup pages for
   administrators are in English for now. Data from NetSuite (names, categories, transaction
@@ -1175,13 +1187,52 @@ Logins become e-mail based, so make sure everyone has an e-mail address; a usern
 without "@" still works for a break-glass administrator.
 
 ## Setup (administration in the portal)
-Administrators work in the portal, not in the Django admin. The left menu has two groups:
+Administrators work in the portal, not in the Django admin. After signing in, everyone lands on
+the **Dashboard**, which is the first item of the left menu. Then:
 
-* **Expense:** My reports, Approvals, Team reports, Out of office (everyone).
-* **Setup** (the active account): Approval rules, Approval groups, Category limits,
-  Expense categories, Custom fields, Document numbering, Out-of-office delegations, Users, Roles, Employees, NetSuite
-  connection, NetSuite data (subsidiaries, departments, classes, locations, currencies,
-  transaction types, accounting periods, exchange rates) and NetSuite integration.
+* **Expense:** My reports, Approvals, Team reports, Card transactions, Recurring reports, Out of
+  office (everyone; items of features that are turned off are left out).
+* **Searches:** saved searches and the ones pinned to the menu.
+* **Setup** (the active account), in collapsible groups like NetSuite's Setup menu; the group of
+  the page you are on is open, and the menu remembers which other groups you opened. **Setup
+  manager** shows every group and page on one page.
+
+| Group | Pages |
+|---|---|
+| Company | Getting started, Account settings, Enable features, Regional formats (date and amount format per subsidiary) |
+| Users and roles | Users, Roles, Employees, Deleted records |
+| Approvals | Approval rules, Approval groups, Out-of-office delegations |
+| Expense policies | Expense categories, Category limits, Budgets, Mileage and per diem, Cash advance policy |
+| Corporate cards | Corporate cards, Card transactions |
+| Customization | Custom fields, Document numbering |
+| NetSuite integration | NetSuite connection, NetSuite data (subsidiaries, departments, classes, locations, currencies, transaction types, accounting periods, exchange rates), NetSuite integration / Integration log |
+
+Expense report pages (new, view, edit) have **List** (my reports) and **Search** (saved
+searches) links at the top right, like NetSuite.
+
+### Enable features
+*Setup → Company → Enable features* (account administrators) turns optional features on or off
+for the account, grouped like NetSuite's *Enable Features* page. Everything is on by default; the
+choice is stored on the account (`Tenant.features`, with history) and read with
+`tenants.features.enabled("key")`.
+
+| Group | Feature | When it is off |
+|---|---|---|
+| Classifications | Departments, Classes, Locations | Not shown on reports or forms, left empty on new and edited reports, not sent to NetSuite, not used by role restrictions; approval rules, limits and budgets that name one no longer match; its Setup tab is closed |
+| Transactions | Petty cash, Cash advances | The type cannot be chosen (web and API); drafts keep their type; paid advances can still be settled; the cash advance policy and its reminders stop |
+| Expenses | Corporate cards | Card pages, Setup pages and the API answer 404 |
+| | Mileage and per diem | No rate column on expense lines; the API refuses `allowance_rate` |
+| | Recurring reports | No *Repeat monthly*, the pages answer 404, the daily job creates nothing |
+| | Expense delegates | People enter and see only their own reports (the delegates field is hidden on employees) |
+| Approvals and controls | Approval routing | A submitted report is approved at once and sent to NetSuite; reports already pending can still be decided; rules, groups, out of office and reminders are closed |
+| | Approve from e-mail (needs approval routing) | No Approve / Reject buttons in e-mails; old links show a message |
+| | Budgets | No budget checks, no Budgets page or dashboard table |
+| Collaboration and analytics | Comments | No Communication section; the API answers 404 |
+| | Saved searches | No Searches menu; the pages and the API answer 404 |
+
+Turning a feature off keeps its records; they apply again when it is turned back on. The page shows
+what is still in use (e.g. reports pending approval) next to each feature. The mobile app reads
+the flags from `GET /me/` (`features`).
 
 **Permissions decide what is shown.** A Setup item appears when the user holds *any*
 permission on it (view, add, change or delete), and the Setup group appears when at least
@@ -1458,7 +1509,7 @@ call the same `expenses/services.py`.
 | `GET /card-transactions/` | Corporate card charges waiting to be added to a report |
 | `POST /card-transactions/add-to-report/` | `transactions`, `category`, optional `report` (a draft) or `purpose` (new report) |
 | `GET /expense-categories/`, `GET /currencies/` | Active reference data for pickers |
-| `GET /reports/?scope=mine\|team\|approvals&status=&employee=&number=&date_from=&date_to=` | Paginated lists: own reports, everyone below you in the hierarchy (drafts excluded), or reports waiting for your approval |
+| `GET /reports/?scope=mine\|team\|approvals&status=&employee=&number=&date_from=&date_to=` | Paginated lists: own reports, other people's reports your role lets you see (its restriction: subordinates, segments or everyone; drafts excluded), or reports waiting for your approval |
 | `GET /custom-fields/` | The account's custom fields (key, type, options, which types they apply to) |
 | `GET /allowance-rates/` | Active mileage and per diem rates |
 | `GET/POST /reports/{id}/comments/` | Read and add comments (Communication) |

@@ -8,7 +8,6 @@ from django.contrib.auth import views as auth_views
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.shortcuts import redirect, render
-from django.urls import reverse
 from django.utils.translation import gettext as _, gettext_lazy
 
 from . import security
@@ -206,7 +205,7 @@ def set_password(request, uidb64, token):
             return redirect("login")
         login(request, user, backend="tenants.backends.EmailBackend")
         messages.success(request, _("Password set. Welcome!"))
-        return redirect("/")
+        return redirect("expenses:dashboard")
     return render(request, "registration/set_password.html", {"form": form, "person": user})
 
 

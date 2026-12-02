@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Enable features · Setup · ClaimBucket{% endblock %}
+{% block content %}
+<div class="page-header"><div>
+  <div class="eyebrow">Setup · {{ tenant.name }}</div>
+  <h1 class="page-title">Enable features</h1>
+  <p class="page-lead">Turn on what {{ tenant.name }} uses. A feature that is off is hidden from menus, forms, the API and e-mails, and its setup pages are closed. Records that already exist are kept, and come back when the feature is turned on again.</p>
+</div></div>
+<form method="post" class="max-w-4xl space-y-4">{% csrf_token %}
+  <nav class="tabs mb-2" aria-label="Feature groups">
+    {% for group in groups %}<a href="#{{ group.key }}" class="tab">{{ group.label }}</a>{% endfor %}
+  </nav>
+  {% for group in groups %}
+  <section class="card scroll-mt-20" id="{{ group.key }}">
+    <div class="card-header"><span>{{ group.label }}</span></div>
+    <div class="card-body space-y-4">
+      {% if group.help %}<p class="text-sm text-slate-600">{{ group.help }}</p>{% endif %}
+      {% for item in group.features %}
+      <label class="feature-row">
+        <input type="checkbox" name="feature_{{ item.feature.key }}" class="mt-0.5"{% if item.on %} checked{% endif %}>
+        <span class="min-w-0 flex-1">
+          <span class="font-medium text-slate-800">{{ item.feature.label }}</span>
+          <span class="block text-xs text-slate-500">{{ item.feature.help }}{% if item.requires %} Needs {{ item.requires }}.{% endif %}</span>
+          {% if item.in_use %}<span class="mt-0.5 block text-xs text-amber-700"><i class="bi bi-info-circle"></i> {{ item.in_use }}.</span>{% endif %}
+        </span>
+      </label>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+  <div class="sticky bottom-0 -mx-1 border-t border-slate-200 bg-white/95 px-1 py-3 backdrop-blur">
+    <button class="btn btn-primary"><i class="bi bi-check-lg"></i> Save</button>
+    <span class="ml-3 text-xs text-slate-500">Reimbursement reports, expense categories and NetSuite posting are always on.</span>
+  </div>
+</form>
+{% endblock %}

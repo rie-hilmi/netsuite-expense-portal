@@ -1,6 +1,5 @@
 from django import forms
 from django.db.models import Q
-from django.conf import settings
 from django.forms import inlineformset_factory
 from django.utils.translation import gettext_lazy as _
 
@@ -72,7 +71,10 @@ class ExpenseReportForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
             field.required = False   # not sent: the report's current employee
         else:
             del self.fields["employee"]
-        types = _active(ExpenseTransactionType).order_by("pk")
+        types = ExpenseTransactionType.available()
+        if self.instance.transaction_type_id:   # a draft keeps its type even if that kind was turned off
+            types = types | ExpenseTransactionType.objects.filter(pk=self.instance.transaction_type_id)
+        types = types.order_by("pk")
         if types.exists():
             field = self.fields["transaction_type"]
             field.queryset = types
@@ -130,11 +132,16 @@ class ExpenseLineForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
             rates = AllowanceRate.objects.filter(Q(is_active=True) | Q(pk=self.instance.allowance_rate_id))
         self.fields["allowance_rate"].queryset = rates.select_related("currency").order_by("kind", "name")
         self.fields["allowance_rate"].empty_label = "–"
+        from tenants.features import enabled
+
+        if not enabled("mileage_per_diem"):   # Setup → Enable features: plain amounts only
+            del self.fields["allowance_rate"], self.fields["quantity"]
         for name in ("category", "currency", "amount"):     # taken from the rate on mileage / per diem lines
             self.fields[name].required = False
         if self.instance.pk and self.instance.paid_by_company:  # corporate card: fixed by the card transaction
             for name in ("expense_date", "currency", "amount", "allowance_rate", "quantity"):
-                self.fields[name].disabled = True
+                if name in self.fields:
+                    self.fields[name].disabled = True
             self.fields["amount"].widget.attrs["title"] = _("Paid with a corporate card: the amount comes from the card statement")
         if default_currency and not self.instance.pk:
             self.fields["currency"].initial = default_currency.pk
@@ -273,7 +280,6 @@ class DelegationForm(StyledFieldsMixin, forms.ModelForm):
 
     def __init__(self, *args, delegator, **kwargs):
         super().__init__(*args, **kwargs)
-        from django.contrib.auth import get_user_model
 
         self.delegator = delegator
         from tenants.users import account_users

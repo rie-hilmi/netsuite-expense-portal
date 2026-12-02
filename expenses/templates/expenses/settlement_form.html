@@ -84,7 +84,9 @@
 <script nonce="{{ csp_nonce }}">
 (() => {
   const ccy = "{{ report.currency|default:'' }}";
-  const fmt = (n) => n.toLocaleString(document.documentElement.lang || undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const fmt = (n) => { const d = document.documentElement.dataset;   // the subsidiary's amount format
+    return n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})
+      .replace(/[,.]/g, c => c === ',' ? (d.group || ',') : (d.decimal || '.')); };
   const advance = parseFloat(document.getElementById('advance-total').dataset.value) || 0;
   function recalc() {
     let total = 0;

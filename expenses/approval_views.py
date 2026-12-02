@@ -20,7 +20,13 @@ def email_action(request, action, token):
     except LinkInvalid as exc:
         return render(request, "expenses/email_action.html", {"error": str(exc)}, status=410)
     with tenant_context(tenant, user):
+        from tenants.features import enabled
+
         from .policy import check
+
+        if not enabled("email_approval"):     # Setup → Enable features
+            return render(request, "expenses/email_action.html", {
+                "error": f"Approving from e-mail is turned off. Open {report.reference} in the portal."}, status=410)
 
         context = {"report": report, "approver": user, "tenant": tenant, "action": action, "token": token,
                    "lines": list(report.lines.select_related("category", "currency")),

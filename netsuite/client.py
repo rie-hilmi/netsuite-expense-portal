@@ -12,7 +12,6 @@ import time
 from urllib.parse import quote, urlencode
 
 import requests
-from django.conf import settings
 
 from .auth import OAuth2ClientCredentials, account_host, token_based_auth
 from .exceptions import NetSuiteError

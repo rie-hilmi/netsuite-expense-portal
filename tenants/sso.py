@@ -23,7 +23,6 @@ from urllib.parse import urlencode, urlparse
 import jwt
 import requests
 from django.conf import settings
-from django.contrib import messages
 from django.contrib.auth import get_user_model, login
 from django.core.cache import cache
 from django.shortcuts import redirect, render
@@ -240,7 +239,7 @@ def callback(request):
     if choice is not None:
         with tenant_context(config.tenant):
             set_choice(request, choice)
-    return redirect(pending.get("next") or "/")
+    return redirect(pending.get("next") or "expenses:dashboard")
 
 
 # --- the mobile app -------------------------------------------------------------------------------------

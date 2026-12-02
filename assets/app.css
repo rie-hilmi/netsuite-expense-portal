@@ -61,6 +61,7 @@
 
 /* Layout: left sidebar, top bar, page headers */
 @layer components {
+  .segment + .segment::before { content: " · "; }
   /* Sidebar: below the top bar. Phones: slides in. Desktop: full width or icons only (collapsed). */
   .sidebar { @apply fixed top-14 bottom-0 left-0 z-30 flex w-64 -translate-x-full flex-col border-r border-slate-200 bg-white
                     transition-[transform,width] duration-200 lg:translate-x-0; }
@@ -75,6 +76,13 @@
   .side-link > .bi { @apply text-base text-slate-400; }
   .side-link.active { @apply bg-brand-50 text-brand-600; }
   .side-link.active > .bi { @apply text-brand-600; }
+  .side-sub > summary { @apply cursor-pointer list-none select-none; }
+  .side-sub > summary::-webkit-details-marker { display: none; }
+  .side-sub > summary.has-active > .bi:first-child { @apply text-brand-600; }
+  .side-chevron { @apply text-xs! text-slate-400 transition-transform duration-150; }
+  .side-sub[open] > summary .side-chevron { @apply rotate-90; }
+  .side-children { @apply mt-0.5 ml-4 space-y-0.5 border-l border-slate-200 pl-2; }
+  .feature-row { @apply flex items-start gap-3 text-sm; }
   .side-badge { @apply rounded-full bg-brand-600 px-1.5 py-px text-[11px] font-semibold text-white; }
   .context-switch { @apply flex w-full items-center gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium
                            text-slate-800 shadow-xs hover:border-slate-300 hover:text-slate-900; }
@@ -161,7 +169,9 @@
   .badge-returned { @apply bg-red-100 text-red-700; }
 
   /* NetSuite-style record header: record type, document number + entity, status label */
-  .record-header { @apply mb-3 border-b border-slate-300 pb-3; }
+  .record-header { @apply mb-3 flex items-start justify-between gap-3 border-b border-slate-300 pb-3; }
+  .record-nav { @apply flex shrink-0 items-center gap-3 pt-0.5 text-sm; }
+  .record-nav a { @apply inline-flex items-center gap-1 font-medium text-brand-600 hover:underline; }
   .record-type { @apply text-xs font-semibold tracking-wider text-slate-500 uppercase; }
   .record-title { @apply text-2xl font-semibold text-slate-900; }
   .record-entity { @apply ml-2 font-normal text-slate-600; }
@@ -260,6 +270,7 @@ html[data-sidebar-open] .sidebar { translate: 0 0; }
   html[data-sidebar="collapsed"] .sidebar .side-context { padding-left: 0.5rem; padding-right: 0.5rem; }
   html[data-sidebar="collapsed"] .sidebar .context-switch { justify-content: center; padding-left: 0; padding-right: 0; }
   html[data-sidebar="collapsed"] .sidebar nav { padding-left: 0.5rem; padding-right: 0.5rem; }
+  html[data-sidebar="collapsed"] .sidebar .side-children { margin-left: 0; padding-left: 0; border-left: 0; }
   html[data-sidebar="collapsed"] .side-collapse { justify-content: center; padding-left: 0; padding-right: 0; }
   html[data-sidebar="collapsed"] .side-collapse-icon { transform: rotate(180deg); }
 

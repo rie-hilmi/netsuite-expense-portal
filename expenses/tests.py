@@ -2,10 +2,9 @@ from decimal import Decimal
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.test import override_settings
 from django.urls import reverse
 
 from netsuite import client as ns_client
@@ -238,7 +237,7 @@ class SubsidiaryContextTests(BaseCase):
 
     def test_single_subsidiary_user_skips_picker(self):
         resp = self.login(self.mgr_user)
-        self.assertTemplateUsed(resp, "expenses/report_list.html")
+        self.assertTemplateUsed(resp, "expenses/dashboard.html")       # people land on the dashboard
 
     def test_choice_scopes_new_reports_and_list(self):
         self.login(self.emp_user)

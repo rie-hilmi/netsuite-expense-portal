@@ -22,11 +22,11 @@ from django.utils.translation import gettext as _
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
-from django.contrib.auth.password_validation import validate_password
 from django.db.models import Count, Q
 from django.urls import reverse
 
-from tenants.models import Membership, NetSuiteConnection, Tenant, TenantRole
+from tenants.features import enabled
+from tenants.models import Membership, NetSuiteConnection, TenantRole
 from tenants.users import account_users
 
 from .forms import StyledFieldsMixin
@@ -70,6 +70,21 @@ class SetupForm(StyledFieldsMixin, forms.ModelForm):
     def make_read_only(self):
         for f in self.fields.values():
             f.disabled = True
+
+    # Fields of optional features (Setup → Enable features): removed while the feature is off; the record
+    # keeps its stored value, which applies again when the feature is turned back on.
+    FEATURE_FIELDS = {
+        "departments": ("department", "departments", "restrict_department"),
+        "classes": ("ns_class", "classes", "restrict_class"),
+        "locations": ("location", "locations", "restrict_location"),
+        "expense_delegates": ("expense_delegates",),
+    }
+
+    def hide_disabled_features(self):
+        for key, names in self.FEATURE_FIELDS.items():
+            if not enabled(key):
+                for name in names:
+                    self.fields.pop(name, None)
 
 
 def _active(model):
@@ -198,6 +213,10 @@ class CardTransactionForm(SetupForm):
         super().__init__(*a, **kw)
         self.fields["card"].queryset = CorporateCard.objects.select_related("employee")
         self.fields["card"].label_from_instance = lambda c: f"{c} – {c.employee.name}"
+        if self.instance.line_id:          # already on a report: remove the line from the report first
+            for f in self.fields.values():
+                f.disabled = True
+                f.help_text = "On a report: remove the line from the report to change this."
 
     def save(self, commit=True):
         obj = super().save(commit=False)
@@ -309,7 +328,8 @@ def prefix_form(model):
     """The edit form of a subsidiary/department/class/location: only its Document number prefix changes."""
     from_netsuite = issubclass(model, NetSuiteDocPrefix)
     shown = ["name", "parent", "currency"] if model is Subsidiary else ["name", "parent"]
-    target, form_fields = model, [*shown, "doc_number_prefix"]
+    formats = ["date_format", "number_format"] if model is Subsidiary else []
+    target, form_fields = model, [*shown, "doc_number_prefix", *formats]
 
     class Form(SetupForm):
         class Meta:
@@ -330,6 +350,10 @@ def prefix_form(model):
                          " NetSuite has no Transaction Prefix for it.")
                 text += " Change it to override; enter NetSuite's value again to follow NetSuite."
             self.fields["doc_number_prefix"].help_text = text
+            for name in formats:
+                self.fields[name].help_text = (
+                    "How dates and amounts are shown to people working in this subsidiary, and in e-mails "
+                    "about its reports. Empty: each person's language decides.")
 
         def clean_doc_number_prefix(self):
             value = self.cleaned_data["doc_number_prefix"].strip()
@@ -947,6 +971,7 @@ class Section:
     filters: list = field(default_factory=list)   # [(param, label, {value: Q})]
     tree: bool = False                # records with a parent: listed in hierarchy order, indented
     action: tuple = ()                # an extra page button: (label, url name, icon), e.g. Import
+    feature: str = ""                 # tenants/features.py key: hidden and refused while it is turned off
 
     @property
     def read_only(self):
@@ -959,6 +984,8 @@ class Section:
         return perm(self.model, action)
 
     def allowed(self, user, action=None):
+        if self.feature and not enabled(self.feature):
+            return False
         if action is None:
             return has_any_perm(user, self.model)
         if action == "view":   # view the record: any permission on the model
@@ -988,6 +1015,10 @@ def _segment(key, label, singular, model, extra):
                       form=prefix_form(model), search=("name", "doc_number_prefix"), tree=True,
                       queryset=lambda: model.objects.select_related(*{"parent", extra[-1].label.lower()}))
 
+
+
+def _date_format_column(subsidiary):
+    return subsidiary.get_date_format_display().split(" (")[0] if subsidiary.date_format else "–"
 
 
 def _custom_conditions(obj):
@@ -1063,7 +1094,8 @@ SECTIONS = [
              col("Card", lambda t: str(t.card) if t.card_id else "Unknown card"),
              col("Employee", lambda t: t.employee.name if t.employee_id else "–"),
              col("Status", _card_status)],
-            form=CardTransactionForm, can_add=False, search=("merchant", "reference", "employee__name"),
+            form=CardTransactionForm, can_add=False, can_delete=False,   # bank records: exclude, don't delete
+            search=("merchant", "reference", "employee__name"),
             queryset=lambda: CardTransaction.objects.select_related("currency", "card", "employee", "line__report"),
             action=("Import statement", "expenses:card_import", "upload"),
             help="Charges on corporate cards, imported from the card statement. Employees add them to their "
@@ -1167,7 +1199,10 @@ SECTIONS = [
             help="Employees come from NetSuite. Here you set their portal login and their expense delegates: "
                  "people who can enter and submit expense reports for them."),
     # --- NetSuite reference data (read-only, shown as tabs on one page) ---------------
-    _segment("subsidiaries", "Subsidiaries", "subsidiary", Subsidiary, [col("Parent", "parent"), col("Currency", "currency")]),
+    _segment("subsidiaries", "Subsidiaries", "subsidiary", Subsidiary,
+             [col("Parent", "parent"), col("Date format", _date_format_column, "font-mono text-xs"),
+              col("Amount format", lambda s: s.number_format or "–", "font-mono text-xs"),
+              col("Currency", "currency")]),
     _segment("departments", "Departments", "department", Department, [col("Parent", "parent")]),
     _segment("classes", "Classes", "class", NsClass, [col("Parent", "parent")]),
     _segment("locations", "Locations", "location", Location, [col("Parent", "parent")]),
@@ -1191,6 +1226,30 @@ SECTIONS = [
 BY_KEY = {s.key: s for s in SECTIONS}
 FAMILIES = {"netsuite": "NetSuite data"}
 
+# Setup → Enable features: sections that belong to an optional feature
+for _key, _feature in {
+    "approval-rules": "approvals", "approval-groups": "approvals", "delegations": "approvals",
+    "budgets": "budgets", "corporate-cards": "corporate_cards", "card-transactions": "corporate_cards",
+    "mileage-per-diem": "mileage_per_diem", "cash-advance-policy": "cash_advance",
+    "departments": "departments", "classes": "classes", "locations": "locations",
+}.items():
+    BY_KEY[_key].feature = _feature
+
+# The Setup menu, grouped like NetSuite's Setup (Company, Users/Roles, Accounting lists …).
+# Each entry: a section key, or a named page (see menu()).
+SETUP_GROUPS = [
+    ("company", "Company", "building-gear", ["getting-started", "account-settings", "enable-features",
+                                              "formats"]),
+    ("users", "Users and roles", "people", ["users", "roles", "employees", "deleted-records"]),
+    ("approvals", "Approvals", "diagram-3", ["approval-rules", "approval-groups", "delegations"]),
+    ("policies", "Expense policies", "shield-check", ["expense-categories", "category-limits", "budgets",
+                                                       "mileage-per-diem", "cash-advance-policy"]),
+    ("cards", "Corporate cards", "credit-card", ["corporate-cards", "card-transactions"]),
+    ("customization", "Customization", "ui-checks", ["custom-fields", "document-numbering"]),
+    ("integration", "NetSuite integration", "arrow-left-right", ["netsuite-connection", "netsuite-data",
+                                                                  "integration"]),
+]
+
 
 def family_tabs(section, user):
     return [s for s in SECTIONS if section.family and s.family == section.family and s.allowed(user)]
@@ -1200,7 +1259,8 @@ def family_tabs(section, user):
 # Sidebar menu
 # ---------------------------------------------------------------------------
 def menu(request, approval_count=0, has_team=False, onboarding=None):
-    """[{label, items: [{label, url, icon, active, badge}]}] for the sidebar."""
+    """[{label, items: [{label, url, icon, active, badge, children}]}] for the sidebar.
+    Dashboard first; then Expense, Searches and Setup (in sub-groups, see SETUP_GROUPS)."""
     user = request.user
     match = getattr(request, "resolver_match", None)
     url_name = match.url_name if match else ""
@@ -1210,78 +1270,115 @@ def menu(request, approval_count=0, has_team=False, onboarding=None):
     def item(label, url, icon, active=False, badge=None):
         return {"label": label, "url": url, "icon": icon, "active": active, "badge": badge}
 
+    groups = [{"label": "", "items": [item(_("Dashboard"), reverse("expenses:dashboard"), "speedometer",
+                                           url_name == "dashboard")]}]
     expense = [
         item(_("My reports"), reverse("expenses:report_list"), "receipt",
-             url_name in ("report_list", "report_create", "report_detail", "report_edit")),
-        item(_("Approvals"), reverse("expenses:approval_list"), "check2-square", url_name == "approval_list",
-             approval_count or None),
+             url_name in ("report_list", "report_create", "report_detail", "report_edit", "settlement_edit")),
     ]
+    if enabled("approvals") or approval_count:      # pending reports can still be decided after turning it off
+        expense.append(item(_("Approvals"), reverse("expenses:approval_list"), "check2-square",
+                            url_name == "approval_list", approval_count or None))
     if has_team:
         expense.append(item(_("Team reports"), reverse("expenses:team_list"), "people", url_name == "team_list"))
-    expense.append(item(_("Dashboard"), reverse("expenses:dashboard"), "bar-chart", url_name == "dashboard"))
-    from . import cards
+    if enabled("corporate_cards"):
+        from . import cards
 
-    from .models import CorporateCard
-    from .services import enterable_employees
+        from .models import CorporateCard
+        from .services import enterable_employees
 
-    card_count = cards.open_for(user).count()
-    if card_count or url_name == "card_transactions" or CorporateCard.objects.filter(
-            employee__in=enterable_employees(user)).exists():
-        expense.append(item(_("Card transactions"), reverse("expenses:card_transactions"), "credit-card",
-                            url_name == "card_transactions", card_count or None))
-    expense.append(item(_("Recurring reports"), reverse("expenses:recurring_list"), "arrow-repeat",
-                        url_name in ("recurring_list", "recurring_edit")))
-    expense.append(item(_("Out of office"), reverse("expenses:delegations"), "calendar-x", url_name == "delegations"))
+        card_count = cards.open_for(user).count()
+        if card_count or url_name == "card_transactions" or CorporateCard.objects.filter(
+                employee__in=enterable_employees(user)).exists():
+            expense.append(item(_("Card transactions"), reverse("expenses:card_transactions"), "credit-card",
+                                url_name == "card_transactions", card_count or None))
+    if enabled("recurring_reports"):
+        expense.append(item(_("Recurring reports"), reverse("expenses:recurring_list"), "arrow-repeat",
+                            url_name in ("recurring_list", "recurring_edit")))
+    if enabled("approvals"):
+        expense.append(item(_("Out of office"), reverse("expenses:delegations"), "calendar-x",
+                            url_name == "delegations"))
+    groups.append({"label": _("Expense"), "items": expense})
 
+    if enabled("saved_searches"):
+        from .models import SavedSearch
+        from .searches import available
+
+        pinned = list(available(user).filter(show_in_menu=True).order_by("name").values_list("pk", "name"))
+        if pinned or user.has_perm("expenses.add_savedsearch") or SavedSearch.objects.exists():
+            current_search = match.kwargs.get("pk") if match and url_name.startswith("search_") else None
+            found = [item(_("Saved searches"), reverse("expenses:search_list"), "search",
+                          url_name in ("search_list", "search_add") or (
+                              url_name.startswith("search_") and current_search not in {p for p, _ in pinned}))]
+            found += [item(name, reverse("expenses:search_run", args=[pk]), "table", current_search == pk)
+                      for pk, name in pinned]
+            groups.append({"label": _("Searches"), "items": found})
+
+    pages = _setup_pages(request, url_name, current, onboarding, item)
     setup = []
-    if onboarding is not None:
-        done, total = onboarding
-        setup.append(item(_("Getting started"), reverse("expenses:getting_started"), "rocket-takeoff",
-                          url_name == "getting_started", f"{done}/{total}" if done < total else None))
+    for _key, label, icon, keys in SETUP_GROUPS:
+        children = [pages[k] for k in keys if k in pages]
+        if children:
+            setup.append({**item(label, "", icon, any(c["active"] for c in children)), "children": children})
+    if setup:
+        setup.insert(0, item(_("Setup manager"), reverse("expenses:setup_manager"), "grid",
+                             url_name == "setup_manager"))
+        groups.append({"label": _("Setup"), "items": setup})
+    return groups
+
+
+def _setup_pages(request, url_name, current, onboarding, item) -> dict:
+    """{key: menu item} of the Setup pages this user may open."""
+    user = request.user
+    in_account = getattr(request, "tenant", None) is not None
+    pages = {}
     for s in SECTIONS:
         if s.family or not s.allowed(user):
             continue
         active = current is s or (s.key == "approval-rules" and url_name == "approval_rules")
         url = reverse("expenses:approval_rules") if s.key == "approval-rules" else s.list_url()
-        setup.append(item(s.label, url, s.icon, active))
+        pages[s.key] = item(s.label, url, s.icon, active)
+    if onboarding is not None:
+        done, total = onboarding
+        pages["getting-started"] = item(_("Getting started"), reverse("expenses:getting_started"), "rocket-takeoff",
+                                        url_name == "getting_started", f"{done}/{total}" if done < total else None)
+    if is_account_admin(user) and in_account:
+        pages["account-settings"] = item(_("Account settings"), reverse("tenants:account_settings"), "gear",
+                                         url_name in ("account_settings", "sso_settings"))
+        pages["enable-features"] = item("Enable features", reverse("tenants:enable_features"), "toggles",
+                                        url_name == "enable_features")
+    subsidiaries = BY_KEY["subsidiaries"]
+    if subsidiaries.allowed(user, "change"):
+        pages["formats"] = item("Regional formats", subsidiaries.list_url(), "calendar3",
+                                current is subsidiaries)
     netsuite_tabs = [s for s in SECTIONS if s.family == "netsuite" and s.allowed(user)]
     if netsuite_tabs:
-        setup.append(item(FAMILIES["netsuite"], netsuite_tabs[0].list_url(), "database",
-                          bool(current and current.family == "netsuite")))
+        pages["netsuite-data"] = item(FAMILIES["netsuite"], netsuite_tabs[0].list_url(), "database",
+                                      bool(current and current.family == "netsuite" and current is not subsidiaries))
     from .deleted_views import can_view as can_view_deleted
 
-    if getattr(request, "tenant", None) and can_view_deleted(user):
-        setup.append(item("Deleted records", reverse("expenses:deleted_records"), "trash3",
-                          url_name in ("deleted_records", "deleted_record")))
-    if is_account_admin(user) and getattr(request, "tenant", None):
-        setup.append(item(_("Account settings"), reverse("tenants:account_settings"), "gear",
-                          url_name == "account_settings"))
+    if in_account and can_view_deleted(user):
+        pages["deleted-records"] = item("Deleted records", reverse("expenses:deleted_records"), "trash3",
+                                        url_name in ("deleted_records", "deleted_record"))
     if has_any_perm(user, NetSuiteConnection):
-        setup.append(item(_("NetSuite connection"), reverse("expenses:netsuite_connection"), "plug",
-                          url_name == "netsuite_connection"))
+        pages["netsuite-connection"] = item(_("NetSuite connection"), reverse("expenses:netsuite_connection"), "plug",
+                                            url_name == "netsuite_connection")
     if user.has_perm("expenses.sync_expensereport"):
-        setup.append(item(_("NetSuite integration"), reverse("expenses:integration"), "arrow-left-right",
-                          url_name == "integration"))
-    if user.has_perm("expenses.view_integrationlog") and not user.has_perm("expenses.sync_expensereport"):
-        setup.append(item(_("Integration log"), reverse("expenses:integration"), "journal-text",
-                          url_name == "integration"))
+        pages["integration"] = item(_("NetSuite integration"), reverse("expenses:integration"), "arrow-left-right",
+                                    url_name == "integration")
+    elif user.has_perm("expenses.view_integrationlog"):
+        pages["integration"] = item(_("Integration log"), reverse("expenses:integration"), "journal-text",
+                                    url_name == "integration")
+    return pages
 
-    groups = [{"label": _("Expense"), "items": expense}]
-    from .searches import available
-    from .models import SavedSearch
 
-    pinned = list(available(user).filter(show_in_menu=True).order_by("name").values_list("pk", "name"))
-    if pinned or user.has_perm("expenses.add_savedsearch") or SavedSearch.objects.exists():
-        current_search = match.kwargs.get("pk") if match and url_name.startswith("search_") else None
-        found = [item(_("Saved searches"), reverse("expenses:search_list"), "search",
-                      url_name in ("search_list", "search_add") or (url_name.startswith("search_")
-                                                                     and current_search not in {p for p, _ in pinned}))]
-        found += [item(name, reverse("expenses:search_run", args=[pk]), "table", current_search == pk)
-                  for pk, name in pinned]
-        groups.append({"label": _("Searches"), "items": found})
-    if setup:
-        groups.append({"label": _("Setup"), "items": setup})
-    return groups
+def setup_overview(request, onboarding=None):
+    """Setup manager: every Setup page this user may open, in the menu's groups."""
+    pages = _setup_pages(request, "", None, onboarding,
+                         lambda label, url, icon, active=False, badge=None: {"label": label, "url": url, "icon": icon,
+                                                                            "badge": badge})
+    return [{"key": key, "label": label, "icon": icon, "pages": [pages[k] for k in keys if k in pages]}
+            for key, label, icon, keys in SETUP_GROUPS if any(k in pages for k in keys)]
 
 
 __all__ = ["SECTIONS", "BY_KEY", "menu", "family_tabs", "has_any_perm", "IntegrationLog"]

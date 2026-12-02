@@ -18,6 +18,8 @@ from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _, gettext_lazy
 
+from tenants.features import enabled
+
 from . import analytics, budgets, custom_fields as cf, services
 from .models import Currency, CustomField, ExpenseReport
 
@@ -25,9 +27,12 @@ S = ExpenseReport.Status
 
 
 def _breakdowns():
+    from tenants.features import segment_on
+
     out = [("category", gettext_lazy("Category")), ("department", gettext_lazy("Department")),
            ("ns_class", gettext_lazy("Class")), ("location", gettext_lazy("Location")),
            ("employee", gettext_lazy("Employee"))]
+    out = [(key, label) for key, label in out if segment_on(key)]     # segments turned off: no breakdown
     out += [(f"cf:{f.key}", f.label) for f in cf.definitions(CustomField.Scope.HEADER) if f.is_list]
     return out
 
@@ -118,7 +123,8 @@ def dashboard(request):
         "pending_count": pending.count(),
         "approval_days": round(approval_time.total_seconds() / 86400, 1) if approval_time else None,
         "budgets": [b for b in budgets.overview(year) if b["budget"].currency_id == currency.pk]
-        if request.user.has_perm("expenses.view_budget") or services.has_team(request.user) else [],
+        if enabled("budgets") and (request.user.has_perm("expenses.view_budget") or services.has_team(request.user))
+        else [],
         "scope_all": services.has_team(request.user),
     }
     return render(request, "expenses/dashboard.html", context)

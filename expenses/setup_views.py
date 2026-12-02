@@ -51,6 +51,8 @@ def setup_list(request, key):
         if value in options:
             qs = qs.filter(options[value])
         active_filters.append({"param": param, "label": label, "value": value, "choices": list(names.items())})
+    if not section.tree and not qs.ordered:   # stable pages: the same record never shows on two pages
+        qs = qs.order_by("pk")
     if section.tree:   # hierarchy order: parents first, children indented under them
         from .models import tree_order
         qs = tree_order(section.model, qs)
@@ -78,6 +80,8 @@ def setup_edit(request, key, pk=None):
 
     data = request.POST if request.method == "POST" and can_save else None
     form = section.form(data, request.FILES or None, instance=obj, request=request)
+    if hasattr(form, "hide_disabled_features"):
+        form.hide_disabled_features()
     steps = StepFormSet(data, instance=obj or section.model(), prefix="steps") if key == "approval-rules" else None
     options = OptionFormSet(data, instance=obj or section.model(), prefix="options") \
         if key == "custom-fields" else None

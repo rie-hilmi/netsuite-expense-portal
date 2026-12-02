@@ -1,10 +1,8 @@
-from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
 from rest_framework.test import APIClient
 
 from expenses.models import Currency, Employee, ExpenseCategory, ExpenseLine, ExpenseReport
@@ -255,7 +253,6 @@ class DocsTests(TenantTestCase):
         self.assertEqual(c.get(f"{API}/docs/").status_code, 200)
 
 
-from django.test import override_settings  # noqa: E402
 
 TOKEN = "test-inbound-token-0123456789"
 
@@ -592,7 +589,7 @@ class AuditTrailTests(APIBase):
     def test_who_changed_what_and_why(self):
         sam = self.jwt_client("sam")                                  # real JWT, as the mobile app
         data = sam.post(f"{API}/reports/", self.report_payload(), format="json").data
-        rid, keep, drop = data["id"], data["lines"][0], data["lines"][1]
+        rid, keep = data["id"], data["lines"][0]               # the second line is dropped below
         sam.patch(f"{API}/reports/{rid}/", {"purpose": "Client visit Jakarta", "lines": [
             {**keep, "amount": "120.00"}]}, format="json")             # edit + delete a line
         sam.post(f"{API}/reports/{rid}/submit/")

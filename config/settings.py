@@ -87,6 +87,7 @@ MIDDLEWARE = [
     "tenants.i18n.LanguageMiddleware",  # the person's language, else the account's, else the browser's
     "expenses.org.OrgChartMiddleware",  # org chart cached per request (approval routing)
     "expenses.employee_context.ActiveEmployeeMiddleware",
+    "expenses.local_formats.SubsidiaryFormatMiddleware",  # date and amount formats of that subsidiary
     "simple_history.middleware.HistoryRequestMiddleware",  # records who made each change
     "tenants.audit.AuditSourceMiddleware",  # ... and where (web or API)
     "django.contrib.messages.middleware.MessageMiddleware",
@@ -193,7 +194,7 @@ MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 LOGIN_URL = "login"
-LOGIN_REDIRECT_URL = "expenses:report_list"
+LOGIN_REDIRECT_URL = "expenses:dashboard"
 LOGOUT_REDIRECT_URL = "login"
 
 # Receipt upload limits

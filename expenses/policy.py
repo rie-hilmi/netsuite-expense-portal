@@ -73,7 +73,10 @@ class _Context:
 
         # Budgets (Setup → Budgets): only for reports that can still be submitted or approved
         self.budgets = None
-        if any(r.status in (ExpenseReport.Status.DRAFT, ExpenseReport.Status.PENDING_APPROVAL) for r in reports):
+        from tenants.features import enabled
+
+        if enabled("budgets") and any(r.status in (ExpenseReport.Status.DRAFT, ExpenseReport.Status.PENDING_APPROVAL)
+                                      for r in reports):
             from .budgets import Budgets
 
             self.budgets = Budgets()
@@ -256,13 +259,13 @@ def _check(report: ExpenseReport, ctx: _Context) -> PolicyResult:
 
     # --- custom fields required by the account (e.g. mandatory in NetSuite) ----------
     from . import custom_fields as cf
-    for field in cf.missing_required(ctx.header_fields, report.custom_values, report.transaction_type_id):
-        result.errors.append(_("%(field)s is required.") % {"field": field.label})
+    for cf_field in cf.missing_required(ctx.header_fields, report.custom_values, report.transaction_type_id):
+        result.errors.append(_("%(field)s is required.") % {"field": cf_field.label})
     for n, line in enumerate(lines, start=1):
         if report.is_settlement and line.amount == 0:
             continue
-        for field in cf.missing_required(ctx.line_fields, line.custom_values, report.transaction_type_id):
-            result.errors.append(_("Line %(n)s: %(field)s is required.") % {"n": n, "field": field.label})
+        for line_field in cf.missing_required(ctx.line_fields, line.custom_values, report.transaction_type_id):
+            result.errors.append(_("Line %(n)s: %(field)s is required.") % {"n": n, "field": line_field.label})
 
     # --- settlement: returning the unspent advance --------------------------------
     if report.is_settlement and report.settles_id and report.amount_to_return > 0 \

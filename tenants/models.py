@@ -43,7 +43,7 @@ class Plan(models.Model):
     def __str__(self):
         return self.name
 
-    def bill(self, active_users) -> "Decimal":
+    def bill(self, active_users):
         from decimal import Decimal
 
         extra = max(0, active_users - self.included_users)
@@ -77,7 +77,8 @@ class Tenant(models.Model):
     session_timeout_minutes = models.PositiveSmallIntegerField(
         "log out after (minutes of inactivity)", null=True, blank=True,
         validators=[MinValueValidator(5), MaxValueValidator(24 * 60)], help_text="Empty: the server default.")
-
+    # Setup → Enable features: {feature key: bool}; a missing key uses the feature's default (see features.py)
+    features = models.JSONField(default=dict, blank=True, help_text="Optional features turned on or off.")
 
     history = audit_trail(excluded_fields=["logo"])   # account settings: security policy, plan, language
     class Meta:

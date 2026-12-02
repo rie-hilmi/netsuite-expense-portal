@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from .models import ApprovalRule, ApproverType, ReportApprovalStep
+from django.utils.translation import gettext
 
 ST = ReportApprovalStep.StepStatus
 
@@ -136,25 +137,29 @@ def role(user, report, chart) -> str:
     if step is None or chart.author_of(report.employee_id) == user.pk or report.entered_by_id == user.pk:
         return ""
     n, m = position(report, step)
-    suffix = f" (step {n} of {m})" if m > 1 else ""
+    suffix = " " + gettext("(step %(n)s of %(m)s)") % {"n": n, "m": m} if m > 1 else ""
     who = approvers_for(step, report, chart)
     if who.last_resort and user.pk in who.primary:
         return who.label + suffix
     if user.pk in who.primary and not who.finance_fallback:
         if step.approver_type == ApproverType.PERSON:
-            label = "Named approver"
+            label = gettext("Named approver")
         elif step.approver_type == ApproverType.SUPERVISOR:
-            label = ("Direct supervisor" if step.supervisor_level == 1 else f"Supervisor level {step.supervisor_level}")
-            label = f"Escalated: {label.lower()} unavailable" if who.escalated else label
+            if who.escalated:
+                label = gettext("Escalated: supervisor unavailable") if step.supervisor_level == 1 else \
+                    gettext("Escalated: supervisor level %(n)s unavailable") % {"n": step.supervisor_level}
+            else:
+                label = gettext("Direct supervisor") if step.supervisor_level == 1 else \
+                    gettext("Supervisor level %(n)s") % {"n": step.supervisor_level}
         elif step.approver_type == ApproverType.GROUP:
-            label = f"{step.group} member"
+            label = gettext("%(group)s member") % {"group": step.group}
         else:
-            label = "Finance"
+            label = gettext("Finance")
         return label + suffix
     if who.person and user.pk in chart.delegates.get(who.person, []):
-        return f"Delegated by {chart.name(chart.users.get(who.person))}{suffix}"
+        return gettext("Delegated by %(name)s") % {"name": chart.name(chart.users.get(who.person))} + suffix
     if who.finance_fallback and user.pk in who.primary:
-        return "Finance: no approver available" + suffix
+        return gettext("Finance: no approver available") + suffix
     return ""
 
 

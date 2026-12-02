@@ -144,6 +144,8 @@ def add_to_report(user, transactions, category, report=None, purpose=""):
             report.save()
         elif report.employee_id != employee.pk or not services.can_edit(user, report):
             raise ValidationError(_("Choose one of the card holder's draft reports."))
+        elif report.is_cash_advance or report.is_settlement:
+            raise ValidationError(_("Card charges go on an expense report, not on a Cash Advance or its settlement."))
         base = report.currency
         for t in CardTransaction.objects.select_for_update().filter(pk__in=[t.pk for t in transactions]):
             if t.line_id:

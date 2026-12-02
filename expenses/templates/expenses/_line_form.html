@@ -3,8 +3,8 @@
   <td class="ln">{{ line.id }}<span data-ln></span></td>
   <td>{{ line.expense_date }}{% if line.expense_date.errors %}<div class="cell-err">{{ line.expense_date.errors|striptags }}</div>{% endif %}</td>
   <td>{{ line.category }}{% if line.category.errors %}<div class="cell-err">{{ line.category.errors|striptags }}</div>{% endif %}</td>
-  <td>{{ line.allowance_rate }}{% if line.allowance_rate.errors %}<div class="cell-err">{{ line.allowance_rate.errors|striptags }}</div>{% endif %}</td>
-  <td>{{ line.quantity }}{% if line.quantity.errors %}<div class="cell-err">{{ line.quantity.errors|striptags }}</div>{% endif %}</td>
+  {% if features.mileage_per_diem %}<td>{{ line.allowance_rate }}{% if line.allowance_rate.errors %}<div class="cell-err">{{ line.allowance_rate.errors|striptags }}</div>{% endif %}</td>
+  <td>{{ line.quantity }}{% if line.quantity.errors %}<div class="cell-err">{{ line.quantity.errors|striptags }}</div>{% endif %}</td>{% endif %}
   <td>{{ line.memo }}</td>
   <td>{{ line.currency }}{% if line.currency.errors %}<div class="cell-err">{{ line.currency.errors|striptags }}</div>{% endif %}</td>
   <td>{{ line.amount }}{% if line.amount.errors %}<div class="cell-err">{{ line.amount.errors|striptags }}</div>{% endif %}</td>

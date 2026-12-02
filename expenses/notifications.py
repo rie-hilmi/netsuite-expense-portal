@@ -83,7 +83,8 @@ def send(event: str, report_id: int, extra=None) -> str:
     """Build and send one notification (runs in the worker)."""
     from .models import ExpenseReport
 
-    report = ExpenseReport.objects.select_related("employee__user", "approved_by").filter(pk=report_id).first()
+    report = ExpenseReport.objects.select_related("employee__user", "employee__subsidiary", "approved_by").filter(
+        pk=report_id).first()
     if report is None:
         return "report gone"
     to = recipients(event, report, extra)
@@ -114,7 +115,10 @@ def send(event: str, report_id: int, extra=None) -> str:
         return text
 
     def deliver(addresses, ctx, language):
-        with translation.override(language):        # the recipient's language (tenants/i18n.py)
+        from .local_formats import use as subsidiary_formats
+
+        # the recipient's language (tenants/i18n.py), the report's subsidiary's date and amount formats
+        with translation.override(language), subsidiary_formats(report.employee.subsidiary):
             title = subject()
             message = EmailMultiAlternatives(subject=title, body=render_to_string(f"emails/{event}.txt", ctx),
                                              from_email=settings.DEFAULT_FROM_EMAIL, to=addresses)

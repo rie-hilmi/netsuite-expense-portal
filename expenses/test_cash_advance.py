@@ -5,13 +5,13 @@ from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import Client, TestCase, override_settings
+from django.test import Client, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from netsuite import client as ns_client
 from netsuite.client import MockNetSuiteClient
-from netsuite.sync import build_expense_report_payload, pull_reference_data, push_expense_report
+from netsuite.sync import build_expense_report_payload, pull_reference_data
 
 from . import services
 from .models import Currency, Employee, ExpenseCategory, ExpenseReport, ExpenseTransactionType

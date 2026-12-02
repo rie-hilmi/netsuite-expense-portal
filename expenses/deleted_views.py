@@ -50,6 +50,7 @@ def deleted_list(request):
     if request.GET.get("format") == "csv":
         return deleted_records.to_csv(rows)
     page = Paginator(rows, 50).get_page(request.GET.get("page"))
+    deleted_records.name_rows(page.object_list)
     query = request.GET.copy()
     query.pop("page", None)
     return render(request, "expenses/deleted/list.html", {"form": form, "page": page, "total": len(rows),

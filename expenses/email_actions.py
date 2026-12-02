@@ -32,7 +32,11 @@ def make_token(report, user) -> str:
 
 
 def links(report, user) -> dict:
-    """Absolute Approve / Reject URLs for one approver."""
+    """Absolute Approve / Reject URLs for one approver (none when approving from e-mail is turned off)."""
+    from tenants.features import enabled
+
+    if not enabled("email_approval"):
+        return {}
     token = make_token(report, user)
     base = settings.PORTAL_BASE_URL
     return {"approve_url": base + reverse("expenses:email_action", args=["approve", token]),

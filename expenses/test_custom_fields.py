@@ -1,6 +1,5 @@
 """Custom fields: Setup, web form and sublist, API, policy, settlement copy and the NetSuite payload."""
 from datetime import date
-from decimal import Decimal
 
 from django.urls import reverse
 from rest_framework.test import APIClient
@@ -8,7 +7,6 @@ from rest_framework.test import APIClient
 from netsuite.client import MockNetSuiteClient
 from netsuite.sync import build_expense_report_payload
 from tenants.context import tenant_context
-from tenants.testing import grant
 
 from . import custom_fields as cf
 from . import services

@@ -7,7 +7,7 @@
 <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
   <div>
     <div class="text-sm text-slate-600"><i class="bi bi-building"></i> {{ report.subsidiary|default:report.employee.subsidiary }} · {{ report.tran_date }} · {{ report.purpose }}</div>
-    <div class="text-xs text-slate-500">{% translate "Department:" %} {{ report.department|default:"–" }} · {% translate "Class:" %} {{ report.ns_class|default:"–" }} · {% translate "Location:" %} {{ report.location|default:"–" }}</div>
+    {% if features.departments or features.classes or features.locations %}<div class="text-xs text-slate-500">{% if features.departments %}<span class="segment">{% translate "Department:" %} {{ report.department|default:"–" }}</span>{% endif %}{% if features.classes %}<span class="segment">{% translate "Class:" %} {{ report.ns_class|default:"–" }}</span>{% endif %}{% if features.locations %}<span class="segment">{% translate "Location:" %} {{ report.location|default:"–" }}</span>{% endif %}</div>{% endif %}
     {% if report.entered_on_behalf %}<div class="mt-1 text-xs text-slate-600"><i class="bi bi-person-check"></i> {% translate "Entered by" %} {{ report.entered_by.get_full_name|default:report.entered_by.email }} ({% translate "expense delegate) for" %} {{ report.employee.name }}</div>{% endif %}
     {% if header_custom %}<dl class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">{% for label, value in header_custom %}<div><dt class="inline text-slate-500">{{ label }}:</dt> <dd class="inline font-medium text-slate-800">{{ value|default:"–" }}</dd></div>{% endfor %}</dl>{% endif %}
   </div>
@@ -145,6 +145,7 @@
 </div>
 {% endif %}
 
+{% if features.comments %}
 <div class="card mb-4" id="comments">
   <div class="card-header flex items-center gap-2"><i class="bi bi-chat-left-text"></i> {% translate "Communication" %}{% if comment_count %} <span class="text-slate-400">({{ comment_count }})</span>{% endif %}</div>
   {% if comments %}
@@ -175,7 +176,8 @@
     <button class="btn btn-secondary self-start"><i class="bi bi-send"></i> {% translate "Add comment" %}</button>
   </form>
 </div>
-{{ mention_people|json_script:"mention-people" }}
+<div id="mention-people" data-url="{% url 'expenses:comment_people' report.pk %}" hidden></div>
+{% endif %}
 
 {% if history %}
 <details class="card mb-4" {% if request.GET.history %}open{% endif %}>
@@ -220,7 +222,9 @@
 <script nonce="{{ csp_nonce }}">
   // @ mentions: type @ in a comment and pick a person; the form sends their id as "mention"
   (() => {
-    const people = JSON.parse(document.getElementById('mention-people').textContent || '[]');
+    let people = null;                       // loaded on the first @, not with every page view
+    const loadPeople = () => people ? Promise.resolve(people) : fetch(document.getElementById('mention-people').dataset.url,
+      { credentials: 'same-origin' }).then((r) => r.ok ? r.json() : []).then((list) => (people = list));
     const noMatch = '{{ _("Nobody with that name can see this report")|escapejs }}';
     document.querySelectorAll('textarea[data-mention]').forEach((area) => {
       const form = area.closest('form');
@@ -266,9 +270,11 @@
         if (!match) { close(); return; }
         start = upto.length - match[2].length - 1;
         const q = match[2].toLowerCase();
-        shown = people.filter((p) => p.name.toLowerCase().includes(q) || p.email.toLowerCase().includes(q)).slice(0, 8);
-        active = 0;
-        render();
+        loadPeople().then((list) => {
+          shown = list.filter((p) => p.name.toLowerCase().includes(q) || p.email.toLowerCase().includes(q)).slice(0, 8);
+          active = 0;
+          render();
+        });
       });
       area.addEventListener('keydown', (e) => {
         if (list.classList.contains('hidden') || !shown.length) return;

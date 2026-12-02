@@ -12,9 +12,9 @@
       <div class="md:col-span-3 lg:col-span-2"><label class="label" for="{{ form.tran_date.id_for_label }}">{% translate "Date" %} <span class="text-red-600">*</span></label>{{ form.tran_date }}{% if form.tran_date.errors %}<div class="field-error">{{ form.tran_date.errors|striptags }}</div>{% endif %}</div>
       <div class="md:col-span-6 lg:col-span-8"><label class="label" for="{{ form.purpose.id_for_label }}">{% translate "Purpose" %} <span class="text-red-600">*</span></label>{{ form.purpose }}{% if form.purpose.errors %}<div class="field-error">{{ form.purpose.errors|striptags }}</div>{% endif %}</div>
       <div class="md:col-span-3"><label class="label">{% translate "Subsidiary" %}</label><input class="input" value="{{ report.subsidiary|default:'–' }}" disabled></div>
-      <div class="md:col-span-3"><label class="label">{% translate "Department" %}</label><input class="input" value="{{ report.department|default:'–' }}" disabled></div>
-      <div class="md:col-span-3"><label class="label">{% translate "Class" %}</label><input class="input" value="{{ report.ns_class|default:'–' }}" disabled></div>
-      <div class="md:col-span-3"><label class="label">{% translate "Location" %}</label><input class="input" value="{{ report.location|default:'–' }}" disabled></div>
+      {% if features.departments %}<div class="md:col-span-3"><label class="label">{% translate "Department" %}</label><input class="input" value="{{ report.department|default:'–' }}" disabled></div>{% endif %}
+      {% if features.classes %}<div class="md:col-span-3"><label class="label">{% translate "Class" %}</label><input class="input" value="{{ report.ns_class|default:'–' }}" disabled></div>{% endif %}
+      {% if features.locations %}<div class="md:col-span-3"><label class="label">{% translate "Location" %}</label><input class="input" value="{{ report.location|default:'–' }}" disabled></div>{% endif %}
       {% for bf, types in form.custom_bound %}
       <div class="md:col-span-3" data-types="{{ types }}">
         {% if bf.field.widget.input_type == "checkbox" %}
@@ -43,8 +43,8 @@
               <th class="ln">#</th>
               <th class="w-[135px]">{% translate "Date" %} <span class="req">*</span></th>
               <th class="w-[155px]">{% translate "Category" %} <span class="req">*</span></th>
-              <th class="w-[170px]" title="{% translate 'Mileage or per diem: the amount is quantity × rate and no receipt is needed' %}">{% translate "Mileage / per diem" %}</th>
-              <th class="num w-[100px]" title="{% translate 'Kilometres or days' %}">{% translate "Qty" %}</th>
+              {% if features.mileage_per_diem %}<th class="w-[170px]" title="{% translate 'Mileage or per diem: the amount is quantity × rate and no receipt is needed' %}">{% translate "Mileage / per diem" %}</th>
+              <th class="num w-[100px]" title="{% translate 'Kilometres or days' %}">{% translate "Qty" %}</th>{% endif %}
               <th class="min-w-36">{% translate "Memo" %}</th>
               <th class="w-[85px]">{% translate "Currency" %} <span class="req">*</span></th>
               <th class="num w-[110px]">{% translate "Foreign amount" %} <span class="req">*</span></th>
@@ -57,7 +57,7 @@
           </thead>
           <tbody id="lines">{% for line in formset %}{% include "expenses/_line_form.html" %}{% endfor %}</tbody>
           <tfoot>
-            <tr><td colspan="7" class="text-right">{% translate "Total" %}</td><td class="text-right tabular-nums" id="sublist-total">0.00</td><td colspan="{{ line_fields|length|add:2 }}"></td></tr>
+            <tr><td colspan="{% if features.mileage_per_diem %}7{% else %}5{% endif %}" class="text-right">{% translate "Total" %}</td><td class="text-right tabular-nums" id="sublist-total">0.00</td><td colspan="{{ line_fields|length|add:2 }}"></td></tr>
           </tfoot>
         </table>
       </div>
@@ -97,7 +97,9 @@
 (() => {
   const total = document.getElementById('id_lines-TOTAL_FORMS');
   const tbody = document.getElementById('lines');
-  const fmt = (n) => n.toLocaleString(document.documentElement.lang || undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const fmt = (n) => { const d = document.documentElement.dataset;   // the subsidiary's amount format
+    return n.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2})
+      .replace(/[,.]/g, c => c === ',' ? (d.group || ',') : (d.decimal || '.')); };
   const rows = () => [...tbody.querySelectorAll('tr[data-line]')].filter(r => r.style.display !== 'none');
   let current = null;
 

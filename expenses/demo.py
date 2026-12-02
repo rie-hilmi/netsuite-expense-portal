@@ -184,6 +184,10 @@ def load(stdout=None):
     say(f"  approval rules: {len(rule_definitions())} (+ default), groups: {len(GROUPS)}, "
         f"approvers: {', '.join(u for u, *_ in APPROVERS)}, engineer")
 
+    # Date and amount formats: Indonesia shows 31/12/2026 and 1.234,56 (Setup → Company → Regional formats)
+    Subsidiary.objects.filter(name="Indonesia Operations", date_format="", number_format="").update(
+        date_format="d/m/Y", number_format="1.234,56")
+
     # Document numbering. Subsidiary and location prefixes come from NetSuite (mock); department
     # and class prefixes are portal-only, set here.
     for model, prefixes in ((Department, {"Sales": "SLS", "Engineering": "ENG", "Finance": "FIN",

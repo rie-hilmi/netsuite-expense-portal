@@ -51,7 +51,7 @@ class DeletedRecordsTests(BaseCase):
         finally:
             reset_source(token)
         self.delete_draft_on_the_web()
-        rows = deleted_records.deleted(self.tenant, kind="approvalrule")
+        rows = deleted_records.name_rows(deleted_records.deleted(self.tenant, kind="approvalrule"))
         self.assertEqual([(r["name"], r["source"], len(r["parts"])) for r in rows],
                          [("5. Old rule", "Background job", 1)])
         self.assertEqual(len(deleted_records.deleted(self.tenant, user_id=self.emp_user.pk)), 1)

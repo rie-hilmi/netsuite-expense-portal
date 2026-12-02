@@ -268,15 +268,19 @@ def _money(value: Decimal) -> float:
 
 def build_expense_report_payload(report: ExpenseReport) -> dict:
     """Map a portal ExpenseReport to the NetSuite REST `expenseReport` record."""
+    from tenants.features import segment_on
+
     emp = report.employee
+    # Segments the account has turned off (Setup → Enable features) are never sent
+    segments = {"department": _ref(report.department) if segment_on("department") else None,
+                "class": _ref(report.ns_class) if segment_on("ns_class") else None,
+                "location": _ref(report.location) if segment_on("location") else None}
     body = {
         "entity": _ref(emp),
         "tranDate": report.tran_date.isoformat(),
         "memo": report.purpose[:999],
         "subsidiary": _ref(report.subsidiary or emp.subsidiary),
-        "department": _ref(report.department),
-        "class": _ref(report.ns_class),
-        "location": _ref(report.location),
+        **segments,
         "expense": {"items": []},
     }
     if ns_config()["MARK_SUPERVISOR_APPROVED"]:
@@ -323,9 +327,7 @@ def build_expense_report_payload(report: ExpenseReport) -> dict:
             # paid with a corporate card: not reimbursed to the employee
             **({"isNonReimbursable": True} if line.paid_by_company else {}),
             # Segments always equal the header (which follows the employee record)
-            "department": _ref(report.department),
-            "class": _ref(report.ns_class),
-            "location": _ref(report.location),
+            **segments,
             **cf.netsuite_values(line_fields, line.custom_values),
         }
         body["expense"]["items"].append({k: v for k, v in item.items() if v not in (None, "")})

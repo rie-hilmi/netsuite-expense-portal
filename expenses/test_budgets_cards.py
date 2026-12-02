@@ -170,6 +170,14 @@ class CardTests(BaseCase):
         t1.refresh_from_db()
         self.assertEqual(t1.status, "open")
 
+    def test_not_on_a_cash_advance(self):
+        from .models import ExpenseTransactionType
+
+        advance = ExpenseReport.objects.create(
+            employee=self.employee, purpose="Trip", transaction_type=ExpenseTransactionType.objects.get(kind="cash_advance"))
+        with self.assertRaises(ValidationError):
+            cards.add_to_report(self.emp_user, [self.charge()], self.meals, report=advance)
+
     def test_only_the_card_holder(self):
         with self.assertRaises(ValidationError):
             cards.add_to_report(self.other_user, [self.charge()], self.meals)

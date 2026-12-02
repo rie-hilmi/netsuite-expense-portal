@@ -1,8 +1,13 @@
-from django.conf import settings
 
 
 def portal(request):
+    from tenants.features import all_flags
+
+    from .local_formats import separators
+
     ctx = {
+        "number_separators": separators(),
+        "features": all_flags(getattr(request, "tenant", None)),
         "netsuite_mode": request.tenant.netsuite.auth_mode if getattr(request, "tenant", None) else "",
         "tenant": getattr(request, "tenant", None),
         "role_choice": getattr(request, "role_choice", None),

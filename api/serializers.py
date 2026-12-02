@@ -1,6 +1,5 @@
 from decimal import Decimal
 
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.urls import reverse
@@ -8,6 +7,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from expenses import services
+from tenants.features import enabled
 from expenses.models import (
     AllowanceRate,
     ApprovalDelegation, Currency, ExpenseTransactionType, Employee, ExpenseCategory, ExpenseLine, ExpenseReport, IntegrationLog, SyncLog,
@@ -73,12 +73,19 @@ class MeSerializer(serializers.ModelSerializer):
     role = serializers.SerializerMethodField(help_text="The role this call ran in.")
     roles = serializers.SerializerMethodField(
         help_text="Every account and role this login may use. Send a `key` as the X-Role header to switch.")
+    features = serializers.SerializerMethodField(
+        help_text="Optional features of the account (Setup → Enable features), e.g. {\"cash_advance\": true}. "
+                  "Hide what is off: its endpoints answer 404.")
 
     class Meta:
         model = get_user_model()
         fields = ["id", "email", "first_name", "last_name", "account", "role", "roles", "employees", "can_enter_for",
-                  "is_finance",
-                  "has_team", "approval_count"]
+                  "is_finance", "has_team", "approval_count", "features"]
+
+    def get_features(self, user) -> dict[str, bool]:
+        from tenants.features import all_flags
+
+        return all_flags(getattr(self._request(), "tenant", None))
 
     def _request(self):
         request = self.context.get("request")
@@ -213,6 +220,9 @@ class ExpenseLineSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         rate = attrs.get("allowance_rate", getattr(self.instance, "allowance_rate", None) if self.partial else None)
+        if attrs.get("allowance_rate") and not enabled("mileage_per_diem"):
+            raise serializers.ValidationError({"allowance_rate": "Mileage and per diem are turned off for this "
+                                                                 "account."})
         if rate:
             quantity = attrs.get("quantity", getattr(self.instance, "quantity", None))
             if not quantity:
@@ -295,7 +305,8 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
     advance_total = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
     amount_due = serializers.DecimalField(
         max_digits=16, decimal_places=2, read_only=True,
-        help_text="Settlement: actual - advance. Positive = paid to the employee; negative = to be returned.")
+        help_text="What is reimbursed to the employee. Settlement: actual - advance (negative = to be returned); "
+                  "other reports: the total minus lines paid with a corporate card.")
     amount_to_return = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
     return_proof = serializers.SerializerMethodField()
     status_display = serializers.CharField(source="get_status_display", read_only=True)
@@ -419,6 +430,11 @@ class ExpenseReportSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError({"lines": {n: {"amount": ["Must be greater than zero."]}}})
             if "transaction_type" in attrs and attrs["transaction_type"] is None:
                 attrs["transaction_type"] = ExpenseTransactionType.default()
+            chosen = attrs.get("transaction_type")
+            if chosen is not None and (instance is None or chosen.pk != instance.transaction_type_id) \
+                    and not ExpenseTransactionType.available().filter(pk=chosen.pk).exists():
+                raise serializers.ValidationError(
+                    {"transaction_type": "This transaction type is turned off for this account."})
         if self.instance is None and "employee" not in attrs:
             request = self.context.get("request")
             choices = list(self.fields["employee"].queryset.filter(user=request.user)[:2]) if request else []

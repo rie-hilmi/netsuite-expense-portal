@@ -4,7 +4,6 @@ the web portal uses, so the mobile app and the web behave identically.
 """
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Prefetch
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
@@ -14,7 +13,6 @@ from rest_framework import exceptions, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import ListAPIView, RetrieveAPIView
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
@@ -22,6 +20,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from expenses import services
+from tenants.features import enabled
 from expenses.models import (
     Currency, ExpenseCategory, ExpenseLine, ExpenseReport, ExpenseTransactionType, IntegrationLog, SyncLog,
 )
@@ -40,6 +39,18 @@ def run_service(fn, *args, **kwargs):
         raise exceptions.ValidationError({"detail": exc.messages})
     except DjangoPermissionDenied:
         raise exceptions.PermissionDenied()
+
+
+
+class FeatureGate:
+    """API views of an optional feature: 404 while the account has it turned off (Setup → Enable features)."""
+
+    feature = ""
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)     # authenticates and activates the account first
+        if self.feature and not enabled(self.feature):
+            raise exceptions.NotFound("This feature is turned off for this account.")
 
 
 class CanSync(InAccount):
@@ -167,8 +178,11 @@ class ExchangeRateView(APIView):
 @extend_schema(tags=["reference data"], summary="Expense transaction types (NetSuite custom record)")
 class TransactionTypeList(ListAPIView):
     serializer_class = s.TransactionTypeSerializer
-    queryset = ExpenseTransactionType.objects.filter(is_active=True).order_by("pk")
+    queryset = ExpenseTransactionType.objects.none()
     pagination_class = None
+
+    def get_queryset(self):
+        return ExpenseTransactionType.available().order_by("pk")   # without kinds turned off
 
 
 @extend_schema(tags=["reference data"], summary="Active currencies")
@@ -230,7 +244,7 @@ class ExpenseReportViewSet(IdempotencyMixin, viewsets.ModelViewSet):
                 from django.db.models import Q
 
                 # own reports, and those of people who made the user their expense delegate
-                qs = ExpenseReport.objects.filter(Q(employee__user=user) | Q(employee__expense_delegates=user)).distinct()
+                qs = ExpenseReport.objects.filter(Q(employee__user=user) | services.delegated_to(user)).distinct()
                 if employee := self.request.query_params.get("employee"):
                     qs = qs.filter(employee_id=employee)
             else:
@@ -315,6 +329,8 @@ class ExpenseReportViewSet(IdempotencyMixin, viewsets.ModelViewSet):
                    request=s.ReportCommentSerializer, responses={201: s.ReportCommentSerializer})
     @action(detail=True, methods=["get", "post"])
     def comments(self, request, pk=None):
+        if not enabled("comments"):
+            raise exceptions.NotFound("Comments are turned off for this account.")
         report = self.get_object()
         if request.method == "POST":
             ser = s.ReportCommentSerializer(data=request.data)
@@ -330,6 +346,8 @@ class ExpenseReportViewSet(IdempotencyMixin, viewsets.ModelViewSet):
                    responses=s.MentionPersonSerializer(many=True))
     @action(detail=True, methods=["get"], url_path="comments/people")
     def comment_people(self, request, pk=None):
+        if not enabled("comments"):
+            raise exceptions.NotFound("Comments are turned off for this account.")
         report = self.get_object()
         return Response([{"id": u.pk, "name": services.display_name(u), "email": u.email}
                          for u in services.mentionable(report, request.user)])
@@ -485,8 +503,10 @@ class ExpenseLineViewSet(IdempotencyMixin, viewsets.ModelViewSet):
 
 
 @extend_schema(tags=["delegations"], summary="Out of office: who may approve for you while you are away")
-class DelegationViewSet(IdempotencyMixin, mixins.ListModelMixin, mixins.CreateModelMixin, mixins.DestroyModelMixin,
+class DelegationViewSet(FeatureGate, IdempotencyMixin, mixins.ListModelMixin, mixins.CreateModelMixin,
+                        mixins.DestroyModelMixin,
                         viewsets.GenericViewSet):
+    feature = "approvals"
     serializer_class = s.DelegationSerializer
     pagination_class = None
 
@@ -557,7 +577,8 @@ class RefreshReferenceDataView(APIView):
     list=extend_schema(tags=["saved searches"], summary="Saved searches you may run"),
     retrieve=extend_schema(tags=["saved searches"], summary="One saved search"),
 )
-class SavedSearchViewSet(viewsets.ReadOnlyModelViewSet):
+class SavedSearchViewSet(FeatureGate, viewsets.ReadOnlyModelViewSet):
+    feature = "saved_searches"
     from expenses.models import SavedSearch
 
     queryset = SavedSearch.objects.all()      # for the schema; get_queryset limits it to what you may run
@@ -601,7 +622,8 @@ class SavedSearchViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 @extend_schema(tags=["reference data"], summary="Active mileage and per diem rates")
-class AllowanceRateList(ListAPIView):
+class AllowanceRateList(FeatureGate, ListAPIView):
+    feature = "mileage_per_diem"
     serializer_class = s.AllowanceRateSerializer
     pagination_class = None
 
@@ -612,8 +634,10 @@ class AllowanceRateList(ListAPIView):
 
 
 @extend_schema(tags=["cards"])
-class CardTransactionViewSet(viewsets.GenericViewSet, mixins.ListModelMixin):
+class CardTransactionViewSet(FeatureGate, viewsets.GenericViewSet, mixins.ListModelMixin):
     """Corporate card charges of the user (and of people they enter for) not yet on a report."""
+
+    feature = "corporate_cards"
 
     serializer_class = s.CardTransactionSerializer
 

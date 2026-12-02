@@ -9,6 +9,7 @@ and the API's X-Role header use.
 from dataclasses import dataclass
 
 from django.db import models
+from django.utils.translation import gettext_lazy
 
 ADMIN, EMPLOYEE = "admin", "employee"
 
@@ -48,11 +49,11 @@ def choices_for(user):
             roles_by_membership.setdefault(role.membership_id, []).append(role)
         for m in memberships:
             if m.is_admin:
-                out.append(Choice(m.tenant, ADMIN, "Administrator", m.pk))
+                out.append(Choice(m.tenant, ADMIN, gettext_lazy("Administrator"), m.pk))
             roles = sorted(roles_by_membership.get(m.pk, []), key=lambda r: r.name.lower())
             out += [Choice(m.tenant, str(r.pk), r.name, m.pk) for r in roles]
             if not m.is_admin and not roles:
-                out.append(Choice(m.tenant, EMPLOYEE, "Employee", m.pk))
+                out.append(Choice(m.tenant, EMPLOYEE, gettext_lazy("Employee"), m.pk))
         if user.is_superuser:   # platform operators can open any account as its administrator
             from .models import Tenant
 

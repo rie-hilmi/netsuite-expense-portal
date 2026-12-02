@@ -121,7 +121,9 @@ class MentionAndReplyTests(BaseCase):
         first = services.add_comment(self.report, self.emp_user, "Question")
         page = self.client.get(reverse("expenses:report_detail", args=[self.report.pk]))
         self.assertContains(page, 'id="mention-people"')
-        self.assertContains(page, "Fina Nance")
+        self.assertNotContains(page, "Fina Nance")       # the list loads only when someone types @
+        people = self.client.get(reverse("expenses:comment_people", args=[self.report.pk])).json()
+        self.assertIn("Fina Nance", [p["name"] for p in people])
         self.assertContains(page, f'id="reply-{first.pk}"')
         self.client.post(reverse("expenses:report_comment", args=[self.report.pk]),
                          {"text": f"@{self.name(self.fin)} please look", "mention": [self.fin.pk],

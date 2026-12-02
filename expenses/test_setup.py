@@ -26,9 +26,31 @@ def login(client, user):
 
 class MenuTests(BaseCase):
     def menu_for(self, user):
+        """{group label: [item labels]}; Setup sub-groups are flattened to their pages."""
         login(self.client, user)
         resp = self.client.get(reverse("expenses:report_list"))
-        return {g["label"]: [i["label"] for i in g["items"]] for g in resp.context["menu"]}
+        return {g["label"]: [c["label"] for i in g["items"] for c in (i.get("children") or [i])
+                             if c["label"] != "Setup manager"] for g in resp.context["menu"]}
+
+    def test_dashboard_is_first(self):
+        login(self.client, self.emp_user)
+        menu = self.client.get(reverse("expenses:report_list")).context["menu"]
+        self.assertEqual([i["label"] for i in menu[0]["items"]], ["Dashboard"])
+        self.assertEqual(menu[1]["label"], "Expense")
+
+    def test_setup_is_grouped(self):
+        admin = User.objects.create_superuser("root", "root@example.com", "pw")
+        login(self.client, admin)
+        setup = next(g for g in self.client.get(reverse("expenses:report_list")).context["menu"]
+                     if g["label"] == "Setup")
+        groups = {i["label"]: [c["label"] for c in i["children"]] for i in setup["items"] if i.get("children")}
+        self.assertEqual(setup["items"][0]["label"], "Setup manager")
+        self.assertEqual(groups["Approvals"], ["Approval rules", "Approval groups", "Out-of-office delegations"])
+        self.assertIn("Budgets", groups["Expense policies"])
+        self.assertEqual(groups["Corporate cards"], ["Corporate cards", "Card transactions"])
+        resp = self.client.get(reverse("expenses:setup_manager"))
+        self.assertContains(resp, "Expense policies")
+        self.assertContains(resp, BY_KEY["budgets"].list_url())
 
     def test_employee_sees_expense_group_only(self):
         menu = self.menu_for(self.emp_user)
@@ -336,7 +358,6 @@ class FinanceGroupTests(BaseCase):
 
 class RolePermissionGroupsTests(BaseCase):
     def test_grouped_like_netsuite_and_parts_follow_parent(self):
-        from .setup import RoleForm
         admin = User.objects.create_superuser("root", "root@example.com", "pw")
         self.client.force_login(admin)
         from tenants.testing import switch

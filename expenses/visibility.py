@@ -77,6 +77,9 @@ def sees_all(user) -> bool:
 def _segment_filter(user, restriction, segments):
     from . import models
 
+    from tenants.features import segment_on
+
+    segments = [s for s in segments if segment_on(s)]   # segments turned off (Enable features) are ignored
     if not segments:
         return Q(pk__in=[])          # a segment restriction without segments shows nothing extra
     own = list(models.Employee.objects.filter(user=user, is_active=True)

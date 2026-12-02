@@ -22,7 +22,7 @@ def switch_role(request):
         choice = roles.find(request.user, request.POST.get("choice", ""), choices)
         if choice is not None:
             set_choice(request, choice)
-            return redirect("expenses:report_list")
+            return redirect("expenses:dashboard")
     current = request.role_choice.key if request.role_choice else ""
     return render(request, "tenants/switch_role.html", {"choices": choices, "current": current})
 
@@ -223,3 +223,52 @@ def sso_settings(request):
         return redirect("tenants:sso_settings")
     return render(request, "tenants/sso_settings.html", {"form": form, "redirect_uri": redirect_uri(),
                                                          "config": config})
+
+
+def _in_use():
+    """{feature key: what still uses it}, shown beside features so turning one off is an informed choice."""
+    from expenses.models import CardTransaction, ExpenseReport, RecurringReport
+
+    S = ExpenseReport.Status
+    counts = {
+        "approvals": (ExpenseReport.objects.filter(status=S.PENDING_APPROVAL).count(),
+                      "report(s) pending approval: approvers can still decide them"),
+        "cash_advance": (ExpenseReport.objects.filter(transaction_type__kind="cash_advance", is_settlement=False,
+                                                      settlement=None).exclude(status=S.DRAFT).count(),
+                         "open cash advance(s): they can still be settled"),
+        "petty_cash": (ExpenseReport.objects.filter(transaction_type__kind="petty_cash", status=S.DRAFT).count(),
+                       "petty cash draft(s): they keep their type"),
+        "recurring_reports": (RecurringReport.objects.filter(is_active=True).count(),
+                              "active recurring report(s): they stop creating drafts"),
+        "corporate_cards": (CardTransaction.objects.filter(line=None, excluded=False).count(),
+                            "card transaction(s) not on a report"),
+    }
+    return {key: f"{n} {text}" for key, (n, text) in counts.items() if n}
+
+
+@login_required
+def enable_features(request):
+    """Setup → Enable features (account administrators): optional features, grouped like NetSuite's page."""
+    from expenses.setup import is_account_admin
+
+    from .features import FEATURES, GROUPS, enabled
+
+    tenant = request.tenant
+    if tenant is None or not is_account_admin(request.user):
+        raise PermissionDenied
+    if request.method == "POST":
+        before = {key: enabled(key, tenant) for key in FEATURES}
+        tenant.features = {key: f"feature_{key}" in request.POST for key in FEATURES}
+        tenant._change_reason = "Enable features"
+        tenant.save(update_fields=["features"])
+        changed = [FEATURES[k].label + (" on" if tenant.features[k] else " off")
+                   for k in FEATURES if tenant.features[k] != before[k]]
+        messages.success(request, ("Saved: " + ", ".join(changed) + ".") if changed else "Nothing changed.")
+        return redirect("tenants:enable_features")
+    in_use = _in_use()
+    groups = [{"key": key, "label": label, "help": help_text,
+               "features": [{"feature": f, "on": bool((tenant.features or {}).get(f.key, f.default)),
+                             "requires": FEATURES[f.requires].label if f.requires else "",
+                             "in_use": in_use.get(f.key, "")} for f in items]}
+              for key, label, help_text, items in GROUPS]
+    return render(request, "tenants/enable_features.html", {"groups": groups})

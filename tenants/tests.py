@@ -20,7 +20,7 @@ from netsuite.sync import pull_reference_data, push_expense_report
 from . import jobs, roles
 from .context import NoActiveTenant, _current, no_tenant, tenant_context
 from .models import Membership, NetSuiteConnection, Tenant, TenantRole
-from .testing import TenantTestCase, grant, switch
+from .testing import TenantTestCase, switch
 
 User = get_user_model()
 TOKEN_A, TOKEN_B = "token-for-account-a-0123456789", "token-for-account-b-0123456789"
