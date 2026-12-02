@@ -10,20 +10,22 @@ from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 from django.urls import reverse
+from django.utils import translation
+from django.utils.translation import gettext as _, gettext_noop
 
 logger = logging.getLogger("expenses")
 
 EVENTS = {
     # event: (subject template, audience)
-    "submitted": ("{ref} from {employee} needs your approval", "approvers"),
-    "approved": ("Your expense report {ref} was approved", "employee"),
-    "returned": ("Your expense report {ref} was returned", "employee"),
-    "paid": ("Your expense report {ref} has been paid", "employee"),
-    "payment_reversed": ("Payment for your expense report {ref} was reversed", "employee"),
-    "reminder": ("Reminder: {ref} from {employee} is waiting for your approval", "approvers"),
-    "netsuite_deleted": ("Action needed: the NetSuite transaction for {ref} was deleted", "approver_of_record"),
-    "settlement_reminder": ("Please settle your Cash Advance {ref}", "employee"),
-    "comment": ("New comment on {ref} ({employee})", "participants"),
+    "submitted": (gettext_noop("{ref} from {employee} needs your approval"), "approvers"),
+    "approved": (gettext_noop("Your expense report {ref} was approved"), "employee"),
+    "returned": (gettext_noop("Your expense report {ref} was returned"), "employee"),
+    "paid": (gettext_noop("Your expense report {ref} has been paid"), "employee"),
+    "payment_reversed": (gettext_noop("Payment for your expense report {ref} was reversed"), "employee"),
+    "reminder": (gettext_noop("Reminder: {ref} from {employee} is waiting for your approval"), "approvers"),
+    "netsuite_deleted": (gettext_noop("Action needed: the NetSuite transaction for {ref} was deleted"), "approver_of_record"),
+    "settlement_reminder": (gettext_noop("Please settle your Cash Advance {ref}"), "employee"),
+    "comment": (gettext_noop("New comment on {ref} ({employee})"), "participants"),
 }
 
 
@@ -88,15 +90,22 @@ def send(event: str, report_id: int, extra=None) -> str:
             pk=(extra or {}).get("comment_id")).first()
         if context["comment"] is None:
             return "comment gone"
-    subject = EVENTS[event][0].format(ref=report.reference, employee=report.employee.name)
-    if (extra or {}).get("reminder") and not subject.startswith("Reminder"):
-        subject = f"Reminder: {subject}"
+    def subject():
+        text = _(EVENTS[event][0]).format(ref=report.reference, employee=report.employee.name)
+        if (extra or {}).get("reminder") and event != "reminder":
+            text = _("Reminder: %(subject)s") % {"subject": text}
+        return text
 
-    def deliver(addresses, ctx):
-        message = EmailMultiAlternatives(subject=subject, body=render_to_string(f"emails/{event}.txt", ctx),
-                                         from_email=settings.DEFAULT_FROM_EMAIL, to=addresses)
-        message.attach_alternative(render_to_string("emails/base.html", {**ctx, "subject": subject}), "text/html")
+    def deliver(addresses, ctx, language):
+        with translation.override(language):        # the recipient's language (tenants/i18n.py)
+            title = subject()
+            message = EmailMultiAlternatives(subject=title, body=render_to_string(f"emails/{event}.txt", ctx),
+                                             from_email=settings.DEFAULT_FROM_EMAIL, to=addresses)
+            message.attach_alternative(render_to_string("emails/base.html", {**ctx, "subject": title}),
+                                       "text/html")
         message.send()
+
+    from tenants.i18n import language_for
 
     if EVENTS[event][1] == "approvers":
         # One e-mail per approver: each carries personal Approve / Reject links.
@@ -105,7 +114,14 @@ def send(event: str, report_id: int, extra=None) -> str:
 
         for user in services.approval_recipients(report):
             if user.email:
-                deliver([user.email], {**context, **links(report, user)})
+                deliver([user.email], {**context, **links(report, user)}, language_for(user))
         return f"sent to {len(to)}"
-    deliver(to, context)
+    from django.contrib.auth import get_user_model
+
+    people = {u.email.lower(): u for u in get_user_model().objects.filter(email__in=to)}
+    by_language = {}
+    for address in to:
+        by_language.setdefault(language_for(people.get(address.lower())), []).append(address)
+    for language, addresses in sorted(by_language.items()):
+        deliver(addresses, context, language)
     return f"sent to {len(to)}"

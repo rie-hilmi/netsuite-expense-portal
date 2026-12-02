@@ -66,14 +66,14 @@
   </dl>
   {% if new_token %}
   <div class="alert alert-warning"><div class="w-full"><strong>Copy this key now</strong> and put it in NetSuite's API Secret. It is not shown again.
-    <input class="input mt-2 font-mono text-xs" readonly value="{{ new_token }}" onclick="this.select()"></div></div>
+    <input class="input mt-2 font-mono text-xs" readonly value="{{ new_token }}" data-select-all></div></div>
   {% endif %}
-  {% if can_change %}<form method="post" onsubmit="return confirm('Create a new key? The current key stops working immediately.')">{% csrf_token %}
+  {% if can_change %}<form method="post" data-confirm="Create a new key? The current key stops working immediately.">{% csrf_token %}
     <button name="action" value="new_key" class="btn btn-secondary"><i class="bi bi-key"></i> {% if connection.inbound_token_hash %}Replace key{% else %}Create key{% endif %}</button></form>{% endif %}
 </div>
 {% endblock %}
 {% block scripts %}
-<script>
+<script nonce="{{ csp_nonce }}">
   (() => {
     const mode = document.getElementById('id_auth_mode');
     const sync = () => document.querySelectorAll('[data-mode]').forEach((el) => el.classList.toggle('hidden', el.dataset.mode !== mode.value));

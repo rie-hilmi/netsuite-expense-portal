@@ -2,6 +2,7 @@ from django import forms
 from django.db.models import Q
 from django.conf import settings
 from django.forms import inlineformset_factory
+from django.utils.translation import gettext_lazy as _
 
 from . import custom_fields as cf
 from .models import (
@@ -55,7 +56,7 @@ class ExpenseReportForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
         fields = ["employee", "transaction_type", "tran_date", "purpose"]
         widgets = {
             "tran_date": forms.DateInput(attrs={"type": "date"}),
-            "purpose": forms.TextInput(attrs={"placeholder": "e.g. Customer visit Jakarta, 3–5 Nov"}),
+            "purpose": forms.TextInput(attrs={"placeholder": _("e.g. Customer visit Jakarta, 3–5 Nov")}),
         }
 
     def __init__(self, *args, employees=None, **kwargs):
@@ -112,7 +113,7 @@ class ExpenseLineForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
         widgets = {
             "expense_date": forms.DateInput(attrs={"type": "date"}),
             "amount": forms.NumberInput(attrs={"step": "0.01", "min": "0.01"}),
-            "quantity": forms.NumberInput(attrs={"step": "0.01", "min": "0.01", "placeholder": "km / days"}),
+            "quantity": forms.NumberInput(attrs={"step": "0.01", "min": "0.01", "placeholder": _("km / days")}),
             "exchange_rate": forms.NumberInput(attrs={"step": "any", "min": "0"}),
             "receipt": forms.ClearableFileInput(attrs={"accept": "image/*,.pdf,.heic,.heif"}),
         }
@@ -143,7 +144,7 @@ class ExpenseLineForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
         rate, quantity = data.get("allowance_rate"), data.get("quantity")
         if rate:
             if not quantity or quantity <= 0:
-                self.add_error("quantity", f"Enter the {'kilometres' if rate.kind == 'mileage' else 'days'}.")
+                self.add_error("quantity", _("Enter the kilometres.") if rate.kind == "mileage" else _("Enter the days."))
             else:
                 data["category"], data["currency"] = rate.category, rate.currency
                 data["amount"] = rate.amount_for(quantity)
@@ -151,7 +152,7 @@ class ExpenseLineForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
             data["quantity"] = None
             for name in ("category", "currency", "amount"):
                 if data.get(name) in (None, "") and name not in self.errors:
-                    self.add_error(name, "This field is required.")
+                    self.add_error(name, _("This field is required."))
         cf.check_required(self, self.custom, self.transaction_type_id)
         return data
 
@@ -162,7 +163,7 @@ class ExpenseLineForm(CustomFieldsMixin, StyledFieldsMixin, forms.ModelForm):
     def clean_amount(self):
         amount = self.cleaned_data.get("amount")
         if amount is not None and amount <= 0:
-            raise forms.ValidationError("Enter an amount greater than zero.")
+            raise forms.ValidationError(_("Enter an amount greater than zero."))
         return amount
 
     def clean_receipt(self):
@@ -190,7 +191,7 @@ class SettlementForm(StyledFieldsMixin, forms.ModelForm):
             "return_payment_date": forms.DateInput(attrs={"type": "date"}),
             "return_proof": forms.ClearableFileInput(attrs={"accept": "image/*,.pdf,.heic,.heif"}),
         }
-        labels = {"return_payment_date": "Payment date of the return", "return_proof": "Transfer proof"}
+        labels = {"return_payment_date": _("Payment date of the return"), "return_proof": _("Transfer proof")}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -207,7 +208,7 @@ class SettlementLineForm(StyledFieldsMixin, forms.ModelForm):
         model = ExpenseLine
         fields = ["amount", "receipt"]
         widgets = {"amount": forms.NumberInput(attrs={"step": "0.01", "min": "0"})}
-        labels = {"amount": "Actual amount"}
+        labels = {"amount": _("Actual amount")}
 
     def __init__(self, *args, **kwargs):
         kwargs.pop("default_currency", None)
@@ -217,7 +218,7 @@ class SettlementLineForm(StyledFieldsMixin, forms.ModelForm):
     def clean_amount(self):
         amount = self.cleaned_data.get("amount")
         if amount is not None and amount < 0:
-            raise forms.ValidationError("The actual amount cannot be negative.")
+            raise forms.ValidationError(_("The actual amount cannot be negative."))
         return amount
 
     def clean_receipt(self):
@@ -251,7 +252,7 @@ ExpenseLineFormSet = inlineformset_factory(
 
 
 class RejectForm(forms.Form):
-    reason = forms.CharField(widget=forms.Textarea(attrs={"rows": 2, "class": "input", "placeholder": "Reason for rejection"}))
+    reason = forms.CharField(widget=forms.Textarea(attrs={"rows": 2, "class": "input", "placeholder": _("Reason for rejection")}))
 
 
 class DelegationForm(StyledFieldsMixin, forms.ModelForm):
@@ -261,9 +262,10 @@ class DelegationForm(StyledFieldsMixin, forms.ModelForm):
         widgets = {
             "start_date": forms.DateInput(attrs={"type": "date"}),
             "end_date": forms.DateInput(attrs={"type": "date"}),
-            "reason": forms.TextInput(attrs={"placeholder": "e.g. Annual leave"}),
+            "reason": forms.TextInput(attrs={"placeholder": _("e.g. Annual leave")}),
         }
-        labels = {"delegate": "Who approves for you"}
+        labels = {"delegate": _("Who approves for you"), "start_date": _("Start date"), "end_date": _("End date"),
+                  "reason": _("Reason")}
 
     def __init__(self, *args, delegator, **kwargs):
         super().__init__(*args, **kwargs)
@@ -289,9 +291,9 @@ class DelegationForm(StyledFieldsMixin, forms.ModelForm):
         data = super().clean()
         start, end = data.get("start_date"), data.get("end_date")
         if start and end and end < start:
-            self.add_error("end_date", "The end date must be on or after the start date.")
+            self.add_error("end_date", _("The end date must be on or after the start date."))
         if end and end < timezone.localdate():
-            self.add_error("end_date", "The end date is in the past.")
+            self.add_error("end_date", _("The end date is in the past."))
         return data
 
     def save(self, commit=True):
@@ -302,19 +304,19 @@ class DelegationForm(StyledFieldsMixin, forms.ModelForm):
 class ReportSearchForm(forms.Form):
     """Search on the report lists: transaction number and/or a transaction date range."""
 
-    number = forms.CharField(required=False, max_length=50, label="Transaction number",
-                             widget=forms.TextInput(attrs={"placeholder": "Document number",
+    number = forms.CharField(required=False, max_length=50, label=_("Transaction number"),
+                             widget=forms.TextInput(attrs={"placeholder": _("Document number"),
                                                            "class": "input pl-9", "type": "search"}))
-    date_from = forms.DateField(required=False, label="Date from",
+    date_from = forms.DateField(required=False, label=_("Date from"),
                                 widget=forms.DateInput(attrs={"type": "date", "class": "input"}))
-    date_to = forms.DateField(required=False, label="Date to",
+    date_to = forms.DateField(required=False, label=_("Date to"),
                               widget=forms.DateInput(attrs={"type": "date", "class": "input"}))
 
     def clean(self):
         data = super().clean()
         start, end = data.get("date_from"), data.get("date_to")
         if start and end and end < start:
-            self.add_error("date_to", "“Date to” must be on or after “Date from”.")
+            self.add_error("date_to", _("“Date to” must be on or after “Date from”."))
         return data
 
     @property

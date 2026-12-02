@@ -1,18 +1,20 @@
-{% extends "base.html" %}
-{% block title %}Sign in · ClaimBucket{% endblock %}
+{% extends "base.html" %}{% load i18n %}
+{% block title %}{% translate "Sign in" %} · ClaimBucket{% endblock %}
 {% block content %}
 <div class="mx-auto mt-8 max-w-sm">
   <div class="card card-body sm:p-6">
-    <h1 class="mb-2 text-xl font-semibold">Sign in</h1>
-    <p class="mb-4 text-sm text-slate-500">Enter your expenses without a NetSuite licence. Approved reports are posted to NetSuite automatically.</p>
-    {% if form.errors %}<div class="alert alert-error">Invalid username or password.</div>{% endif %}
+    <h1 class="mb-2 text-xl font-semibold">{% translate "Sign in" %}</h1>
+    <p class="mb-4 text-sm text-slate-500">{% translate "Enter your expenses without a NetSuite licence. Approved reports are posted to NetSuite automatically." %}</p>
+    {% if form.non_field_errors %}{% for e in form.non_field_errors %}<div class="alert alert-error">{% if locked %}{{ e }}{% else %}{% translate "Invalid e-mail or password." %}{% endif %}</div>{% endfor %}{% elif form.errors %}<div class="alert alert-error">{% translate "Invalid e-mail or password." %}</div>{% endif %}
     <form method="post" class="space-y-4">{% csrf_token %}
-      <div><label class="label" for="username">E-mail</label><input id="username" name="username" class="input" autocomplete="username" inputmode="email" autofocus required></div>
-      <div><label class="label" for="password">Password</label><input id="password" name="password" type="password" class="input" required></div>
+      <div><label class="label" for="username">{% translate "E-mail" %}</label><input id="username" name="username" class="input" autocomplete="username" inputmode="email" autofocus required></div>
+      <div><label class="label" for="password">{% translate "Password" %}</label><input id="password" name="password" type="password" class="input" required></div>
       <input type="hidden" name="next" value="{{ next }}">
-      <button class="btn btn-primary w-full">Sign in</button>
+      <button class="btn btn-primary w-full">{% translate "Sign in" %}</button>
     </form>
-    <a href="{% url 'forgot_password' %}" class="btn btn-link mt-2 w-full">Forgot your password?</a>
+    <a href="{% url 'sso_start' %}{% if next %}?next={{ next|urlencode }}{% endif %}" class="btn btn-secondary mt-3 w-full"><i class="bi bi-building-lock"></i> {% translate "Sign in with single sign-on" %}</a>
+    <a href="{% url 'forgot_password' %}" class="btn btn-link mt-2 w-full">{% translate "Forgot your password?" %}</a>
+    {% include "registration/_language.html" %}
   </div>
 </div>
 {% endblock %}

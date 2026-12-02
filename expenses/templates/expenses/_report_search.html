@@ -1,5 +1,5 @@
-{# Search by transaction number and date range; keeps the other filters (status, employee). #}
-<form method="get" class="mb-3 flex flex-wrap items-end gap-2" role="search" aria-label="Search reports">
+{% load i18n %}{# Search by transaction number and date range; keeps the other filters (status, employee). #}
+<form method="get" class="mb-3 flex flex-wrap items-end gap-2" role="search" aria-label="{% translate 'Search reports' %}">
   {% for k, v in request.GET.items %}{% if k not in "number date_from date_to page" %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endif %}{% endfor %}
   <div class="w-full sm:w-64">
     <label class="label text-xs" for="{{ search.number.id_for_label }}">{{ search.number.label }}</label>
@@ -8,7 +8,7 @@
   </div>
   <div><label class="label text-xs" for="{{ search.date_from.id_for_label }}">{{ search.date_from.label }}</label>{{ search.date_from }}</div>
   <div><label class="label text-xs" for="{{ search.date_to.id_for_label }}">{{ search.date_to.label }}</label>{{ search.date_to }}</div>
-  <button class="btn btn-secondary">Search</button>
-  {% if search.active %}<a href="?{% for k, v in request.GET.items %}{% if k not in 'number date_from date_to page' %}{{ k }}={{ v|urlencode }}&amp;{% endif %}{% endfor %}" class="btn btn-link">Clear search</a>{% endif %}
+  <button class="btn btn-secondary">{% translate "Search" %}</button>
+  {% if search.active %}<a href="?{% for k, v in request.GET.items %}{% if k not in 'number date_from date_to page' %}{{ k }}={{ v|urlencode }}&amp;{% endif %}{% endfor %}" class="btn btn-link">{% translate "Clear search" %}</a>{% endif %}
   {% for field in search %}{% if field.errors %}<div class="field-error w-full">{{ field.errors|striptags }}</div>{% endif %}{% endfor %}
 </form>

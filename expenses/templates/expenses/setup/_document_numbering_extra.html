@@ -21,7 +21,7 @@
   </div>
 </div>
 {{ numbering_sample|json_script:"numbering-sample" }}
-<script>
+<script nonce="{{ csp_nonce }}">
 (function () {
   const VALID = ["subsidiary", "department", "class", "location", "yyyy", "yy", "mm", "dd"];
   const LIST = VALID.map(p => "{" + p + "}").join(", ");

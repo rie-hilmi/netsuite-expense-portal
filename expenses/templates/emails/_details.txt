@@ -1,7 +1,7 @@
-{% load humanize %}
-Purpose:    {{ report.purpose }}
-Date:       {{ report.tran_date }}
-Subsidiary: {{ report.subsidiary|default:"-" }}
-Total:      {{ report.total|intcomma }} {{ report.currency|default:"" }} ({{ lines|length }} line{{ lines|length|pluralize }})
+{% load humanize i18n %}
+{% translate "Purpose" %}: {{ report.purpose }}
+{% translate "Date" %}: {{ report.tran_date }}
+{% translate "Subsidiary" %}: {{ report.subsidiary|default:"-" }}
+{% translate "Total" %}: {{ report.total|intcomma }} {{ report.currency|default:"" }} ({% blocktranslate count n=lines|length %}{{ n }} line{% plural %}{{ n }} lines{% endblocktranslate %})
 
-Open the report: {{ url }}
+{% translate "Open the report" %}: {{ url }}

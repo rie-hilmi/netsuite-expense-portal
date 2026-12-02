@@ -1,2 +1,2 @@
-{% autoescape off %}Your expense report {{ report.reference }} has been paid{% if report.paid_date %} on {{ report.paid_date|date:"DATE_FORMAT" }}{% endif %}{% if report.payment_reference %} (payment {{ report.payment_reference }}){% endif %}.
+{% load i18n %}{% autoescape off %}{% blocktranslate with ref=report.reference %}Your expense report {{ ref }} has been paid.{% endblocktranslate %}{% if report.paid_date %} {% translate "Payment date" %}: {{ report.paid_date|date:"DATE_FORMAT" }}.{% endif %}{% if report.payment_reference %} {% translate "Payment" %}: {{ report.payment_reference }}.{% endif %}
 {% include "emails/_details.txt" %}{% endautoescape %}

@@ -1,0 +1,9 @@
+{% load i18n %}{% get_current_language as current %}{% get_available_languages as languages %}
+<form method="post" action="{% url 'set_language' %}" class="mt-4 flex items-center justify-center gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500">{% csrf_token %}
+  <i class="bi bi-translate"></i>
+  <label for="language-pick" class="sr-only">{% translate "Language" %}</label>
+  <select id="language-pick" name="language" class="select w-auto py-1 text-xs" data-autosubmit>
+    {% for code, name in languages %}<option value="{{ code }}"{% if code == current %} selected{% endif %}>{{ name }}</option>{% endfor %}
+  </select>
+  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+</form>

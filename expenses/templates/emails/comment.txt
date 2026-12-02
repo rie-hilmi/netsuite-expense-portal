@@ -1,6 +1,6 @@
-{% load portal_extras %}{% autoescape off %}{{ comment.author|person }} commented on expense report {{ report.reference }} from {{ report.employee.name }}:
+{% load portal_extras i18n %}{% autoescape off %}{% blocktranslate with who=comment.author|person ref=report.reference name=report.employee.name %}{{ who }} commented on expense report {{ ref }} from {{ name }}:{% endblocktranslate %}
 
 {{ comment.text }}
 
-Reply in the portal: {{ url }}#comments
+{% translate "Reply in the portal" %}: {{ url }}#comments
 {% include "emails/_details.txt" %}{% endautoescape %}

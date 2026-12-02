@@ -1,19 +1,20 @@
 {% extends "base.html" %}
+{% load i18n %}
 {% load humanize portal_extras %}
-{% block title %}{% if report %}{{ report.reference }} · {% endif %}Approval · ClaimBucket{% endblock %}
+{% block title %}{% if report %}{{ report.reference }} · {% endif %}{% translate "Approval · ClaimBucket" %}{% endblock %}
 {% block content %}
 <div class="mx-auto mt-6 max-w-2xl">
   {% if error %}
   <div class="card card-body sm:p-6">
-    <h1 class="mb-2 text-xl font-semibold"><i class="bi bi-link-45deg text-slate-400"></i> This link can't be used</h1>
+    <h1 class="mb-2 text-xl font-semibold"><i class="bi bi-link-45deg text-slate-400"></i> {% translate "This link can't be used" %}</h1>
     <p class="text-slate-600">{{ error }}</p>
-    <a href="{% if report %}{% url 'expenses:report_detail' report.pk %}{% else %}{% url 'expenses:approval_list' %}{% endif %}" class="btn btn-secondary mt-4">Open the portal</a>
+    <a href="{% if report %}{% url 'expenses:report_detail' report.pk %}{% else %}{% url 'expenses:approval_list' %}{% endif %}" class="btn btn-secondary mt-4">{% translate "Open the portal" %}</a>
   </div>
   {% else %}
   <div class="card">
     <div class="card-header flex flex-wrap items-center gap-2">
       {% if tenant.logo %}<img src="{{ tenant.logo }}" alt="" class="h-5">{% endif %}<span class="font-semibold">{{ tenant.name }}</span>
-      <span class="ml-auto text-xs text-slate-500">Signed in by this e-mail link as {{ approver.get_full_name|default:approver.email }}</span>
+      <span class="ml-auto text-xs text-slate-500">{% translate "Signed in by this e-mail link as" %} {{ approver.get_full_name|default:approver.email }}</span>
     </div>
     <div class="card-body space-y-4">
       <div>
@@ -23,37 +24,37 @@
       </div>
       <div class="overflow-x-auto rounded-md border border-slate-200">
         <table class="table">
-          <thead><tr><th>Date</th><th>Category</th><th>Memo</th><th class="text-right">Amount</th></tr></thead>
+          <thead><tr><th>{% translate "Date" %}</th><th>{% translate "Category" %}</th><th>{% translate "Memo" %}</th><th class="text-right">{% translate "Amount" %}</th></tr></thead>
           <tbody>
           {% for line in lines %}<tr><td class="whitespace-nowrap">{{ line.expense_date|date:"d M" }}</td><td>{{ line.category }}</td><td class="text-slate-500">{{ line.memo|truncatechars:40 }}</td><td class="text-right whitespace-nowrap tabular-nums">{{ line.amount|intcomma }} {{ line.currency }}</td></tr>{% endfor %}
           </tbody>
-          <tfoot><tr class="font-semibold"><td colspan="3" class="border-t border-slate-200 px-4 py-3 text-sm">Total</td><td class="border-t border-slate-200 px-4 py-3 text-right text-sm tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</td></tr></tfoot>
+          <tfoot><tr class="font-semibold"><td colspan="3" class="border-t border-slate-200 px-4 py-3 text-sm">{% translate "Total" %}</td><td class="border-t border-slate-200 px-4 py-3 text-right text-sm tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</td></tr></tfoot>
         </table>
       </div>
-      {% if policy.warnings %}<div class="alert alert-warning"><div><strong>Policy warnings</strong><ul class="mt-1 list-disc pl-5">{% for w in policy.warnings %}<li>{{ w }}</li>{% endfor %}</ul></div></div>{% endif %}
+      {% if policy.warnings %}<div class="alert alert-warning"><div><strong>{% translate "Policy warnings" %}</strong><ul class="mt-1 list-disc pl-5">{% for w in policy.warnings %}<li>{{ w }}</li>{% endfor %}</ul></div></div>{% endif %}
 
       {% if done %}
       <div class="alert alert-success"><div>
-        {% if report.status == "draft" %}Returned to {{ report.employee.name }} with your reason.
-        {% elif report.status == "pending_approval" %}Approved. It now waits for {{ pending_with|join:", " }}.
-        {% else %}Approved. {{ report.reference }} is fully approved.{% endif %}
+        {% if report.status == "draft" %}{% translate "Returned to" %} {{ report.employee.name }} {% translate "with your reason." %}
+        {% elif report.status == "pending_approval" %}{% translate "Approved. It now waits for" %} {{ pending_with|join:", " }}.
+        {% else %}{% translate "Approved." %} {{ report.reference }} {% translate "is fully approved." %}{% endif %}
       </div></div>
-      <a href="{% url 'expenses:report_detail' report.pk %}" class="btn btn-secondary">Open in the portal</a>
+      <a href="{% url 'expenses:report_detail' report.pk %}" class="btn btn-secondary">{% translate "Open in the portal" %}</a>
       {% else %}
       <form method="post" class="space-y-3">{% csrf_token %}
         {% if form_error %}<div class="alert alert-error"><div>{{ form_error }}</div></div>{% endif %}
         {% if action == "reject" %}
-          <label class="label" for="reason">Reason for returning it</label>
+          <label class="label" for="reason">{% translate "Reason for returning it" %}</label>
           <textarea id="reason" name="reason" rows="3" class="input" required placeholder="What should {{ report.employee.name }} change?"></textarea>
           <div class="flex flex-wrap gap-2">
-            <button class="btn btn-danger"><i class="bi bi-arrow-return-left"></i> Reject and return</button>
-            <a href="{% url 'expenses:email_action' 'approve' token %}" class="btn btn-link">Approve instead</a>
+            <button class="btn btn-danger"><i class="bi bi-arrow-return-left"></i> {% translate "Reject and return" %}</button>
+            <a href="{% url 'expenses:email_action' 'approve' token %}" class="btn btn-link">{% translate "Approve instead" %}</a>
           </div>
         {% else %}
           <div class="flex flex-wrap gap-2">
-            <button class="btn btn-primary"><i class="bi bi-check-lg"></i> Approve {{ report.reference }}</button>
-            <a href="{% url 'expenses:email_action' 'reject' token %}" class="btn btn-secondary">Reject…</a>
-            <a href="{% url 'expenses:report_detail' report.pk %}" class="btn btn-link">Open in the portal</a>
+            <button class="btn btn-primary"><i class="bi bi-check-lg"></i> {% translate "Approve" %} {{ report.reference }}</button>
+            <a href="{% url 'expenses:email_action' 'reject' token %}" class="btn btn-secondary">{% translate "Reject…" %}</a>
+            <a href="{% url 'expenses:report_detail' report.pk %}" class="btn btn-link">{% translate "Open in the portal" %}</a>
           </div>
         {% endif %}
       </form>

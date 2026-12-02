@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block title %}No access · ClaimBucket{% endblock %}
+{% load i18n %}
+{% block title %}{% translate "No access · ClaimBucket" %}{% endblock %}
 {% block content %}
 <div class="mx-auto mt-8 max-w-lg card card-body">
-  <h1 class="page-title mb-2">No account access</h1>
-  <p class="text-sm text-slate-600">Your login ({{ user.email|default:user.username }}) is not a member of any active account. Ask your account's administrator to give you access.</p>
-  <form method="post" action="{% url 'logout' %}" class="mt-4">{% csrf_token %}<button class="btn btn-secondary">Log out</button></form>
+  <h1 class="page-title mb-2">{% translate "No account access" %}</h1>
+  <p class="text-sm text-slate-600">{% translate "Your login" %} ({{ user.email|default:user.username }}{% translate ") is not a member of any active account. Ask your account's administrator to give you access." %}</p>
+  <form method="post" action="{% url 'logout' %}" class="mt-4">{% csrf_token %}<button class="btn btn-secondary">{% translate "Log out" %}</button></form>
 </div>
 {% endblock %}

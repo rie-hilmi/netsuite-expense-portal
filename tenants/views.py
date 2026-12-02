@@ -1,4 +1,5 @@
 from django import forms
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
@@ -32,6 +33,9 @@ def no_access(request):
 
 
 class AccountSettingsForm(forms.ModelForm):
+    def clean_language(self):
+        return self.cleaned_data.get("language") or self.instance.language or settings.LANGUAGE_CODE
+
     logo_upload = forms.ImageField(label="Logo", required=False,
                                    help_text="PNG, JPG or WebP. Shown next to the application logo; "
                                              "resized to at most 256 × 256 px.")
@@ -39,7 +43,7 @@ class AccountSettingsForm(forms.ModelForm):
 
     class Meta:
         model = Tenant
-        fields = ["name", "time_zone", "require_two_factor", "min_password_length", "password_complexity",
+        fields = ["name", "time_zone", "language", "require_two_factor", "min_password_length", "password_complexity",
                   "session_timeout_minutes"]
         help_texts = {
             "min_password_length": "For everyone in this account (at least 8). People in several accounts get "
@@ -54,6 +58,9 @@ class AccountSettingsForm(forms.ModelForm):
         self.fields["time_zone"] = forms.ChoiceField(
             choices=[("", "Server default")] + TIME_ZONES, required=False, label="Time zone",
             help_text=Tenant._meta.get_field("time_zone").help_text)
+        self.fields["language"] = forms.ChoiceField(choices=settings.LANGUAGES, label="Default language",
+                                                    required=False,     # not sent: keep the current value
+                                                    help_text=Tenant._meta.get_field("language").help_text)
         self.fields["min_password_length"].required = False      # not sent: keep the current value
         for name, field in self.fields.items():
             if isinstance(field.widget, forms.CheckboxInput):
@@ -107,8 +114,112 @@ def account_settings(request):
     plan_info = {"plan": tenant.plan, "trial_ends_on": tenant.trial_ends_on, "usage": usage,
                  "members": Membership.objects.filter(is_active=True).count(),
                  "trial_days": (tenant.trial_ends_on - timezone.localdate()).days if tenant.trial_ends_on else None}
+    from .mail import bounced_in_account
+
+    bounced = bounced_in_account()
+    from .models import AccountExport
+
+    if request.method == "POST" and request.POST.get("action") == "export":
+        from .lifecycle import request_export
+
+        if AccountExport.objects.filter(status=AccountExport.Status.PENDING).exists():
+            messages.info(request, "An export is already being prepared.")
+        else:
+            request_export(tenant, request.user)
+            messages.success(request, "The export is being prepared. Refresh this page in a few minutes to "
+                                      "download it.")
+        return redirect("tenants:account_settings")
+    if request.method == "POST" and request.POST.get("action") == "clear_email":
+        email = (request.POST.get("email") or "").lower()
+        match = [b for b in bounced if b.email == email]     # only this account's people
+        if match:
+            match[0].delete()
+            messages.success(request, f"{email} will receive e-mails again. If it bounces again it is "
+                                      "suppressed again.")
+        return redirect("tenants:account_settings")
     if request.method == "POST" and form.is_valid():
         form.save()
         messages.success(request, "Account settings saved.")
         return redirect("tenants:account_settings")
-    return render(request, "tenants/account_settings.html", {"form": form, **plan_info})
+    return render(request, "tenants/account_settings.html", {"form": form, "bounced": bounced,
+                                                            "exports": AccountExport.objects.select_related("requested_by")[:5],
+                                                            "export_days": settings.EXPORT_KEEP_DAYS, **plan_info})
+
+
+@login_required
+def export_download(request, pk):
+    """Download an account data export (account administrators, until it expires)."""
+    from django.http import FileResponse, Http404
+
+    from expenses.setup import is_account_admin
+
+    from .models import AccountExport
+
+    if request.tenant is None or not is_account_admin(request.user):
+        raise PermissionDenied
+    export = AccountExport.objects.filter(pk=pk, status=AccountExport.Status.READY).first()
+    if export is None or not export.file or (export.expires_at and export.expires_at < timezone.now()):
+        raise Http404
+    return FileResponse(export.file.open("rb"), as_attachment=True, filename=export.file.name.rsplit("/", 1)[-1])
+
+
+class SsoForm(forms.ModelForm):
+    client_secret = forms.CharField(label="Client secret", required=False, widget=forms.PasswordInput(render_value=False),
+                                    help_text="Leave empty to keep the saved secret.")
+
+    class Meta:
+        from .models import SsoConfig
+
+        model = SsoConfig
+        fields = ["enabled", "provider", "issuer", "client_id", "client_secret", "email_domains", "enforce",
+                  "create_logins"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            if isinstance(field.widget, forms.CheckboxInput):
+                field.widget.attrs["class"] = "size-4 rounded border-slate-300"
+            elif isinstance(field.widget, forms.Select):
+                field.widget.attrs["class"] = "select"
+            else:
+                field.widget.attrs["class"] = "input"
+        self.saved_secret = self.instance.client_secret if self.instance.pk else ""
+
+    def clean_client_secret(self):
+        return self.cleaned_data.get("client_secret") or self.saved_secret
+
+    def clean(self):
+        data = super().clean()
+        if data.get("enabled"):
+            from .sso import SsoError, discovery
+
+            if data.get("provider") == "google" and not (data.get("email_domains") or "").strip():
+                self.add_error("email_domains", "Google: enter your company's domain, so only its addresses "
+                                                "are accepted.")
+            if data.get("issuer"):
+                try:
+                    discovery(data["issuer"])
+                except SsoError as exc:
+                    self.add_error("issuer", str(exc))
+        return data
+
+
+@login_required
+def sso_settings(request):
+    """Setup → Account settings → Single sign-on (account administrators)."""
+    from expenses.setup import is_account_admin
+
+    from .models import SsoConfig
+    from .sso import redirect_uri
+
+    if request.tenant is None or not is_account_admin(request.user):
+        raise PermissionDenied
+    config = SsoConfig.objects.first()
+    form = SsoForm(request.POST or None, instance=config)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Single sign-on saved." + (" People can now use 'Sign in with single sign-on'."
+                                                            if form.instance.enabled else ""))
+        return redirect("tenants:sso_settings")
+    return render(request, "tenants/sso_settings.html", {"form": form, "redirect_uri": redirect_uri(),
+                                                         "config": config})

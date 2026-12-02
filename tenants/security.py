@@ -18,6 +18,7 @@ import time
 
 from django.core.exceptions import ValidationError
 from django.utils import timezone
+from django.utils.translation import gettext
 
 STEP = 30          # seconds per code
 DIGITS = 6
@@ -147,13 +148,14 @@ def check_password(password: str, user=None, tenants=None):
     length, complexity = password_rules(user, tenants)
     errors = []
     if len(password or "") < length:
-        errors.append(f"The password must have at least {length} characters.")
+        errors.append(gettext("The password must have at least %(n)d characters.") % {"n": length})
     if complexity and not (re.search(r"[a-z]", password or "") and re.search(r"[A-Z]", password or "")
                            and re.search(r"\d", password or "")):
-        errors.append("The password must contain an upper-case letter, a lower-case letter and a digit.")
+        errors.append(gettext("The password must contain an upper-case letter, a lower-case letter and a digit."))
     try:
         validate_password(password, user)
     except ValidationError as exc:
-        errors += [m for m in exc.messages if "at least" not in m or not errors]
+        errors += [m for e in exc.error_list for m in e.messages
+                   if e.code != "password_too_short" or not errors]      # our own length rule already says it
     if errors:
         raise ValidationError(list(dict.fromkeys(errors)))

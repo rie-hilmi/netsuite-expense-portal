@@ -1,19 +1,20 @@
 {% extends "base.html" %}
+{% load i18n %}
 {% block content %}
 {% include "expenses/_record_header.html" %}
-{% if report.is_returned %}<div class="alert alert-warning"><div><strong>Returned by approver:</strong> {{ report.rejection_reason }}</div></div>{% endif %}
+{% if report.is_returned %}<div class="alert alert-warning"><div><strong>{% translate "Returned by approver:" %}</strong> {{ report.rejection_reason }}</div></div>{% endif %}
 <form method="post" enctype="multipart/form-data" novalidate>{% csrf_token %}
   <div class="card card-body mb-5">
     {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors }}</div>{% endif %}
     <div class="grid gap-4 md:grid-cols-12">
-      {% if form.employee %}<div class="md:col-span-12 lg:col-span-4"><label class="label" for="{{ form.employee.id_for_label }}">Employee <span class="text-red-600">*</span></label>{{ form.employee }}<div class="mt-1 text-xs text-slate-500">{{ form.employee.help_text }}</div>{% if form.employee.errors %}<div class="field-error">{{ form.employee.errors|striptags }}</div>{% endif %}</div>{% endif %}
-      {% if form.transaction_type %}<div class="md:col-span-3 lg:col-span-2"><label class="label" for="{{ form.transaction_type.id_for_label }}">Transaction type <span class="text-red-600">*</span></label>{{ form.transaction_type }}{% if form.transaction_type.errors %}<div class="field-error">{{ form.transaction_type.errors|striptags }}</div>{% endif %}</div>{% endif %}
-      <div class="md:col-span-3 lg:col-span-2"><label class="label" for="{{ form.tran_date.id_for_label }}">Date <span class="text-red-600">*</span></label>{{ form.tran_date }}{% if form.tran_date.errors %}<div class="field-error">{{ form.tran_date.errors|striptags }}</div>{% endif %}</div>
-      <div class="md:col-span-6 lg:col-span-8"><label class="label" for="{{ form.purpose.id_for_label }}">Purpose <span class="text-red-600">*</span></label>{{ form.purpose }}{% if form.purpose.errors %}<div class="field-error">{{ form.purpose.errors|striptags }}</div>{% endif %}</div>
-      <div class="md:col-span-3"><label class="label">Subsidiary</label><input class="input" value="{{ report.subsidiary|default:'–' }}" disabled></div>
-      <div class="md:col-span-3"><label class="label">Department</label><input class="input" value="{{ report.department|default:'–' }}" disabled></div>
-      <div class="md:col-span-3"><label class="label">Class</label><input class="input" value="{{ report.ns_class|default:'–' }}" disabled></div>
-      <div class="md:col-span-3"><label class="label">Location</label><input class="input" value="{{ report.location|default:'–' }}" disabled></div>
+      {% if form.employee %}<div class="md:col-span-12 lg:col-span-4"><label class="label" for="{{ form.employee.id_for_label }}">{% translate "Employee" %} <span class="text-red-600">*</span></label>{{ form.employee }}<div class="mt-1 text-xs text-slate-500">{{ form.employee.help_text }}</div>{% if form.employee.errors %}<div class="field-error">{{ form.employee.errors|striptags }}</div>{% endif %}</div>{% endif %}
+      {% if form.transaction_type %}<div class="md:col-span-3 lg:col-span-2"><label class="label" for="{{ form.transaction_type.id_for_label }}">{% translate "Transaction type" %} <span class="text-red-600">*</span></label>{{ form.transaction_type }}{% if form.transaction_type.errors %}<div class="field-error">{{ form.transaction_type.errors|striptags }}</div>{% endif %}</div>{% endif %}
+      <div class="md:col-span-3 lg:col-span-2"><label class="label" for="{{ form.tran_date.id_for_label }}">{% translate "Date" %} <span class="text-red-600">*</span></label>{{ form.tran_date }}{% if form.tran_date.errors %}<div class="field-error">{{ form.tran_date.errors|striptags }}</div>{% endif %}</div>
+      <div class="md:col-span-6 lg:col-span-8"><label class="label" for="{{ form.purpose.id_for_label }}">{% translate "Purpose" %} <span class="text-red-600">*</span></label>{{ form.purpose }}{% if form.purpose.errors %}<div class="field-error">{{ form.purpose.errors|striptags }}</div>{% endif %}</div>
+      <div class="md:col-span-3"><label class="label">{% translate "Subsidiary" %}</label><input class="input" value="{{ report.subsidiary|default:'–' }}" disabled></div>
+      <div class="md:col-span-3"><label class="label">{% translate "Department" %}</label><input class="input" value="{{ report.department|default:'–' }}" disabled></div>
+      <div class="md:col-span-3"><label class="label">{% translate "Class" %}</label><input class="input" value="{{ report.ns_class|default:'–' }}" disabled></div>
+      <div class="md:col-span-3"><label class="label">{% translate "Location" %}</label><input class="input" value="{{ report.location|default:'–' }}" disabled></div>
       {% for bf, types in form.custom_bound %}
       <div class="md:col-span-3" data-types="{{ types }}">
         {% if bf.field.widget.input_type == "checkbox" %}
@@ -26,60 +27,60 @@
       </div>
       {% endfor %}
     </div>
-    <p class="mt-3 text-xs text-slate-500"><i class="bi bi-lock"></i> Employee: {{ report.employee.name }}{% if report.entered_on_behalf %} (entered by {{ report.entered_by.get_full_name|default:report.entered_by.email }}){% endif %}{% if form.employee %} – after choosing another employee, their subsidiary and segments apply when you save{% endif %}. Subsidiary, department, class and location come from {% if report.employee.user_id == user.pk %}your{% else %}the employee's{% endif %} NetSuite employee record and apply to every line.</p>
+    <p class="mt-3 text-xs text-slate-500"><i class="bi bi-lock"></i> {% translate "Employee:" %} {{ report.employee.name }}{% if report.entered_on_behalf %} ({% translate "entered by" %} {{ report.entered_by.get_full_name|default:report.entered_by.email }}){% endif %}{% if form.employee %} {% translate "– after choosing another employee, their subsidiary and segments apply when you save" %}{% endif %}. {% if report.employee.user_id == user.pk %}{% translate "Subsidiary, department, class and location come from your NetSuite employee record and apply to every line." %}{% else %}{% translate "Subsidiary, department, class and location come from the employee's NetSuite employee record and apply to every line." %}{% endif %}</p>
   </div>
 
   {{ formset.management_form }}
   {% if formset.non_form_errors %}<div class="alert alert-error">{{ formset.non_form_errors }}</div>{% endif %}
 
   <div class="mb-6 min-w-0">
-    <span class="sublist-tab">Expenses <span class="font-normal text-slate-500" id="line-count"></span></span>
+    <span class="sublist-tab">{% translate "Expenses" %} <span class="font-normal text-slate-500" id="line-count"></span></span>
     <div class="sublist-body">
       <div class="sublist-scroll">
         <table class="sublist-table">
           <thead>
             <tr>
               <th class="ln">#</th>
-              <th class="w-[135px]">Date <span class="req">*</span></th>
-              <th class="w-[155px]">Category <span class="req">*</span></th>
-              <th class="w-[170px]" title="Mileage or per diem: the amount is quantity × rate and no receipt is needed">Mileage / per diem</th>
-              <th class="num w-[100px]" title="Kilometres or days">Qty</th>
-              <th class="min-w-36">Memo</th>
-              <th class="w-[85px]">Currency <span class="req">*</span></th>
-              <th class="num w-[110px]">Foreign amount <span class="req">*</span></th>
-              <th class="num w-[85px]">Rate</th>
-              <th class="num w-[110px]">Amount{% if report.currency %} ({{ report.currency }}){% endif %}</th>
+              <th class="w-[135px]">{% translate "Date" %} <span class="req">*</span></th>
+              <th class="w-[155px]">{% translate "Category" %} <span class="req">*</span></th>
+              <th class="w-[170px]" title="{% translate 'Mileage or per diem: the amount is quantity × rate and no receipt is needed' %}">{% translate "Mileage / per diem" %}</th>
+              <th class="num w-[100px]" title="{% translate 'Kilometres or days' %}">{% translate "Qty" %}</th>
+              <th class="min-w-36">{% translate "Memo" %}</th>
+              <th class="w-[85px]">{% translate "Currency" %} <span class="req">*</span></th>
+              <th class="num w-[110px]">{% translate "Foreign amount" %} <span class="req">*</span></th>
+              <th class="num w-[85px]">{% translate "Rate" %}</th>
+              <th class="num w-[110px]">{% translate "Amount" %}{% if report.currency %} ({{ report.currency }}){% endif %}</th>
               {% for f, types in line_fields %}<th class="min-w-32" data-types="{{ types }}" title="{{ f.help_text }}">{{ f.label }}{% if f.required %} <span class="req">*</span>{% endif %}</th>{% endfor %}
-              <th class="w-[165px]">Receipt</th>
+              <th class="w-[165px]">{% translate "Receipt" %}</th>
               <th class="w-8"></th>
             </tr>
           </thead>
           <tbody id="lines">{% for line in formset %}{% include "expenses/_line_form.html" %}{% endfor %}</tbody>
           <tfoot>
-            <tr><td colspan="7" class="text-right">Total</td><td class="text-right tabular-nums" id="sublist-total">0.00</td><td colspan="{{ line_fields|length|add:2 }}"></td></tr>
+            <tr><td colspan="7" class="text-right">{% translate "Total" %}</td><td class="text-right tabular-nums" id="sublist-total">0.00</td><td colspan="{{ line_fields|length|add:2 }}"></td></tr>
           </tfoot>
         </table>
       </div>
       <div class="sublist-buttons">
-        <button type="button" class="sublist-btn primary" id="add-line"><i class="bi bi-plus-lg"></i> Add</button>
-        <button type="button" class="sublist-btn" id="copy-line" title="Copy the selected line"><i class="bi bi-files"></i> Copy previous</button>
-        <button type="button" class="sublist-btn" id="remove-line" title="Remove the selected line"><i class="bi bi-dash-lg"></i> Remove</button>
-        <span class="ml-auto hidden text-xs text-slate-500 sm:inline">Tip: press Enter on the last line to add another.</span>
+        <button type="button" class="sublist-btn primary" id="add-line"><i class="bi bi-plus-lg"></i> {% translate "Add" %}</button>
+        <button type="button" class="sublist-btn" id="copy-line" title="{% translate 'Copy the selected line' %}"><i class="bi bi-files"></i> {% translate "Copy previous" %}</button>
+        <button type="button" class="sublist-btn" id="remove-line" title="{% translate 'Remove the selected line' %}"><i class="bi bi-dash-lg"></i> {% translate "Remove" %}</button>
+        <span class="ml-auto hidden text-xs text-slate-500 sm:inline">{% translate "Tip: press Enter on the last line to add another." %}</span>
       </div>
     </div>
   </div>
   <template id="empty-line">{% with line=formset.empty_form %}{% include "expenses/_line_form.html" %}{% endwith %}</template>
 
   <div class="flex flex-wrap items-center gap-2">
-    <button name="save" class="btn btn-secondary">Save draft</button>
-    <button name="submit" class="btn btn-primary">Save &amp; submit for approval</button>
-    <a href="{% if report.pk %}{% url 'expenses:report_detail' report.pk %}{% else %}{% url 'expenses:report_list' %}{% endif %}" class="btn btn-link">Cancel</a>
+    <button name="save" class="btn btn-secondary">{% translate "Save draft" %}</button>
+    <button name="submit" class="btn btn-primary">{% translate "Save &amp; submit for approval" %}</button>
+    <a href="{% if report.pk %}{% url 'expenses:report_detail' report.pk %}{% else %}{% url 'expenses:report_list' %}{% endif %}" class="btn btn-link">{% translate "Cancel" %}</a>
   </div>
 </form>
 {{ allowance_rates|json_script:"allowance-rates" }}
 {% endblock %}
 {% block scripts %}
-<script>
+<script nonce="{{ csp_nonce }}">
 // Custom fields that only apply to some transaction types follow the type chosen on the form.
 (() => {
   const type = document.getElementById('id_transaction_type');
@@ -92,11 +93,11 @@
   document.addEventListener('lines:added', sync);
 })();
 </script>
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
   const total = document.getElementById('id_lines-TOTAL_FORMS');
   const tbody = document.getElementById('lines');
-  const fmt = (n) => n.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const fmt = (n) => n.toLocaleString(document.documentElement.lang || undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const rows = () => [...tbody.querySelectorAll('tr[data-line]')].filter(r => r.style.display !== 'none');
   let current = null;
 
@@ -198,7 +199,7 @@
         hint.classList.remove('missing');
       } else {
         rateInput.value = '';  // don't leave another date's rate behind
-        hint.textContent = 'No NetSuite rate – enter it';
+        hint.textContent = '{{ _("No NetSuite rate – enter it")|escapejs }}';
         hint.classList.add('missing');
       }
       recalc();
@@ -214,7 +215,7 @@
     if (!e.target.matches('[data-file]')) return;
     const name = e.target.files[0]?.name;
     const label = e.target.closest('td').querySelector('[data-file-name]');
-    label.textContent = name || 'None';
+    label.textContent = name || '{{ _("None")|escapejs }}';
     label.title = name || '';
   });
   tbody.addEventListener('keydown', (e) => {

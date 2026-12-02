@@ -1,5 +1,5 @@
-{% autoescape off %}Expense report {{ report.reference }} from {{ report.employee.name }} has been waiting for your approval since {{ report.submitted_at|date:"DATE_FORMAT" }}.
+{% load i18n %}{% autoescape off %}{% blocktranslate with ref=report.reference name=report.employee.name since=report.submitted_at|date:"DATE_FORMAT" %}Expense report {{ ref }} from {{ name }} has been waiting for your approval since {{ since }}.{% endblocktranslate %}
 {% if approve_url %}
-Approve: {{ approve_url }}
-Reject (with a reason): {{ reject_url }}
+{% translate "Approve" %}: {{ approve_url }}
+{% translate "Reject (with a reason)" %}: {{ reject_url }}
 {% endif %}{% include "emails/_details.txt" %}{% endautoescape %}

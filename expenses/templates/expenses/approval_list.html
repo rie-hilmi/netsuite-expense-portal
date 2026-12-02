@@ -1,20 +1,21 @@
 {% extends "base.html" %}
+{% load i18n %}
 {% load portal_extras %}
 {% load humanize %}
 {% block content %}
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-  <h1 class="page-title">Awaiting your approval</h1>
-  <a href="{% url 'expenses:delegations' %}" class="btn btn-secondary"><i class="bi bi-calendar2-x"></i> Out of office</a>
+  <h1 class="page-title">{% translate "Awaiting your approval" %}</h1>
+  <a href="{% url 'expenses:delegations' %}" class="btn btn-secondary"><i class="bi bi-calendar2-x"></i> {% translate "Out of office" %}</a>
 </div>
 {% if to_reject %}
 <div class="card mb-4 border-amber-300">
-  <div class="card-header text-amber-800"><i class="bi bi-exclamation-triangle"></i> Needs action: NetSuite transaction deleted ({{ to_reject|length }})</div>
+  <div class="card-header text-amber-800"><i class="bi bi-exclamation-triangle"></i> {% translate "Needs action: NetSuite transaction deleted" %} ({{ to_reject|length }})</div>
   <ul class="divide-y divide-slate-100 text-sm">
     {% for r in to_reject %}
     <li class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
       <span><strong>{{ r.reference }}</strong> · {{ r.employee.name }} · {{ r.purpose|truncatechars:50 }}
-        <span class="block text-xs text-slate-500">Deleted in NetSuite{% if r.ns_deleted_by %} by {{ r.ns_deleted_by }}{% endif %}{% if r.ns_deleted_at %} on {{ r.ns_deleted_at|date:"DATE_FORMAT" }}{% endif %} – reject it so the employee can correct it</span></span>
-      <a href="{% url 'expenses:report_detail' r.pk %}" class="btn btn-sm btn-primary">Review</a>
+        <span class="block text-xs text-slate-500">{% translate "Deleted in NetSuite" %}{% if r.ns_deleted_by %} {% translate "by" %} {{ r.ns_deleted_by }}{% endif %}{% if r.ns_deleted_at %} {% translate "on" %} {{ r.ns_deleted_at|date:"DATE_FORMAT" }}{% endif %} {% translate "– reject it so the employee can correct it" %}</span></span>
+      <a href="{% url 'expenses:report_detail' r.pk %}" class="btn btn-sm btn-primary">{% translate "Review" %}</a>
     </li>
     {% endfor %}
   </ul>
@@ -22,20 +23,20 @@
 {% endif %}
 {% include "expenses/_report_search.html" %}
 {% for d in covering_for %}
-<div class="alert alert-info"><div>You are approving on behalf of <strong>{{ d.delegator|person }}</strong> until {{ d.end_date|date:"DATE_FORMAT" }}{% if d.reason %} ({{ d.reason }}){% endif %}.</div></div>
+<div class="alert alert-info"><div>{% translate "You are approving on behalf of" %} <strong>{{ d.delegator|person }}</strong> {% translate "until" %} {{ d.end_date|date:"DATE_FORMAT" }}{% if d.reason %} ({{ d.reason }}){% endif %}.</div></div>
 {% endfor %}
 <form method="post" action="{% url 'expenses:approve_many' %}" id="bulk-form">{% csrf_token %}
 {% if reports %}
 <div class="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2" data-bulk-bar>
-  <span class="text-sm text-slate-600" data-bulk-count>Tick reports to approve or reject several at once.</span>
-  <button name="action" value="approve" class="btn btn-primary btn-sm ml-auto" data-bulk-button disabled><i class="bi bi-check-lg"></i> Approve selected</button>
-  <input type="text" name="reason" class="input w-56" placeholder="Reason (to reject)" aria-label="Reason for rejecting" data-bulk-reason>
-  <button name="action" value="reject" class="btn btn-danger btn-sm" data-bulk-button data-bulk-reject disabled>Reject selected</button>
+  <span class="text-sm text-slate-600" data-bulk-count>{% translate "Tick reports to approve or reject several at once." %}</span>
+  <button name="action" value="approve" class="btn btn-primary btn-sm ml-auto" data-bulk-button disabled><i class="bi bi-check-lg"></i> {% translate "Approve selected" %}</button>
+  <input type="text" name="reason" class="input w-56" placeholder="{% translate 'Reason (to reject)' %}" aria-label="{% translate 'Reason for rejecting' %}" data-bulk-reason>
+  <button name="action" value="reject" class="btn btn-danger btn-sm" data-bulk-button data-bulk-reject disabled>{% translate "Reject selected" %}</button>
 </div>
 {% endif %}
 <div class="card overflow-x-auto">
 <table class="table">
-  <thead><tr><th class="w-8"><input type="checkbox" class="size-4 rounded border-slate-300" data-bulk-all aria-label="Select all on this page"></th><th>Reference</th><th>Employee</th><th>Subsidiary</th><th>Date</th><th>Type</th><th>Purpose</th><th class="text-right">Total</th><th>Waiting</th><th>Policy</th><th>Your role</th><th></th></tr></thead>
+  <thead><tr><th class="w-8"><input type="checkbox" class="size-4 rounded border-slate-300" data-bulk-all aria-label="{% translate 'Select all on this page' %}"></th><th>{% translate "Reference" %}</th><th>{% translate "Employee" %}</th><th>{% translate "Subsidiary" %}</th><th>{% translate "Date" %}</th><th>{% translate "Type" %}</th><th>{% translate "Purpose" %}</th><th class="text-right">{% translate "Total" %}</th><th>{% translate "Waiting" %}</th><th>{% translate "Policy" %}</th><th>{% translate "Your role" %}</th><th></th></tr></thead>
   <tbody>
   {% for report in reports %}
   <tr>
@@ -46,9 +47,9 @@
     <td class="whitespace-nowrap {% if report.overdue %}font-semibold text-amber-700{% else %}text-slate-500{% endif %}">{{ report.submitted_at|timesince }}{% if report.overdue %} <i class="bi bi-exclamation-circle" title="Waiting longer than {{ reminder_days }} days"></i>{% endif %}</td>
     <td class="whitespace-nowrap">{% if report.policy.warnings %}<span class="badge bg-amber-100 text-amber-800" title="{{ report.policy.warnings|join:' | ' }}"><i class="bi bi-exclamation-triangle mr-1"></i>{{ report.policy.warnings|length }}</span>{% else %}<span class="text-xs text-emerald-700"><i class="bi bi-check-circle"></i> OK</span>{% endif %}</td>
     <td class="text-xs text-slate-600">{{ report.my_role }}</td>
-    <td class="text-right"><a href="{% url 'expenses:report_detail' report.pk %}" class="btn btn-sm btn-primary">Review</a></td>
+    <td class="text-right"><a href="{% url 'expenses:report_detail' report.pk %}" class="btn btn-sm btn-primary">{% translate "Review" %}</a></td>
   </tr>
-  {% empty %}<tr><td colspan="12" class="py-8 text-center text-slate-500">{% if search.active %}No reports match your search.{% else %}Nothing to approve.{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="12" class="py-8 text-center text-slate-500">{% if search.active %}{% translate "No reports match your search." %}{% else %}{% translate "Nothing to approve." %}{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>
@@ -57,7 +58,7 @@
 {% include "expenses/_pagination.html" %}
 {% endblock %}
 {% block scripts %}
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
   const form = document.getElementById('bulk-form'); if (!form) return;
   const items = () => [...form.querySelectorAll('[data-bulk-item]')];
@@ -66,7 +67,7 @@
   const reason = form.querySelector('[data-bulk-reason]');
   const update = () => {
     const n = items().filter((i) => i.checked).length;
-    if (count) count.textContent = n ? `${n} selected` : 'Tick reports to approve or reject several at once.';
+    if (count) count.textContent = n ? '{{ _("%s selected")|escapejs }}'.replace('%s', n) : '{{ _("Tick reports to approve or reject several at once.")|escapejs }}';
     form.querySelectorAll('[data-bulk-button]').forEach((b) => { b.disabled = !n; });
     const rej = form.querySelector('[data-bulk-reject]'); if (rej && n) rej.disabled = !reason.value.trim();
     if (all) all.checked = n && n === items().length;
@@ -78,7 +79,7 @@
   if (reason) reason.addEventListener('input', update);
   form.addEventListener('submit', (e) => {
     const n = items().filter((i) => i.checked).length;
-    const verb = e.submitter && e.submitter.value === 'reject' ? 'Reject and return' : 'Approve';
+    const verb = e.submitter && e.submitter.value === 'reject' ? '{{ _("Reject and return")|escapejs }}' : '{{ _("Approve")|escapejs }}';
     if (!confirm(`${verb} ${n} report${n === 1 ? '' : 's'}?`)) e.preventDefault();
   });
   update();

@@ -1,2 +1,2 @@
-{% autoescape off %}The payment for your expense report {{ report.reference }} was reversed in NetSuite. The report is back to Approved and will be paid again.
+{% load i18n %}{% autoescape off %}{% blocktranslate with ref=report.reference %}The payment for your expense report {{ ref }} was reversed in NetSuite. The report is back to Approved and will be paid again.{% endblocktranslate %}
 {% include "emails/_details.txt" %}{% endautoescape %}

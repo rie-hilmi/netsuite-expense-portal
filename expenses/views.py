@@ -7,6 +7,8 @@ from django.db import transaction
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.formats import date_format
+from django.utils.translation import gettext as _
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
@@ -57,10 +59,10 @@ def select_employee(request):
     if request.method == "POST":
         chosen = next((e for e in choices if str(e.pk) == request.POST.get("employee")), None)
         if chosen is None:
-            messages.error(request, "Please choose one of your subsidiaries.")
+            messages.error(request, _("Please choose one of your subsidiaries."))
         else:
             set_active_employee(request, chosen)
-            messages.info(request, f"You are now working in {chosen.context_label}.")
+            messages.info(request, _("You are now working in %(name)s.") % {"name": chosen.context_label})
             return redirect(_safe_next(request))
     elif len(choices) <= 1:
         return redirect(_safe_next(request))
@@ -122,7 +124,7 @@ def report_edit(request, pk=None):
         if not services.acts_for(request.user, report.employee):
             raise PermissionDenied
         if not report.is_editable:
-            messages.warning(request, "This report can no longer be edited.")
+            messages.warning(request, _("This report can no longer be edited."))
             return redirect("expenses:report_detail", pk=pk)
     else:
         emp = request.employee
@@ -163,12 +165,12 @@ def report_edit(request, pk=None):
         if "submit" in request.POST:
             try:
                 services.submit(report, request.user)
-                messages.success(request, f"{report.reference} submitted for approval.")
+                messages.success(request, _("%(ref)s submitted for approval.") % {"ref": report.reference})
             except ValidationError as exc:
                 messages.error(request, _error_text(exc))
                 return redirect("expenses:report_edit", pk=report.pk)
         else:
-            messages.success(request, f"{report.reference} saved as draft.")
+            messages.success(request, _("%(ref)s saved as draft.") % {"ref": report.reference})
         return redirect("expenses:report_detail", pk=report.pk)
 
     from .models import AllowanceRate
@@ -196,12 +198,12 @@ def _settlement_edit(request, report):
         if "submit" in request.POST:
             try:
                 services.submit(report, request.user)
-                messages.success(request, f"{report.reference} submitted for approval.")
+                messages.success(request, _("%(ref)s submitted for approval.") % {"ref": report.reference})
             except ValidationError as exc:
                 messages.error(request, _error_text(exc))
                 return redirect("expenses:report_edit", pk=report.pk)
         else:
-            messages.success(request, f"{report.reference} saved as draft.")
+            messages.success(request, _("%(ref)s saved as draft.") % {"ref": report.reference})
         return redirect("expenses:report_detail", pk=report.pk)
     return render(request, "expenses/settlement_form.html", {
         "form": form, "formset": formset, "report": report, "advance": report.settles})
@@ -221,8 +223,8 @@ def create_settlement(request, pk):
     if settlement.employee.user_id == request.user.id and (
             request.employee is None or request.employee.pk != settlement.employee_id):
         set_active_employee(request, settlement.employee)  # the advance's subsidiary
-    messages.info(request, "Enter what you actually spent on each line (0 if nothing). "
-                           "Lines cannot be added or removed.")
+    messages.info(request, _("Enter what you actually spent on each line (0 if nothing). "
+                             "Lines cannot be added or removed."))
     return redirect("expenses:report_edit", pk=settlement.pk)
 
 
@@ -287,7 +289,7 @@ def report_comment(request, pk):
     report = get_object_or_404(services.visible_reports(request.user), pk=pk)
     try:
         services.add_comment(report, request.user, request.POST.get("text", ""))
-        messages.success(request, "Comment added.")
+        messages.success(request, _("Comment added."))
     except ValidationError as exc:
         messages.error(request, " ".join(exc.messages))
     return redirect(reverse("expenses:report_detail", args=[report.pk]) + "#comments")
@@ -299,7 +301,7 @@ def report_submit(request, pk):
     report = get_object_or_404(ExpenseReport, pk=pk, employee=_employee_or_403(request))
     try:
         services.submit(report, request.user)
-        messages.success(request, f"{report.reference} submitted for approval.")
+        messages.success(request, _("%(ref)s submitted for approval.") % {"ref": report.reference})
     except ValidationError as exc:
         messages.error(request, _error_text(exc))
     return redirect("expenses:report_detail", pk=pk)
@@ -310,10 +312,10 @@ def report_submit(request, pk):
 def report_delete(request, pk):
     report = get_object_or_404(ExpenseReport, pk=pk, employee=_employee_or_403(request))
     if not services.can_delete(request.user, report):
-        messages.error(request, "Only drafts that were never submitted can be deleted.")
+        messages.error(request, _("Only drafts that were never submitted can be deleted."))
         return redirect("expenses:report_detail", pk=pk)
     report.delete()
-    messages.success(request, "Draft deleted.")
+    messages.success(request, _("Draft deleted."))
     return redirect("expenses:report_list")
 
 
@@ -376,12 +378,13 @@ def delegations(request):
     if request.method == "POST":
         if "delete" in request.POST:
             ApprovalDelegation.objects.filter(pk=request.POST["delete"], delegator=request.user).delete()
-            messages.success(request, "Delegation removed.")
+            messages.success(request, _("Delegation removed."))
             return redirect("expenses:delegations")
         if form.is_valid():
             d = form.save()
-            messages.success(request, f"{services.display_name(d.delegate)} can approve for you from "
-                                      f"{d.start_date:%d %b %Y} to {d.end_date:%d %b %Y}.")
+            messages.success(request, _("%(name)s can approve for you from %(start)s to %(end)s.") % {
+                "name": services.display_name(d.delegate), "start": date_format(d.start_date),
+                "end": date_format(d.end_date)})
             return redirect("expenses:delegations")
     today = timezone.localdate()
     return render(request, "expenses/delegations.html", {
@@ -403,11 +406,11 @@ def report_approve(request, pk):
         return redirect("expenses:report_detail", pk=pk)
     report.refresh_from_db()
     if report.sync_status == ExpenseReport.SyncStatus.SENT:
-        messages.success(request, f"Approved and posted to NetSuite as {report.ns_tran_id or report.ns_internal_id}.")
+        messages.success(request, _("Approved and posted to NetSuite as %(id)s.") % {"id": report.ns_tran_id or report.ns_internal_id})
     elif report.sync_status == ExpenseReport.SyncStatus.FAILED:
-        messages.warning(request, f"Approved, but NetSuite sync failed: {report.last_sync_error}")
+        messages.warning(request, _("Approved, but NetSuite sync failed: %(error)s") % {"error": report.last_sync_error})
     else:
-        messages.success(request, "Approved. The report will be posted to NetSuite shortly.")
+        messages.success(request, _("Approved. The report will be posted to NetSuite shortly."))
     return redirect("expenses:approval_list")
 
 
@@ -418,7 +421,7 @@ def report_reject(request, pk):
     form = RejectForm(request.POST)
     try:
         services.reject(report, request.user, form.data.get("reason", ""))
-        messages.success(request, f"{report.reference} returned to the employee.")
+        messages.success(request, _("%(ref)s returned to the employee.") % {"ref": report.reference})
         return redirect("expenses:approval_list")
     except ValidationError as exc:
         messages.error(request, _error_text(exc))
@@ -432,9 +435,9 @@ def report_sync(request, pk):
     report = get_object_or_404(ExpenseReport, pk=pk)
     try:
         push_expense_report(report)
-        messages.success(request, f"Posted to NetSuite as {report.ns_tran_id or report.ns_internal_id}.")
+        messages.success(request, _("Posted to NetSuite as %(id)s.") % {"id": report.ns_tran_id or report.ns_internal_id})
     except (NetSuiteError, ValueError) as exc:
-        messages.error(request, f"NetSuite sync failed: {exc}")
+        messages.error(request, _("NetSuite sync failed: %(error)s") % {"error": exc})
     return redirect("expenses:report_detail", pk=pk)
 
 

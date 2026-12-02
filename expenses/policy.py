@@ -11,6 +11,8 @@ from decimal import Decimal
 from django.conf import settings
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.formats import date_format, number_format
+from django.utils.translation import gettext as _
 
 from .models import AccountingPeriod, CategoryLimit, ExpenseLine, ExpenseReport
 from .rates import base_currency_for, lookup
@@ -30,7 +32,12 @@ class PolicyResult:
 
 
 def _money(value: Decimal, currency) -> str:
-    return f"{value:,.2f} {currency or ''}".strip()
+    """1,234.50 USD (in the active language's number format)."""
+    return f"{number_format(value, 2, force_grouping=True)} {currency or ''}".strip()
+
+
+def _d(day) -> str:
+    return date_format(day, "d M Y")
 
 
 def period_for(day):
@@ -169,36 +176,37 @@ def _check(report: ExpenseReport, ctx: _Context) -> PolicyResult:
 
     # --- report date ---------------------------------------------------------
     if report.tran_date > today:
-        result.errors.append(f"The report date {report.tran_date:%d %b %Y} is in the future.")
+        result.errors.append(_("The report date %(date)s is in the future.") % {"date": _d(report.tran_date)})
     period = ctx.period(report.tran_date)
     if period and not period.accepts_expense_reports:
         result.errors.append(
-            f"The report date falls in {period.name}, which is closed for expense reports in NetSuite. "
-            "Use a date in an open period, e.g. today.")
+            _("The report date falls in %(period)s, which is closed for expense reports in NetSuite. "
+              "Use a date in an open period, e.g. today.") % {"period": period.name})
 
     # --- lines -------------------------------------------------------------------
     max_age = settings.EXPENSE_MAX_AGE_DAYS
     # A Cash Advance is a plan (future dates are expected); a settlement keeps the advance's dates.
     check_dates = not (report.is_cash_advance or report.is_settlement)
     for n, line in enumerate(lines, start=1):
-        label = f"Line {n} ({line.category}, {line.expense_date:%d %b %Y})"
+        label = _("Line %(n)s (%(category)s, %(date)s)") % {"n": n, "category": line.category, "date": _d(line.expense_date)}
         if check_dates and line.expense_date > today:
-            result.errors.append(f"{label}: the expense date is in the future.")
+            result.errors.append(_("%(line)s: the expense date is in the future.") % {"line": label})
         elif check_dates and max_age and line.expense_date < today - timedelta(days=max_age):
-            result.errors.append(f"{label}: expenses older than {max_age} days cannot be claimed.")
+            result.errors.append(_("%(line)s: expenses older than %(days)s days cannot be claimed.") % {"line": label, "days": max_age})
         if line.category.requires_receipt and not line.receipt and line.amount > 0 \
                 and not line.allowance_rate_id \
                 and not report.is_cash_advance:  # receipts come with the settlement, not the advance
-            result.errors.append(f"{label}: a receipt is required.")
+            result.errors.append(_("%(line)s: a receipt is required.") % {"line": label})
 
         limit = None if line.allowance_rate_id else \
             applicable_limit(ctx.limits.get((line.category_id, base.pk if base else None), ()), report)
         if limit is not None and line.base_amount > limit.max_amount:
             scope = f" ({limit.scope})" if limit.scope else ""
-            message = (f"{label}: {_money(line.base_amount, base)} is over the {line.category} limit{scope} of "
-                       f"{_money(limit.max_amount, base)}.")
+            message = _("%(line)s: %(amount)s is over the %(category)s limit%(scope)s of %(limit)s.") % {
+                "line": label, "amount": _money(line.base_amount, base), "category": line.category, "scope": scope,
+                "limit": _money(limit.max_amount, base)}
             if limit.blocking:
-                result.errors.append(message + " Reduce the amount to submit.")
+                result.errors.append(message + " " + _("Reduce the amount to submit."))
             else:
                 result.warnings.append(message)
 
@@ -206,8 +214,9 @@ def _check(report: ExpenseReport, ctx: _Context) -> PolicyResult:
             ns = ctx.rate(line.currency, base, line.expense_date)
             if ns.rate and abs(line.exchange_rate - ns.rate) / ns.rate > Decimal(str(settings.EXPENSE_RATE_TOLERANCE)):
                 result.warnings.append(
-                    f"{label}: exchange rate {line.exchange_rate.normalize():f} differs from NetSuite's "
-                    f"{ns.rate.normalize():f} by more than {settings.EXPENSE_RATE_TOLERANCE:.0%}.")
+                    _("%(line)s: exchange rate %(rate)s differs from NetSuite's %(ns)s by more than %(pct)s.") % {
+                        "line": label, "rate": f"{line.exchange_rate.normalize():f}", "ns": f"{ns.rate.normalize():f}",
+                        "pct": f"{settings.EXPENSE_RATE_TOLERANCE:.0%}"})
 
     # --- cash advance controls (Setup → Cash advance policy) ---------------------------
     if ctx.advance_policy is not None and report.is_cash_advance and not report.is_settlement \
@@ -226,21 +235,21 @@ def _check(report: ExpenseReport, ctx: _Context) -> PolicyResult:
     # --- custom fields required by the account (e.g. mandatory in NetSuite) ----------
     from . import custom_fields as cf
     for field in cf.missing_required(ctx.header_fields, report.custom_values, report.transaction_type_id):
-        result.errors.append(f"{field.label} is required.")
+        result.errors.append(_("%(field)s is required.") % {"field": field.label})
     for n, line in enumerate(lines, start=1):
         if report.is_settlement and line.amount == 0:
             continue
         for field in cf.missing_required(ctx.line_fields, line.custom_values, report.transaction_type_id):
-            result.errors.append(f"Line {n}: {field.label} is required.")
+            result.errors.append(_("Line %(n)s: %(field)s is required.") % {"n": n, "field": field.label})
 
     # --- settlement: returning the unspent advance --------------------------------
     if report.is_settlement and report.settles_id and report.amount_to_return > 0 \
             and not (report.return_payment_date and report.return_proof):
-        missing = " and ".join(x for x, ok in (("the payment date", report.return_payment_date),
-                                               ("the transfer proof", report.return_proof)) if not ok)
+        missing = _(" and ").join(x for x, ok in ((_("the payment date"), report.return_payment_date),
+                                                  (_("the transfer proof"), report.return_proof)) if not ok)
         result.warnings.append(
-            f"{_money(report.amount_to_return, base)} of the advance is to be returned, but {missing} "
-            "of the return is missing.")
+            _("%(amount)s of the advance is to be returned, but %(missing)s of the return is missing.") % {
+                "amount": _money(report.amount_to_return, base), "missing": missing})
 
     # --- possible duplicates -----------------------------------------------------
     person = _person_key(report)
@@ -253,8 +262,8 @@ def _check(report: ExpenseReport, ctx: _Context) -> PolicyResult:
                 and not (report.is_cash_advance and c.report_id and c.advance_line_id == line.pk)]
         if same:
             other = min(same, key=lambda c: c.pk)
-            where = "this report" if other.report_id == report.pk else other.report.reference
+            where = _("this report") if other.report_id == report.pk else other.report.reference
             result.warnings.append(
-                f"Line {n}: possible duplicate – the same {line.category} amount on "
-                f"{line.expense_date:%d %b %Y} is already in {where}.")
+                _("Line %(n)s: possible duplicate – the same %(category)s amount on %(date)s is already in "
+                  "%(where)s.") % {"n": n, "category": line.category, "date": _d(line.expense_date), "where": where})
     return result

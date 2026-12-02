@@ -1,47 +1,48 @@
 {% extends "base.html" %}
+{% load i18n %}
 {% load humanize %}
 {% block content %}
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-  <h1 class="page-title">My expense reports{% if employee.subsidiary %} <span class="ml-1 text-sm font-normal text-slate-500"><i class="bi bi-building"></i> {{ employee.subsidiary }}</span>{% endif %}</h1>
+  <h1 class="page-title">{% translate "My expense reports" %}{% if employee.subsidiary %} <span class="ml-1 text-sm font-normal text-slate-500"><i class="bi bi-building"></i> {{ employee.subsidiary }}</span>{% endif %}</h1>
   <div class="flex flex-wrap gap-2">
-    {% if employee or delegators %}<a href="{% url 'expenses:report_create' %}{% if current_for %}?for={{ current_for }}{% endif %}" class="btn btn-primary"{% if delegators %} title="Choose the employee on the form: you, or someone you are an expense delegate for"{% endif %}><i class="bi bi-plus-lg"></i> New report</a>{% endif %}
+    {% if employee or delegators %}<a href="{% url 'expenses:report_create' %}{% if current_for %}?for={{ current_for }}{% endif %}" class="btn btn-primary"{% if delegators %} title="{% translate 'Choose the employee on the form: you, or someone you are an expense delegate for' %}"{% endif %}><i class="bi bi-plus-lg"></i> {% translate "New report" %}</a>{% endif %}
   </div>
 </div>
 {% if not employee and not delegators %}
-  <div class="alert alert-warning">Your login is not linked to a NetSuite employee record. Ask Finance to make sure your email address matches your employee record in NetSuite, then refresh reference data.</div>
+  <div class="alert alert-warning">{% translate "Your login is not linked to a NetSuite employee record. Ask Finance to make sure your email address matches your employee record in NetSuite, then refresh reference data." %}</div>
 {% else %}
 {% include "expenses/_report_search.html" %}
 {% if delegators %}
 <form method="get" class="mb-3 flex flex-wrap items-center gap-2 text-sm">
   {% for k, v in request.GET.items %}{% if k != "for" and k != "page" %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endif %}{% endfor %}
-  <label for="report-for" class="text-slate-600"><i class="bi bi-person"></i> Employee</label>
-  <select id="report-for" name="for" class="select w-auto" onchange="this.form.submit()">
-    <option value="">Everyone I enter for</option>
-    {% if employee %}<option value="{{ employee.pk }}"{% if current_for == employee.pk|stringformat:"s" %} selected{% endif %}>Me ({{ employee.name }})</option>{% endif %}
+  <label for="report-for" class="text-slate-600"><i class="bi bi-person"></i> {% translate "Employee" %}</label>
+  <select id="report-for" name="for" class="select w-auto" data-autosubmit>
+    <option value="">{% translate "Everyone I enter for" %}</option>
+    {% if employee %}<option value="{{ employee.pk }}"{% if current_for == employee.pk|stringformat:"s" %} selected{% endif %}>{% translate "Me" %} ({{ employee.name }})</option>{% endif %}
     {% for d in delegators %}<option value="{{ d.pk }}"{% if current_for == d.pk|stringformat:"s" %} selected{% endif %}>{{ d.name }}{% if d.subsidiary %} – {{ d.subsidiary }}{% endif %}</option>{% endfor %}
   </select>
 </form>
 {% endif %}
 <div class="mb-3 flex flex-wrap gap-1.5">
-  <a href="?{{ search_query }}" class="filter-pill {% if not current_status %}active{% endif %}">All</a>
+  <a href="?{{ search_query }}" class="filter-pill {% if not current_status %}active{% endif %}">{% translate "All" %}</a>
   {% for value, label in statuses %}<a href="?status={{ value }}{% if search_query %}&amp;{{ search_query }}{% endif %}" class="filter-pill {% if current_status == value %}active{% endif %}">{{ label }}</a>{% endfor %}
 </div>
 <div class="card overflow-x-auto">
 <table class="table table-hover">
-  <thead><tr><th>Reference</th><th>Date</th><th>Type</th><th>Purpose</th><th class="text-right">Lines</th><th class="text-right">Total</th><th>Status</th></tr></thead>
+  <thead><tr><th>{% translate "Reference" %}</th><th>{% translate "Date" %}</th><th>{% translate "Type" %}</th><th>{% translate "Purpose" %}</th><th class="text-right">{% translate "Lines" %}</th><th class="text-right">{% translate "Total" %}</th><th>{% translate "Status" %}</th></tr></thead>
   <tbody>
   {% for report in reports %}
-    <tr onclick="location.href='{% url 'expenses:report_detail' report.pk %}'">
+    <tr data-href="{% url 'expenses:report_detail' report.pk %}">
       <td class="font-semibold">{{ report.reference }}</td>
       <td class="whitespace-nowrap">{{ report.tran_date }}</td>
       <td>{% include "expenses/_type.html" %}</td>
-      <td>{{ report.purpose|truncatechars:60 }}{% if report.employee.user_id != user.pk %}<span class="block text-xs text-slate-500"><i class="bi bi-person"></i> for {{ report.employee.name }}</span>{% elif report.entered_on_behalf %}<span class="block text-xs text-slate-500"><i class="bi bi-person-check"></i> entered by {{ report.entered_by.get_full_name|default:report.entered_by.email }}</span>{% endif %}</td>
+      <td>{{ report.purpose|truncatechars:60 }}{% if report.employee.user_id != user.pk %}<span class="block text-xs text-slate-500"><i class="bi bi-person"></i> {% translate "for" %} {{ report.employee.name }}</span>{% elif report.entered_on_behalf %}<span class="block text-xs text-slate-500"><i class="bi bi-person-check"></i> {% translate "entered by" %} {{ report.entered_by.get_full_name|default:report.entered_by.email }}</span>{% endif %}</td>
       <td class="text-right">{{ report.lines.all|length }}</td>
       <td class="text-right whitespace-nowrap tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</td>
       <td>{% include "expenses/_status.html" %}</td>
     </tr>
   {% empty %}
-    <tr><td colspan="7" class="py-8 text-center text-slate-500">{% if search.active %}No reports match your search.{% else %}No expense reports yet.{% endif %}</td></tr>
+    <tr><td colspan="7" class="py-8 text-center text-slate-500">{% if search.active %}{% translate "No reports match your search." %}{% else %}{% translate "No expense reports yet." %}{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table>

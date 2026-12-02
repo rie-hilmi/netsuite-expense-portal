@@ -20,7 +20,7 @@
   </div>
   {% endif %}
   {% for f in filters %}
-  <select name="{{ f.param }}" class="select w-auto" aria-label="{{ f.label }}" onchange="this.form.submit()">
+  <select name="{{ f.param }}" class="select w-auto" aria-label="{{ f.label }}" data-autosubmit>
     <option value="">{{ f.label }}: all</option>
     {% for value, name in f.choices %}<option value="{{ value }}"{% if f.value == value %} selected{% endif %}>{{ name }}</option>{% endfor %}
   </select>
@@ -47,10 +47,4 @@
 </div>
 {% include "expenses/_pagination.html" with page_obj=page %}
 {% endblock %}
-{% block scripts %}
-<script>
-  document.querySelectorAll('tr[data-href]').forEach((tr) => tr.addEventListener('click', (e) => {
-    if (!e.target.closest('a, button, input')) window.location = tr.dataset.href;
-  }));
-</script>
-{% endblock %}
+

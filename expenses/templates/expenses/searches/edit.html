@@ -84,7 +84,7 @@
   </div>
 </form>
 {% if can_delete %}
-<form method="post" action="{% url 'expenses:search_delete' search.pk %}" class="mt-4" onsubmit="return confirm('Delete this saved search?')">{% csrf_token %}
+<form method="post" action="{% url 'expenses:search_delete' search.pk %}" class="mt-4" data-confirm="Delete this saved search?">{% csrf_token %}
   <button class="btn btn-danger"><i class="bi bi-trash"></i> Delete saved search</button>
 </form>
 {% endif %}
@@ -92,7 +92,7 @@
 {{ definition|json_script:"search-definition" }}
 {% endblock %}
 {% block scripts %}
-<script>
+<script nonce="{{ csp_nonce }}">
 (() => {
   const meta = JSON.parse(document.getElementById('search-meta').textContent);
   const def = JSON.parse(document.getElementById('search-definition').textContent);

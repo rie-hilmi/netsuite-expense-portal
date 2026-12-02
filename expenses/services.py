@@ -550,9 +550,15 @@ def approval_chain(report, chart=None):
     current = routing.current_step(report)
     rows = []
     for step in steps:
-        who = ""
+        who, bounced = "", []
         if step.status == step.StepStatus.PENDING:
             approvers = routing.approvers_for(step, report, chart)
+            if current is not None and step.sequence == current.sequence:
+                from tenants.models import EmailSuppression
+
+                people = [chart.users[u] for u in approvers.primary if u in chart.users]
+                blocked = EmailSuppression.blocked(p.email for p in people)
+                bounced = [chart.name(p) for p in people if (p.email or "").lower() in blocked]
             who = "Finance" if approvers.finance_fallback and not approvers.last_resort else (
                 str(step.group) if step.approver_type == "group" and not approvers.last_resort
                 else ", ".join(chart.name(chart.users[u]) for u in approvers.primary[:3] if u in chart.users))
@@ -562,7 +568,7 @@ def approval_chain(report, chart=None):
             "current": current is not None and step.sequence == current.sequence,
             "approver": who, "acted_by": chart.name(step.acted_by) if step.acted_by_id else "",
             "on_behalf_of": chart.name(step.acted_on_behalf_of) if step.acted_on_behalf_of_id else "",
-            "acted_at": step.acted_at, "note": step.note, "rule": step.rule_name,
+            "acted_at": step.acted_at, "note": step.note, "rule": step.rule_name, "bounced": bounced,
         })
     return rows
 

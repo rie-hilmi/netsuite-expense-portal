@@ -62,7 +62,7 @@
 
 {% if can_delete %}
 <form method="post" action="{% url 'expenses:setup_delete' section.key obj.pk %}" class="mt-4"
-      onsubmit="return confirm('Delete this {{ section.singular }}? This cannot be undone.')">{% csrf_token %}
+      data-confirm="Delete this {{ section.singular }}? This cannot be undone.">{% csrf_token %}
   <button class="btn btn-danger"><i class="bi bi-trash"></i> Delete {{ section.singular }}</button>
 </form>
 {% endif %}
@@ -80,7 +80,7 @@
 {% endblock %}
 {% block scripts %}
 {% if section.key == "custom-fields" %}
-<script>
+<script nonce="{{ csp_nonce }}">
   (() => {
     const type = document.getElementById('id_field_type');
     const scope = document.getElementById('id_scope');
@@ -103,7 +103,7 @@
 </script>
 {% endif %}
 {% if steps %}
-<script>
+<script nonce="{{ csp_nonce }}">
   (() => {
     const table = document.querySelector('#steps-table tbody');
     const total = document.getElementById('id_steps-TOTAL_FORMS');

@@ -107,3 +107,24 @@ def record_usage():
     if today.day == 1:
         record_all(today - timedelta(days=1))
     return f"usage recorded for {record_all(today)} account(s)"
+
+
+def purge_login_attempts():
+    """Sign-in attempts older than LOGIN_ATTEMPT_RETENTION_DAYS (tenants/lockout.py)."""
+    from tenants.lockout import purge
+
+    return f"{purge()} old sign-in attempt(s) deleted"
+
+
+def check_operations():
+    """Monitoring: worker heartbeat and owner alerts (tenants/monitoring.py)."""
+    from tenants.monitoring import check_operations as run
+
+    return run()
+
+
+def purge_exports():
+    """Account data exports past their download period (tenants/lifecycle.py)."""
+    from tenants.lifecycle import purge_exports as run
+
+    return f"{run()} expired export(s) deleted"

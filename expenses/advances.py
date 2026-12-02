@@ -11,6 +11,7 @@ from decimal import Decimal
 
 from django.db.models import DecimalField, ExpressionWrapper, F, Q, Sum
 from django.utils import timezone
+from django.utils.translation import gettext as _, ngettext
 
 OPEN_STATUSES = ("pending_approval", "approved", "paid")
 SETTLED = ("approved", "paid")
@@ -42,19 +43,23 @@ def problems(report, policy, others, amount, base, today, money):
     name = report.employee.name
     if policy.max_open and len(others) + 1 > policy.max_open:
         refs = ", ".join(a.reference for a in others[:5]) + ("…" if len(others) > 5 else "")
-        out.append(f"{name} already has {len(others)} open Cash Advance{'s' if len(others) != 1 else ''} "
-                   f"({refs}); the maximum is {policy.max_open}. Settle one first.")
+        out.append(ngettext("%(name)s already has %(n)d open Cash Advance (%(refs)s); the maximum is %(max)s. "
+                            "Settle one first.",
+                            "%(name)s already has %(n)d open Cash Advances (%(refs)s); the maximum is %(max)s. "
+                            "Settle one first.", len(others))
+                   % {"name": name, "n": len(others), "refs": refs, "max": policy.max_open})
     limit = (policy.max_outstanding or {}).get(base.symbol) if base else None
     if limit not in (None, ""):
         total = sum((a.amount or Decimal("0") for a in others), Decimal("0")) + amount
         if total > Decimal(str(limit)):
-            out.append(f"Open Cash Advances of {name} would total {money(total, base)}, over the maximum of "
-                       f"{money(Decimal(str(limit)), base)}.")
+            out.append(_("Open Cash Advances of %(name)s would total %(total)s, over the maximum of %(max)s.")
+                       % {"name": name, "total": money(total, base), "max": money(Decimal(str(limit)), base)})
     if policy.settle_within_days:
         for a in others:
             if a.status == "paid" and a.paid_date and (today - a.paid_date).days > policy.settle_within_days:
-                out.append(f"{a.reference} was paid {(today - a.paid_date).days} days ago and is not settled yet "
-                           f"(settle within {policy.settle_within_days} days).")
+                out.append(_("%(ref)s was paid %(days)s days ago and is not settled yet (settle within "
+                             "%(limit)s days).") % {"ref": a.reference, "days": (today - a.paid_date).days,
+                                                    "limit": policy.settle_within_days})
     return out
 
 

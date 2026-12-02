@@ -1,9 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Choose subsidiary · ClaimBucket{% endblock %}
+{% load i18n %}
+{% block title %}{% translate "Choose subsidiary · ClaimBucket" %}{% endblock %}
 {% block content %}
 <div class="mx-auto max-w-2xl">
-  <h1 class="mb-1 text-xl font-semibold">Which subsidiary are you working in?</h1>
-  <p class="mb-4 text-sm text-slate-500">You have an employee record in more than one subsidiary. Expense reports you create are posted to NetSuite under the subsidiary you choose. You can switch at any time from the top bar.</p>
+  <h1 class="mb-1 text-xl font-semibold">{% translate "Which subsidiary are you working in?" %}</h1>
+  <p class="mb-4 text-sm text-slate-500">{% translate "You have an employee record in more than one subsidiary. Expense reports you create are posted to NetSuite under the subsidiary you choose. You can switch at any time from the top bar." %}</p>
   <form method="post">{% csrf_token %}
     <input type="hidden" name="next" value="{{ next }}">
     <div class="card divide-y divide-slate-200 overflow-hidden">
@@ -14,8 +15,8 @@
           <span class="ml-6 block text-sm text-slate-500">{{ e.name }}{% if e.subsidiary.currency %} · {{ e.subsidiary.currency }}{% endif %}{% if e.department %} · {{ e.department }}{% endif %}</span>
         </span>
         <span class="flex items-center gap-1.5 whitespace-nowrap">
-          {% if row.drafts %}<span class="badge badge-draft">{{ row.drafts }} draft{{ row.drafts|pluralize }}</span>{% endif %}
-          {% if row.pending %}<span class="badge badge-pending_approval">{{ row.pending }} pending</span>{% endif %}
+          {% if row.drafts %}<span class="badge badge-draft">{{ row.drafts }} {% translate "draft" %}{{ row.drafts|pluralize }}</span>{% endif %}
+          {% if row.pending %}<span class="badge badge-pending_approval">{{ row.pending }} {% translate "pending" %}</span>{% endif %}
           <i class="bi bi-chevron-right ml-1 text-slate-400"></i>
         </span>
       </button>

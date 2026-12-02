@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load i18n %}
 {% load portal_extras %}
 {% load humanize %}
 {% block content %}
@@ -6,100 +7,101 @@
 <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
   <div>
     <div class="text-sm text-slate-600"><i class="bi bi-building"></i> {{ report.subsidiary|default:report.employee.subsidiary }} · {{ report.tran_date }} · {{ report.purpose }}</div>
-    <div class="text-xs text-slate-500">Department: {{ report.department|default:"–" }} · Class: {{ report.ns_class|default:"–" }} · Location: {{ report.location|default:"–" }}</div>
-    {% if report.entered_on_behalf %}<div class="mt-1 text-xs text-slate-600"><i class="bi bi-person-check"></i> Entered by {{ report.entered_by.get_full_name|default:report.entered_by.email }} (expense delegate) for {{ report.employee.name }}</div>{% endif %}
+    <div class="text-xs text-slate-500">{% translate "Department:" %} {{ report.department|default:"–" }} · {% translate "Class:" %} {{ report.ns_class|default:"–" }} · {% translate "Location:" %} {{ report.location|default:"–" }}</div>
+    {% if report.entered_on_behalf %}<div class="mt-1 text-xs text-slate-600"><i class="bi bi-person-check"></i> {% translate "Entered by" %} {{ report.entered_by.get_full_name|default:report.entered_by.email }} ({% translate "expense delegate) for" %} {{ report.employee.name }}</div>{% endif %}
     {% if header_custom %}<dl class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs">{% for label, value in header_custom %}<div><dt class="inline text-slate-500">{{ label }}:</dt> <dd class="inline font-medium text-slate-800">{{ value|default:"–" }}</dd></div>{% endfor %}</dl>{% endif %}
   </div>
   <div class="flex flex-wrap gap-2">
     {% if report.is_editable and is_own_active %}
-      <a href="{% url 'expenses:report_edit' report.pk %}" class="btn btn-secondary"><i class="bi bi-pencil"></i> Edit</a>
-      <form method="post" action="{% url 'expenses:report_submit' report.pk %}">{% csrf_token %}<button class="btn btn-primary">Submit for approval</button></form>
+      <a href="{% url 'expenses:report_edit' report.pk %}" class="btn btn-secondary"><i class="bi bi-pencil"></i> {% translate "Edit" %}</a>
+      <form method="post" action="{% url 'expenses:report_submit' report.pk %}">{% csrf_token %}<button class="btn btn-primary">{% translate "Submit for approval" %}</button></form>
       {% if can_delete %}
-      <form method="post" action="{% url 'expenses:report_delete' report.pk %}" onsubmit="return confirm('Delete this draft?')">{% csrf_token %}<button class="btn btn-danger" title="Delete draft"><i class="bi bi-trash"></i></button></form>
+      <form method="post" action="{% url 'expenses:report_delete' report.pk %}" data-confirm="{% translate 'Delete this draft?' %}">{% csrf_token %}<button class="btn btn-danger" title="{% translate 'Delete draft' %}"><i class="bi bi-trash"></i></button></form>
       {% endif %}
     {% endif %}
     {% if can_create_settlement %}
-      <form method="post" action="{% url 'expenses:create_settlement' report.pk %}">{% csrf_token %}<button class="btn btn-primary"><i class="bi bi-receipt-cutoff"></i> Create Settlement</button></form>
+      <form method="post" action="{% url 'expenses:create_settlement' report.pk %}">{% csrf_token %}<button class="btn btn-primary"><i class="bi bi-receipt-cutoff"></i> {% translate "Create Settlement" %}</button></form>
     {% elif settlement %}
-      <a href="{% url 'expenses:report_detail' settlement.pk %}" class="btn btn-secondary"><i class="bi bi-arrow-right-circle"></i> Settlement {{ settlement.reference }}</a>
+      <a href="{% url 'expenses:report_detail' settlement.pk %}" class="btn btn-secondary"><i class="bi bi-arrow-right-circle"></i> {% translate "Settlement" %} {{ settlement.reference }}</a>
     {% endif %}
     {% if can_sync_report %}
-      <form method="post" action="{% url 'expenses:report_sync' report.pk %}">{% csrf_token %}<button class="btn btn-secondary"><i class="bi bi-cloud-upload"></i> {% if report.sync_status == 'sent' %}Re-send{% else %}Send{% endif %} to NetSuite</button></form>
+      <form method="post" action="{% url 'expenses:report_sync' report.pk %}">{% csrf_token %}<button class="btn btn-secondary"><i class="bi bi-cloud-upload"></i> {% if report.sync_status == 'sent' %}{% translate "Re-send" %}{% else %}{% translate "Send" %}{% endif %} {% translate "to NetSuite" %}</button></form>
     {% endif %}
   </div>
 </div>
 
 {% if report.sync_status == 'deleted' and report.status == 'approved' %}
 <div class="alert alert-warning flex-wrap">
-  <div class="flex-1"><strong>The NetSuite transaction was deleted</strong>{% if report.ns_deleted_at %} on {{ report.ns_deleted_at|date:"DATE_FORMAT" }}{% endif %}{% if report.ns_deleted_by %} by {{ report.ns_deleted_by }}{% endif %}.
-  {% if can_reject_approved %}Reject the report below so the employee can correct it. A new NetSuite transaction is created after it is approved again.{% else %}The approver will return it to the employee for correction.{% endif %}</div>
+  <div class="flex-1"><strong>{% translate "The NetSuite transaction was deleted" %}</strong>{% if report.ns_deleted_at %} {% translate "on" %} {{ report.ns_deleted_at|date:"DATE_FORMAT" }}{% endif %}{% if report.ns_deleted_by %} {% translate "by" %} {{ report.ns_deleted_by }}{% endif %}.
+  {% if can_reject_approved %}{% translate "Reject the report below so the employee can correct it. A new NetSuite transaction is created after it is approved again." %}{% else %}{% translate "The approver will return it to the employee for correction." %}{% endif %}</div>
 </div>
 {% endif %}
 {% if is_own_other_subsidiary and report.is_editable %}
 <div class="alert alert-info flex-wrap items-center">
-  <span class="flex-1">This report belongs to <strong>{{ report.employee.context_label }}</strong>. Switch subsidiary to edit or submit it.</span>
+  <span class="flex-1">{% translate "This report belongs to" %} <strong>{{ report.employee.context_label }}</strong>{% translate ". Switch subsidiary to edit or submit it." %}</span>
   <form method="post" action="{% url 'expenses:select_employee' %}">{% csrf_token %}
     <input type="hidden" name="employee" value="{{ report.employee_id }}"><input type="hidden" name="next" value="{{ request.path }}">
-    <button class="btn btn-sm btn-primary">Switch to {{ report.employee.context_label }}</button>
+    <button class="btn btn-sm btn-primary">{% translate "Switch to" %} {{ report.employee.context_label }}</button>
   </form>
 </div>
 {% endif %}
 {% if policy and policy.errors or policy and policy.warnings %}
 <div class="card mb-4 {% if policy.errors and report.status == 'draft' %}border-red-300{% else %}border-amber-300{% endif %}">
-  <div class="card-header flex items-center gap-2"><i class="bi bi-shield-exclamation"></i> Expense policy</div>
+  <div class="card-header flex items-center gap-2"><i class="bi bi-shield-exclamation"></i> {% translate "Expense policy" %}</div>
   <ul class="space-y-1 px-4 py-3 text-sm">
     {% if report.status == 'draft' %}{% for e in policy.errors %}<li class="text-red-700"><i class="bi bi-x-circle"></i> {{ e }}</li>{% endfor %}{% endif %}
     {% for w in policy.warnings %}<li class="text-amber-800"><i class="bi bi-exclamation-triangle"></i> {{ w }}</li>{% endfor %}
   </ul>
-  {% if report.status == 'draft' and policy.errors %}<p class="px-4 pb-3 text-xs text-slate-500">Fix the items in red before submitting. Warnings don't block submission; your approver will see them.</p>{% endif %}
+  {% if report.status == 'draft' and policy.errors %}<p class="px-4 pb-3 text-xs text-slate-500">{% translate "Fix the items in red before submitting. Warnings don't block submission; your approver will see them." %}</p>{% endif %}
 </div>
 {% endif %}
-{% if report.is_returned %}<div class="alert alert-warning"><div><strong>Returned by approver:</strong> {{ report.rejection_reason }}</div></div>{% endif %}
-{% if report.status == 'approved' and report.sync_status == 'failed' %}<div class="alert alert-error"><div><strong>NetSuite error:</strong> {{ report.last_sync_error }}</div></div>{% endif %}
+{% if report.is_returned %}<div class="alert alert-warning"><div><strong>{% translate "Returned by approver:" %}</strong> {{ report.rejection_reason }}</div></div>{% endif %}
+{% if report.status == 'approved' and report.sync_status == 'failed' %}<div class="alert alert-error"><div><strong>{% translate "NetSuite error:" %}</strong> {{ report.last_sync_error }}</div></div>{% endif %}
 
 {% if report.is_cash_advance and report.status == 'paid' %}
 <div class="card card-body mb-4 {% if report.settlement_state == 'settled' %}border-emerald-300{% else %}border-sky-300{% endif %}">
   <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
     {% if settlement %}
-      <span>Settlement <a href="{% url 'expenses:report_detail' settlement.pk %}" class="font-semibold">{{ settlement.reference }}</a> · {{ settlement.get_status_display }}
-        · actual {{ settlement.total|intcomma }} {{ report.currency }}
-        {% if settlement.amount_due > 0 %}· {{ settlement.amount_due|intcomma }} to be paid to the employee{% elif settlement.amount_due < 0 %}· {{ settlement.amount_to_return|intcomma }} to be returned{% endif %}</span>
+      <span>{% translate "Settlement" %} <a href="{% url 'expenses:report_detail' settlement.pk %}" class="font-semibold">{{ settlement.reference }}</a> · {{ settlement.get_status_display }}
+        · {% translate "actual" %} {{ settlement.total|intcomma }} {{ report.currency }}
+        {% if settlement.amount_due > 0 %}· {{ settlement.amount_due|intcomma }} {% translate "to be paid to the employee" %}{% elif settlement.amount_due < 0 %}· {{ settlement.amount_to_return|intcomma }} {% translate "to be returned" %}{% endif %}</span>
     {% else %}
-      <span><strong>Not settled yet.</strong> After the trip or task, {% if can_create_settlement %}create the settlement and enter what you actually spent{% else %}the employee creates a settlement with the actual spending{% endif %}.</span>
+      <span><strong>{% translate "Not settled yet." %}</strong> {% translate "After the trip or task," %} {% if can_create_settlement %}{% translate "create the settlement and enter what you actually spent" %}{% else %}{% translate "the employee creates a settlement with the actual spending" %}{% endif %}.</span>
     {% endif %}
   </div>
 </div>
 {% endif %}
 {% if report.is_settlement %}
 <div class="mb-4 grid gap-3 sm:grid-cols-2">
-  <div class="card card-body"><div class="stat-label">Settles Cash Advance</div>
-    <div class="mt-1 text-sm">{% if report.settles %}<a href="{% url 'expenses:report_detail' report.settles.pk %}" class="font-semibold">{{ report.settles.reference }}</a> · advance {{ report.advance_total|intcomma }} {{ report.currency }} · actual {{ report.total|intcomma }} {{ report.currency }}{% endif %}</div></div>
-  <div class="card card-body {% if report.amount_due < 0 %}border-amber-300{% endif %}"><div class="stat-label">{% if report.amount_due > 0 %}To be paid to the employee{% elif report.amount_due < 0 %}To be returned to the company{% else %}Difference{% endif %}</div>
+  <div class="card card-body"><div class="stat-label">{% translate "Settles Cash Advance" %}</div>
+    <div class="mt-1 text-sm">{% if report.settles %}<a href="{% url 'expenses:report_detail' report.settles.pk %}" class="font-semibold">{{ report.settles.reference }}</a> · {% translate "advance" %} {{ report.advance_total|intcomma }} {{ report.currency }} · {% translate "actual" %} {{ report.total|intcomma }} {{ report.currency }}{% endif %}</div></div>
+  <div class="card card-body {% if report.amount_due < 0 %}border-amber-300{% endif %}"><div class="stat-label">{% if report.amount_due > 0 %}{% translate "To be paid to the employee" %}{% elif report.amount_due < 0 %}{% translate "To be returned to the company" %}{% else %}{% translate "Difference" %}{% endif %}</div>
     <div class="mt-1 text-lg font-semibold tabular-nums">{% if report.amount_due < 0 %}{{ report.amount_to_return|intcomma }}{% else %}{{ report.amount_due|intcomma }}{% endif %} {{ report.currency }}</div>
-    {% if report.amount_due < 0 %}<div class="text-xs text-slate-600">{% if report.return_payment_date %}Returned on {{ report.return_payment_date|date:"DATE_FORMAT" }}{% else %}Return date not entered{% endif %}{% if report.return_proof %} · <a href="{% url 'expenses:return_proof_download' report.pk %}"><i class="bi bi-paperclip"></i> {{ report.return_proof_filename|truncatechars:24 }}</a>{% endif %}</div>{% endif %}</div>
+    {% if report.amount_due < 0 %}<div class="text-xs text-slate-600">{% if report.return_payment_date %}{% translate "Returned on" %} {{ report.return_payment_date|date:"DATE_FORMAT" }}{% else %}{% translate "Return date not entered" %}{% endif %}{% if report.return_proof %} · <a href="{% url 'expenses:return_proof_download' report.pk %}"><i class="bi bi-paperclip"></i> {{ report.return_proof_filename|truncatechars:24 }}</a>{% endif %}</div>{% endif %}</div>
 </div>
 {% endif %}
 
 <div class="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-  <div class="card card-body"><div class="stat-label">{% if report.is_settlement %}Actual total{% elif report.is_cash_advance %}Advance requested{% else %}Total{% endif %}</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</div></div>
-  <div class="card card-body"><div class="stat-label">Approval</div>
-    <div class="mt-1 text-sm">{% if report.approved_at %}Approved {{ report.approved_at|date:"DATE_FORMAT" }} by {{ report.approved_by|person }}{% if report.approved_on_behalf_of %} <span class="text-slate-500">on behalf of {{ report.approved_on_behalf_of|person }}</span>{% endif %}{% elif report.submitted_at and report.status == 'pending_approval' %}Submitted {{ report.submitted_at|date:"DATE_FORMAT" }}{% if pending_with %}<div class="text-slate-500">Waiting for {{ pending_with|join:", " }}</div>{% endif %}{% else %}–{% endif %}</div></div>
+  <div class="card card-body"><div class="stat-label">{% if report.is_settlement %}{% translate "Actual total" %}{% elif report.is_cash_advance %}{% translate "Advance requested" %}{% else %}{% translate "Total" %}{% endif %}</div><div class="mt-1 text-2xl font-semibold tabular-nums">{{ report.total|intcomma }} {{ report.currency|default:"" }}</div></div>
+  <div class="card card-body"><div class="stat-label">{% translate "Approval" %}</div>
+    <div class="mt-1 text-sm">{% if report.approved_at %}{% translate "Approved" %} {{ report.approved_at|date:"DATE_FORMAT" }} {% translate "by" %} {{ report.approved_by|person }}{% if report.approved_on_behalf_of %} <span class="text-slate-500">{% translate "on behalf of" %} {{ report.approved_on_behalf_of|person }}</span>{% endif %}{% elif report.submitted_at and report.status == 'pending_approval' %}{% translate "Submitted" %} {{ report.submitted_at|date:"DATE_FORMAT" }}{% if pending_with %}<div class="text-slate-500">{% translate "Waiting for" %} {{ pending_with|join:", " }}</div>{% endif %}{% else %}–{% endif %}</div></div>
   <div class="card card-body"><div class="stat-label">NetSuite</div>
-    <div class="mt-1 text-sm">{% if report.ns_internal_id %}{{ report.ns_tran_id|default:report.ns_internal_id }}{% if report.ns_status %} · {{ report.ns_status }}{% endif %}{% elif report.status == 'approved' %}{{ report.get_sync_status_display }}{% if report.sync_status == 'not_sent' %} – queued{% endif %}{% else %}–{% endif %}</div></div>
-  <div class="card card-body"><div class="stat-label">Payment</div>
-    <div class="mt-1 text-sm">{% if report.status == 'paid' %}Paid {{ report.paid_date|date:"DATE_FORMAT" }}{% if report.payment_reference %} · {{ report.payment_reference }}{% endif %}{% elif report.is_settlement and report.amount_due <= 0 and report.status == 'approved' %}Nothing to pay to the employee{% elif report.status == 'approved' and report.ns_internal_id %}Awaiting payment{% else %}–{% endif %}</div></div>
+    <div class="mt-1 text-sm">{% if report.ns_internal_id %}{{ report.ns_tran_id|default:report.ns_internal_id }}{% if report.ns_status %} · {{ report.ns_status }}{% endif %}{% elif report.status == 'approved' %}{{ report.get_sync_status_display }}{% if report.sync_status == 'not_sent' %} {% translate "– queued" %}{% endif %}{% else %}–{% endif %}</div></div>
+  <div class="card card-body"><div class="stat-label">{% translate "Payment" %}</div>
+    <div class="mt-1 text-sm">{% if report.status == 'paid' %}{% translate "Paid" %} {{ report.paid_date|date:"DATE_FORMAT" }}{% if report.payment_reference %} · {{ report.payment_reference }}{% endif %}{% elif report.is_settlement and report.amount_due <= 0 and report.status == 'approved' %}{% translate "Nothing to pay to the employee" %}{% elif report.status == 'approved' and report.ns_internal_id %}{% translate "Awaiting payment" %}{% else %}–{% endif %}</div></div>
 </div>
 
 {% if approval_chain %}
 <div class="card mb-4">
-  <div class="card-header flex flex-wrap items-center justify-between gap-2"><span><i class="bi bi-diagram-3"></i> Approval chain</span><span class="text-xs font-normal text-slate-500">Rule: {{ approval_chain.0.rule }}</span></div>
+  <div class="card-header flex flex-wrap items-center justify-between gap-2"><span><i class="bi bi-diagram-3"></i> {% translate "Approval chain" %}</span><span class="text-xs font-normal text-slate-500">{% translate "Rule:" %} {{ approval_chain.0.rule }}</span></div>
   <ol class="flex flex-wrap gap-2 p-4 text-sm">
     {% for s in approval_chain %}
     <li class="min-w-48 flex-1 rounded-md border px-3 py-2 {% if s.current and report.status == 'pending_approval' %}border-amber-300 bg-amber-50{% elif s.status == 'approved' %}border-emerald-200 bg-emerald-50{% else %}border-slate-200 bg-slate-50 text-slate-500{% endif %}">
-      <div class="text-xs font-semibold tracking-wide uppercase">Step {{ s.sequence }} · {{ s.status_display }}{% if s.current and report.status == 'pending_approval' %} (current){% endif %}</div>
+      <div class="text-xs font-semibold tracking-wide uppercase">{% translate "Step" %} {{ s.sequence }} · {{ s.status_display }}{% if s.current and report.status == 'pending_approval' %} {% translate "(current)" %}{% endif %}</div>
       <div class="font-medium">{{ s.label }}</div>
-      {% if s.status == 'approved' %}<div class="text-xs">by {{ s.acted_by }}{% if s.on_behalf_of %} on behalf of {{ s.on_behalf_of }}{% endif %} · {{ s.acted_at|date:"DATE_FORMAT" }}</div>
+      {% if s.status == 'approved' %}<div class="text-xs">{% translate "by" %} {{ s.acted_by }}{% if s.on_behalf_of %} {% translate "on behalf of" %} {{ s.on_behalf_of }}{% endif %} · {{ s.acted_at|date:"DATE_FORMAT" }}</div>
       {% elif s.status == 'pending' and s.approver %}<div class="text-xs">{{ s.approver }}</div>{% endif %}
+      {% if s.bounced and report.status == 'pending_approval' %}<div class="mt-1 text-xs text-red-700"><i class="bi bi-envelope-exclamation"></i> {% translate "E-mails to" %} {{ s.bounced|join:", " }} {% translate "bounce: they are not notified. They still see it under Approvals." %}</div>{% endif %}
       {% if s.note %}<div class="text-xs italic">{{ s.note }}</div>{% endif %}
     </li>
     {% endfor %}
@@ -109,7 +111,7 @@
 
 <div class="card mb-4 overflow-x-auto">
 <table class="table">
-  <thead><tr><th>Date</th><th>Category</th><th>Memo</th>{% if report.is_settlement %}<th class="text-right">Advance</th>{% endif %}<th class="text-right">{% if report.is_settlement %}Actual{% else %}Foreign amount{% endif %}</th><th class="text-right">Rate</th><th class="text-right">Amount ({{ report.currency|default:"base" }})</th>{% for f in line_fields %}<th>{{ f.label }}</th>{% endfor %}<th>Receipt</th></tr></thead>
+  <thead><tr><th>{% translate "Date" %}</th><th>{% translate "Category" %}</th><th>{% translate "Memo" %}</th>{% if report.is_settlement %}<th class="text-right">{% translate "Advance" %}</th>{% endif %}<th class="text-right">{% if report.is_settlement %}{% translate "Actual" %}{% else %}{% translate "Foreign amount" %}{% endif %}</th><th class="text-right">{% translate "Rate" %}</th><th class="text-right">{% translate "Amount" %} ({{ report.currency|default:"base" }})</th>{% for f in line_fields %}<th>{{ f.label }}</th>{% endfor %}<th>{% translate "Receipt" %}</th></tr></thead>
   <tbody>
   {% for line in lines %}
   <tr>
@@ -121,7 +123,7 @@
     {% for value in line.custom_cells %}<td>{{ value|default:"–" }}</td>{% endfor %}
     <td>{% if line.receipt %}<a href="{% url 'expenses:receipt_download' line.pk %}"><i class="bi bi-paperclip"></i> {{ line.receipt_filename|truncatechars:28 }}</a>{% else %}<span class="text-slate-400">–</span>{% endif %}</td>
   </tr>
-  {% empty %}<tr><td colspan="{{ line_fields|length|add:8 }}" class="py-6 text-center text-slate-500">No lines.</td></tr>
+  {% empty %}<tr><td colspan="{{ line_fields|length|add:8 }}" class="py-6 text-center text-slate-500">{% translate "No lines." %}</td></tr>
   {% endfor %}
   </tbody>
 </table>
@@ -129,25 +131,25 @@
 
 {% if can_approve %}
 <div class="card card-body mb-4 border-amber-300">
-  <h2 class="mb-3 text-lg font-semibold">Your approval {% if my_role %}<span class="badge ml-1 bg-amber-100 align-middle text-amber-800">{{ my_role }}</span>{% endif %}</h2>
+  <h2 class="mb-3 text-lg font-semibold">{% translate "Your approval" %} {% if my_role %}<span class="badge ml-1 bg-amber-100 align-middle text-amber-800">{{ my_role }}</span>{% endif %}</h2>
   <div class="flex flex-wrap items-start gap-3">
-    <form method="post" action="{% url 'expenses:report_approve' report.pk %}">{% csrf_token %}<button class="btn btn-success"><i class="bi bi-check-lg"></i> Approve</button></form>
+    <form method="post" action="{% url 'expenses:report_approve' report.pk %}">{% csrf_token %}<button class="btn btn-success"><i class="bi bi-check-lg"></i> {% translate "Approve" %}</button></form>
     <form method="post" action="{% url 'expenses:report_reject' report.pk %}" class="flex min-w-64 flex-1 gap-2">{% csrf_token %}
-      {{ reject_form.reason }}<button class="btn btn-danger self-start">Reject</button>
+      {{ reject_form.reason }}<button class="btn btn-danger self-start">{% translate "Reject" %}</button>
     </form>
   </div>
 </div>
 {% endif %}
 
 <div class="card mb-4" id="comments">
-  <div class="card-header flex items-center gap-2"><i class="bi bi-chat-left-text"></i> Communication{% if comments %} <span class="text-slate-400">({{ comments|length }})</span>{% endif %}</div>
+  <div class="card-header flex items-center gap-2"><i class="bi bi-chat-left-text"></i> {% translate "Communication" %}{% if comments %} <span class="text-slate-400">({{ comments|length }})</span>{% endif %}</div>
   {% if comments %}
   <ol class="divide-y divide-slate-100">
     {% for c in comments %}
     <li class="px-4 py-3">
       <div class="flex flex-wrap items-baseline gap-x-2 text-sm">
-        <strong>{% if c.author %}{{ c.author|person }}{% else %}Former user{% endif %}</strong>
-        {% if c.author_id == report.employee.user_id %}<span class="badge badge-draft">Employee</span>{% endif %}
+        <strong>{% if c.author %}{{ c.author|person }}{% else %}{% translate "Former user" %}{% endif %}</strong>
+        {% if c.author_id == report.employee.user_id %}<span class="badge badge-draft">{% translate "Employee" %}</span>{% endif %}
         <span class="tabular-nums text-xs text-slate-500">{{ c.created_at|date:"Y-m-d H:i" }}</span>
       </div>
       <p class="mt-1 text-sm whitespace-pre-line text-slate-800">{{ c.text }}</p>
@@ -156,22 +158,22 @@
   </ol>
   {% endif %}
   <form method="post" action="{% url 'expenses:report_comment' report.pk %}" class="flex flex-col gap-2 border-t border-slate-100 p-4">{% csrf_token %}
-    <label class="sr-only" for="comment-text">Comment</label>
-    <textarea id="comment-text" name="text" rows="2" maxlength="4000" class="input" placeholder="Ask a question or add a note. Everyone involved in this report gets it by e-mail." required></textarea>
-    <button class="btn btn-secondary self-start"><i class="bi bi-send"></i> Add comment</button>
+    <label class="sr-only" for="comment-text">{% translate "Comment" %}</label>
+    <textarea id="comment-text" name="text" rows="2" maxlength="4000" class="input" placeholder="{% translate 'Ask a question or add a note. Everyone involved in this report gets it by e-mail.' %}" required></textarea>
+    <button class="btn btn-secondary self-start"><i class="bi bi-send"></i> {% translate "Add comment" %}</button>
   </form>
 </div>
 
 {% if history %}
 <details class="card mb-4" {% if request.GET.history %}open{% endif %}>
-  <summary class="card-header cursor-pointer select-none"><i class="bi bi-clock-history"></i> History ({{ history|length }})</summary>
+  <summary class="card-header cursor-pointer select-none"><i class="bi bi-clock-history"></i> {% translate "History" %} ({{ history|length }})</summary>
   <ol class="divide-y divide-slate-100 text-sm">
     {% for h in history %}
     <li class="px-4 py-2.5">
       <div class="flex flex-wrap items-baseline gap-x-2">
         <span class="tabular-nums text-slate-500">{{ h.when|date:"Y-m-d H:i" }}</span>
-        <strong>{% if h.user %}{{ h.user|person }}{% else %}System{% endif %}</strong>
-        <span class="text-slate-600">{{ h.action }} {% if h.what == "Report" %}the report{% else %}{{ h.what }}{% endif %}</span>
+        <strong>{% if h.user %}{{ h.user|person }}{% else %}{% translate "System" %}{% endif %}</strong>
+        <span class="text-slate-600">{{ h.action }} {% if h.what == "Report" %}{% translate "the report" %}{% else %}{{ h.what }}{% endif %}</span>
         {% if h.reason %}<span class="badge badge-draft">{{ h.reason }}</span>{% endif %}
       </div>
       {% if h.changes %}
@@ -187,16 +189,16 @@
 
 {% if can_reject_approved %}
 <div class="card card-body mb-4 border-amber-300">
-  <h2 class="mb-1 text-lg font-semibold">Return to the employee</h2>
-  <p class="mb-3 text-sm text-slate-600">This report is approved but has no NetSuite transaction{% if report.sync_status == 'failed' %} (the push to NetSuite failed){% endif %}. Rejecting it sends it back to {{ report.employee.name }} as Draft; after they resubmit and it is approved, a new NetSuite transaction is created.</p>
+  <h2 class="mb-1 text-lg font-semibold">{% translate "Return to the employee" %}</h2>
+  <p class="mb-3 text-sm text-slate-600">{% translate "This report is approved but has no NetSuite transaction" %}{% if report.sync_status == 'failed' %} {% translate "(the push to NetSuite failed)" %}{% endif %}{% translate ". Rejecting it sends it back to" %} {{ report.employee.name }} {% translate "as Draft; after they resubmit and it is approved, a new NetSuite transaction is created." %}</p>
   <form method="post" action="{% url 'expenses:report_reject' report.pk %}" class="flex flex-wrap gap-2">{% csrf_token %}
-    <div class="min-w-64 flex-1">{{ reject_form.reason }}</div><button class="btn btn-danger self-start">Reject</button>
+    <div class="min-w-64 flex-1">{{ reject_form.reason }}</div><button class="btn btn-danger self-start">{% translate "Reject" %}</button>
   </form>
 </div>
 {% endif %}
 
 {% if can_sync and integration_logs %}
-<h2 class="mb-2 text-sm font-semibold text-slate-500">Integration log (this report)</h2>
+<h2 class="mb-2 text-sm font-semibold text-slate-500">{% translate "Integration log (this report)" %}</h2>
 {% with logs=integration_logs %}{% include "expenses/_integration_log_table.html" %}{% endwith %}
 {% endif %}
 {% endblock %}

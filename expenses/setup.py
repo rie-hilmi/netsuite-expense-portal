@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Callable
 
+from django.utils.translation import gettext as _
 from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
@@ -911,6 +912,17 @@ def _segment(key, label, singular, model, extra):
                       queryset=lambda: model.objects.select_related(*{"parent", extra[-1].label.lower()}))
 
 
+
+def _email_bounces():
+    """Annotation: the member's e-mail address is suppressed (bounced or complained, tenants/mail.py)."""
+    from django.db.models import Exists, OuterRef
+    from django.db.models.functions import Lower
+
+    from tenants.models import EmailSuppression
+
+    return Exists(EmailSuppression.objects.filter(email=Lower(OuterRef("user__email"))))
+
+
 SECTIONS = [
     Section("approval-rules", "Approval rules", "approval rule", "diagram-3", ApprovalRule,
             [col("Priority", "priority", "tabular-nums"), col("Name", "name"), col("Active", "is_active")],
@@ -996,12 +1008,13 @@ SECTIONS = [
                  "column), each sent to a NetSuite custom field. Fields with values cannot be deleted: "
                  "deactivate them instead."),
     Section("users", "Users", "user", "person-badge", Membership,
-            [col("E-mail", lambda m: m.user.email or m.user.username), col("Name", lambda m: m.user.get_full_name()),
+            [col("E-mail", lambda m: (m.user.email or m.user.username) + (" (bounces)" if m.email_bounces else "")),
+             col("Name", lambda m: m.user.get_full_name()),
              col("Roles", lambda m: ", ".join(r.name for r in m.roles.all()) or "–"),
              col("Administrator", "is_admin"), col("Active", "is_active")],
             form=MemberForm, can_delete=False, search=("user__email", "user__first_name", "user__last_name"),
-            queryset=lambda: Membership.objects.select_related("user").prefetch_related("roles").order_by(
-                "user__email"),
+            queryset=lambda: Membership.objects.select_related("user").prefetch_related("roles").annotate(
+                email_bounces=_email_bounces()).order_by("user__email"),
             help="People with access to this account. One login per e-mail address: someone who works for "
                  "several accounts uses the same login and switches between them. Remove access by "
                  "unticking Active, so their history stays.",
@@ -1073,19 +1086,19 @@ def menu(request, approval_count=0, has_team=False, onboarding=None):
         return {"label": label, "url": url, "icon": icon, "active": active, "badge": badge}
 
     expense = [
-        item("My reports", reverse("expenses:report_list"), "receipt",
+        item(_("My reports"), reverse("expenses:report_list"), "receipt",
              url_name in ("report_list", "report_create", "report_detail", "report_edit")),
-        item("Approvals", reverse("expenses:approval_list"), "check2-square", url_name == "approval_list",
+        item(_("Approvals"), reverse("expenses:approval_list"), "check2-square", url_name == "approval_list",
              approval_count or None),
     ]
     if has_team:
-        expense.append(item("Team reports", reverse("expenses:team_list"), "people", url_name == "team_list"))
-    expense.append(item("Out of office", reverse("expenses:delegations"), "calendar-x", url_name == "delegations"))
+        expense.append(item(_("Team reports"), reverse("expenses:team_list"), "people", url_name == "team_list"))
+    expense.append(item(_("Out of office"), reverse("expenses:delegations"), "calendar-x", url_name == "delegations"))
 
     setup = []
     if onboarding is not None:
         done, total = onboarding
-        setup.append(item("Getting started", reverse("expenses:getting_started"), "rocket-takeoff",
+        setup.append(item(_("Getting started"), reverse("expenses:getting_started"), "rocket-takeoff",
                           url_name == "getting_started", f"{done}/{total}" if done < total else None))
     for s in SECTIONS:
         if s.family or not s.allowed(user):
@@ -1098,33 +1111,33 @@ def menu(request, approval_count=0, has_team=False, onboarding=None):
         setup.append(item(FAMILIES["netsuite"], netsuite_tabs[0].list_url(), "database",
                           bool(current and current.family == "netsuite")))
     if is_account_admin(user) and getattr(request, "tenant", None):
-        setup.append(item("Account settings", reverse("tenants:account_settings"), "gear",
+        setup.append(item(_("Account settings"), reverse("tenants:account_settings"), "gear",
                           url_name == "account_settings"))
     if has_any_perm(user, NetSuiteConnection):
-        setup.append(item("NetSuite connection", reverse("expenses:netsuite_connection"), "plug",
+        setup.append(item(_("NetSuite connection"), reverse("expenses:netsuite_connection"), "plug",
                           url_name == "netsuite_connection"))
     if user.has_perm("expenses.sync_expensereport"):
-        setup.append(item("NetSuite integration", reverse("expenses:integration"), "arrow-left-right",
+        setup.append(item(_("NetSuite integration"), reverse("expenses:integration"), "arrow-left-right",
                           url_name == "integration"))
     if user.has_perm("expenses.view_integrationlog") and not user.has_perm("expenses.sync_expensereport"):
-        setup.append(item("Integration log", reverse("expenses:integration"), "journal-text",
+        setup.append(item(_("Integration log"), reverse("expenses:integration"), "journal-text",
                           url_name == "integration"))
 
-    groups = [{"label": "Expense", "items": expense}]
+    groups = [{"label": _("Expense"), "items": expense}]
     from .searches import available
     from .models import SavedSearch
 
     pinned = list(available(user).filter(show_in_menu=True).order_by("name").values_list("pk", "name"))
     if pinned or user.has_perm("expenses.add_savedsearch") or SavedSearch.objects.exists():
         current_search = match.kwargs.get("pk") if match and url_name.startswith("search_") else None
-        found = [item("Saved searches", reverse("expenses:search_list"), "search",
+        found = [item(_("Saved searches"), reverse("expenses:search_list"), "search",
                       url_name in ("search_list", "search_add") or (url_name.startswith("search_")
                                                                      and current_search not in {p for p, _ in pinned}))]
         found += [item(name, reverse("expenses:search_run", args=[pk]), "table", current_search == pk)
                   for pk, name in pinned]
-        groups.append({"label": "Searches", "items": found})
+        groups.append({"label": _("Searches"), "items": found})
     if setup:
-        groups.append({"label": "Setup", "items": setup})
+        groups.append({"label": _("Setup"), "items": setup})
     return groups
 
 

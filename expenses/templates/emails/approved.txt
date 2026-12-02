@@ -1,2 +1,2 @@
-{% load portal_extras %}{% autoescape off %}Your expense report {{ report.reference }} was approved{% if report.approved_by %} by {{ report.approved_by|person }}{% endif %}. It will be reimbursed through NetSuite.
+{% load portal_extras i18n %}{% autoescape off %}{% if report.approved_by %}{% blocktranslate with ref=report.reference who=report.approved_by|person %}Your expense report {{ ref }} was approved by {{ who }}. It will be reimbursed through NetSuite.{% endblocktranslate %}{% else %}{% blocktranslate with ref=report.reference %}Your expense report {{ ref }} was approved. It will be reimbursed through NetSuite.{% endblocktranslate %}{% endif %}
 {% include "emails/_details.txt" %}{% endautoescape %}

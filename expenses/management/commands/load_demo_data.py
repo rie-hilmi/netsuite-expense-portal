@@ -85,6 +85,7 @@ class Command(BaseCommand):
         Tenant.objects.filter(pk=first.pk, plan=None).update(plan=plans["Business"])
         Tenant.objects.filter(pk=second.pk, plan=None).update(
             plan=plans["Starter"], trial_ends_on=timezone.localdate() + timedelta(days=14))
+        Tenant.objects.filter(pk=second.pk).update(language="id")      # shows the account default language
         record_all()
 
         self.stdout.write(self.style.SUCCESS(
@@ -94,7 +95,7 @@ class Command(BaseCommand):
             "  finance@example.com    expense delegate of Alex Manager: can enter reports for him\n"
             "  staff@ / employee@ / finance@example.com, approvers cfo@, sales.director@, eng.lead@, "
             "treasury@, country.manager@, engineer@example.com\n"
-            "  admin@second.example.com   administrator of Second Company only\n"
+            "  admin@second.example.com   administrator of Second Company only (pages in Indonesian)\n"
             "  platform@example.com   system owner: Django admin at /admin/ (accounts)"))
 
 

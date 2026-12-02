@@ -1,5 +1,5 @@
-{% autoescape off %}{{ report.employee.name }} submitted expense report {{ report.reference }} for your approval.
+{% load i18n %}{% autoescape off %}{% blocktranslate with name=report.employee.name ref=report.reference %}{{ name }} submitted expense report {{ ref }} for your approval.{% endblocktranslate %}
 {% if approve_url %}
-Approve: {{ approve_url }}
-Reject (with a reason): {{ reject_url }}
+{% translate "Approve" %}: {{ approve_url }}
+{% translate "Reject (with a reason)" %}: {{ reject_url }}
 {% endif %}{% include "emails/_details.txt" %}{% endautoescape %}

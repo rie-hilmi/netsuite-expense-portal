@@ -5,6 +5,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator, MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
+from django.utils.translation import gettext_lazy as _
 from django.db.models import F, Sum
 from django.utils import timezone
 from simple_history.models import HistoricalRecords
@@ -164,9 +165,9 @@ class ExpenseTransactionType(NetSuiteRecord):
     """
 
     class Kind(models.TextChoices):
-        REIMBURSEMENT = "reimbursement", "Reimbursement"
-        PETTY_CASH = "petty_cash", "Petty Cash"
-        CASH_ADVANCE = "cash_advance", "Cash Advance"
+        REIMBURSEMENT = "reimbursement", _("Reimbursement")
+        PETTY_CASH = "petty_cash", _("Petty Cash")
+        CASH_ADVANCE = "cash_advance", _("Cash Advance")
 
     kind = models.CharField(max_length=20, choices=Kind.choices, default=Kind.REIMBURSEMENT)
 
@@ -238,19 +239,19 @@ class ExpenseReport(TenantOwned):
     class Status(models.TextChoices):
         """Document status, as shown to users (mirrors the NetSuite lifecycle)."""
 
-        DRAFT = "draft", "Draft"                                # being entered, or returned by the approver
-        PENDING_APPROVAL = "pending_approval", "Pending Approval"
-        APPROVED = "approved", "Approved"                      # approved in the portal, posted (or queued) to NetSuite
-        PAID = "paid", "Paid"                                  # set by NetSuite when the employee is reimbursed
+        DRAFT = "draft", _("Draft")                                # being entered, or returned by the approver
+        PENDING_APPROVAL = "pending_approval", _("Pending Approval")
+        APPROVED = "approved", _("Approved")                      # approved in the portal, posted (or queued) to NetSuite
+        PAID = "paid", _("Paid")                                  # set by NetSuite when the employee is reimbursed
 
     class SyncStatus(models.TextChoices):
         """Technical state of the push to NetSuite, separate from the document status."""
 
-        NOT_SENT = "not_sent", "Not sent"
-        SENT = "sent", "Posted to NetSuite"
-        FAILED = "failed", "Sync failed"
-        DELETED = "deleted", "Deleted in NetSuite"   # not re-sent; the approver rejects it
-        NOT_NEEDED = "not_needed", "Nothing to post"  # settlement where every actual amount is zero
+        NOT_SENT = "not_sent", _("Not sent")
+        SENT = "sent", _("Posted to NetSuite")
+        FAILED = "failed", _("Sync failed")
+        DELETED = "deleted", _("Deleted in NetSuite")   # not re-sent; the approver rejects it
+        NOT_NEEDED = "not_needed", _("Nothing to post")  # settlement where every actual amount is zero
 
     EDITABLE_STATUSES = {Status.DRAFT}
 
@@ -855,9 +856,9 @@ class ReportApprovalStep(TenantScoped):
     """
 
     class StepStatus(models.TextChoices):
-        PENDING = "pending", "Waiting"
-        APPROVED = "approved", "Approved"
-        SKIPPED = "skipped", "Skipped"
+        PENDING = "pending", _("Waiting")
+        APPROVED = "approved", _("Approved")
+        SKIPPED = "skipped", _("Skipped")
 
     TENANT_PATH = "report__tenant"
 

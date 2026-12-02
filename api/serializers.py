@@ -731,13 +731,22 @@ class LoginSerializer(TokenObtainPairSerializer):
                                 help_text="6-digit authenticator code or a recovery code (two-factor logins)")
 
     def validate(self, attrs):
-        data = super().validate(attrs)
-        from tenants import security
+        from tenants import lockout, security
 
+        request = self.context.get("request")
+        typed = attrs.get(self.username_field, "")
+        minutes = lockout.locked_minutes(typed, lockout.client_ip(request))
+        if minutes:
+            lockout.record(request, typed, False, locked_out=True)
+            raise serializers.ValidationError({"detail": lockout.message(minutes)})
+        data = super().validate(attrs)
+        email = self.user.email or self.user.get_username()
         if security.has_two_factor(self.user):
             code = self.initial_data.get("otp", "")
             if not code:
                 raise serializers.ValidationError({"otp": "This login uses two-factor authentication: send otp."})
             if not security.verify(self.user, code):
+                lockout.record(request, email, False, stage="code")
                 raise serializers.ValidationError({"otp": "The code is not right."})
+        lockout.record(request, email, True)
         return data

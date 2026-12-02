@@ -77,12 +77,14 @@ TESTING = sys.argv[1:2] == ["test"]
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "config.csp.ContentSecurityPolicyMiddleware",   # CSP header with a per-request script nonce
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "tenants.middleware.TenantMiddleware",  # active account + role (must come before anything that queries data)
+    "tenants.i18n.LanguageMiddleware",  # the person's language, else the account's, else the browser's
     "expenses.org.OrgChartMiddleware",  # org chart cached per request (approval routing)
     "expenses.employee_context.ActiveEmployeeMiddleware",
     "simple_history.middleware.HistoryRequestMiddleware",  # records who made each change
@@ -104,6 +106,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "expenses.context_processors.portal",
+                "config.csp.nonce",
             ],
         },
     },
@@ -145,7 +148,11 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
-LANGUAGE_CODE = "en-us"
+# Languages (tenants/i18n.py): each person picks theirs (user menu → Security & language); otherwise the
+# account's default language, otherwise the browser's. Translations live in locale/<code>/LC_MESSAGES.
+LANGUAGE_CODE = "en"
+LANGUAGES = [("en", "English"), ("id", "Bahasa Indonesia")]
+LOCALE_PATHS = [BASE_DIR / "locale"]
 TIME_ZONE = os.environ.get("DJANGO_TIME_ZONE", "UTC")
 USE_I18N = True
 USE_TZ = True
@@ -270,6 +277,7 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 25,
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "NUM_PROXIES": int(os.environ.get("NUM_PROXIES", "0" if DEBUG else "1")),
     "DEFAULT_THROTTLE_CLASSES": [
         "rest_framework.throttling.AnonRateThrottle",
         "rest_framework.throttling.UserRateThrottle",
@@ -341,9 +349,14 @@ Q_CLUSTER = {
 # ---------------------------------------------------------------------------
 # Email notifications (sent by the background worker)
 # ---------------------------------------------------------------------------
-EMAIL_BACKEND = os.environ.get(
+# EMAIL_BACKEND (env) is the real sender; every message first passes tenants.mail.SuppressingBackend, which
+# drops addresses that bounced or complained (reported by the provider's webhook, see README).
+EMAIL_DELIVERY_BACKEND = os.environ.get(
     "EMAIL_BACKEND",
     "django.core.mail.backends.console.EmailBackend" if DEBUG else "django.core.mail.backends.smtp.EmailBackend")
+EMAIL_BACKEND = "tenants.mail.SuppressingBackend"
+# Secret part of the bounce webhook URL: /webhooks/email/<provider>/<EMAIL_WEBHOOK_TOKEN>/ (empty: webhook off)
+EMAIL_WEBHOOK_TOKEN = os.environ.get("EMAIL_WEBHOOK_TOKEN", "")
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "localhost")
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
@@ -360,6 +373,31 @@ EMAIL_ACTION_DAYS = int(os.environ.get("EMAIL_ACTION_DAYS", "7"))
 PASSWORD_RESET_TIMEOUT = int(os.environ.get("PASSWORD_LINK_DAYS", "14")) * 86400
 # Used to build links in emails, e.g. https://expenses.example.com
 PORTAL_BASE_URL = os.environ.get("PORTAL_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+
+# Account data export (tenants/lifecycle.py): how long the zip can be downloaded
+EXPORT_KEEP_DAYS = int(os.environ.get("EXPORT_KEEP_DAYS", "7"))
+
+# Monitoring (tenants/monitoring.py)
+HEALTHZ_TOKEN = os.environ.get("HEALTHZ_TOKEN", "")                     # protects /healthz/deep/
+OPS_ALERT_EMAILS = [e.strip() for e in os.environ.get("OPS_ALERT_EMAILS", "").split(",") if e.strip()]
+MONITOR_WORKER_STALE_MINUTES = int(os.environ.get("MONITOR_WORKER_STALE_MINUTES", "25"))
+MONITOR_QUEUE_MAX = int(os.environ.get("MONITOR_QUEUE_MAX", "200"))
+MONITOR_FAILED_JOBS_MAX = int(os.environ.get("MONITOR_FAILED_JOBS_MAX", "0"))
+MONITOR_SYNC_FAILED_MAX = int(os.environ.get("MONITOR_SYNC_FAILED_MAX", "20"))
+MONITOR_REALERT_MINUTES = int(os.environ.get("MONITOR_REALERT_MINUTES", "60"))
+
+# Content Security Policy (config/csp.py)
+CSP_ENABLED = env_bool("CSP_ENABLED", True)
+CSP_REPORT_ONLY = env_bool("CSP_REPORT_ONLY", False)
+CSP_EXTRA_IMG_SRC = [h for h in os.environ.get("CSP_EXTRA_IMG_SRC", "").split() if h]
+
+# Sign-in lockout (tenants/lockout.py)
+LOGIN_MAX_FAILURES = int(os.environ.get("LOGIN_MAX_FAILURES", "5"))          # per e-mail address
+LOGIN_IP_MAX_FAILURES = int(os.environ.get("LOGIN_IP_MAX_FAILURES", "30"))   # per IP address
+LOGIN_LOCKOUT_MINUTES = int(os.environ.get("LOGIN_LOCKOUT_MINUTES", "15"))
+LOGIN_ATTEMPT_RETENTION_DAYS = int(os.environ.get("LOGIN_ATTEMPT_RETENTION_DAYS", "90"))
+# Proxies in front of the app (the platform's load balancer): the client IP is read from X-Forwarded-For.
+NUM_PROXIES = int(os.environ.get("NUM_PROXIES", "0" if DEBUG else "1"))
 
 # Expense policy (expenses/policy.py)
 EXPENSE_MAX_AGE_DAYS = int(os.environ.get("EXPENSE_MAX_AGE_DAYS", "90"))       # 0 = no limit
@@ -380,6 +418,7 @@ LOGGING = {
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": os.environ.get("LOG_LEVEL", "WARNING")},
     "loggers": {
+        "security.csp": {"handlers": ["console"], "level": "WARNING", "propagate": False},
         "netsuite": {"handlers": ["console"], "level": os.environ.get("NETSUITE_LOG_LEVEL", "INFO"),
                      "propagate": False},
         "expenses": {"handlers": ["console"], "level": "INFO", "propagate": False},

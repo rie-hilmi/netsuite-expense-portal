@@ -31,6 +31,12 @@ def activate_for(request, user):
         if not has_two_factor(user):
             raise exceptions.PermissionDenied(f"{choice.tenant.name} requires two-factor authentication: "
                                               "set it up in the portal (user menu → Security) first.")
+    if choice.role_key != "admin":
+        from tenants.models import SsoConfig
+
+        if SsoConfig.all_tenants.filter(tenant=choice.tenant, enabled=True, enforce=True).exists():
+            raise exceptions.PermissionDenied(f"{choice.tenant.name} requires single sign-on, which the mobile "
+                                              "API does not support yet: use the web portal.")
     _current.set(choice.tenant)   # reset by TenantMiddleware when the request ends
     from tenants.context import activate_time_zone
 

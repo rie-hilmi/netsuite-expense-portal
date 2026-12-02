@@ -34,6 +34,17 @@ class EmailBackend(ModelBackend):
         login = (email or username or kwargs.get(get_user_model().USERNAME_FIELD) or "").strip()
         if not login or password is None:
             return None
+        from . import lockout
+
+        if lockout.locked_minutes(login, lockout.client_ip(request)):
+            lockout.record(request, login, False, locked_out=True)
+            return None
+        user = self._check(login, password)
+        if user is None:
+            lockout.record(request, login, False)
+        return user
+
+    def _check(self, login, password):
         User = get_user_model()
         if "@" in login:
             user = User.objects.filter(email__iexact=login).order_by("pk").first()

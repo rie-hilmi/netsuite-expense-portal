@@ -1,10 +1,10 @@
-{% load static %}<!doctype html>
-<html lang="en">
+{% load static i18n %}<!doctype html>
+{% get_current_language as LANGUAGE_CODE %}<html lang="{{ LANGUAGE_CODE }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}ClaimBucket{% endblock %}</title>
-  <script>try { if (localStorage.getItem('sidebar') === 'collapsed') document.documentElement.dataset.sidebar = 'collapsed'; } catch (e) {}</script>
+  <script nonce="{{ csp_nonce }}">try { if (localStorage.getItem('sidebar') === 'collapsed') document.documentElement.dataset.sidebar = 'collapsed'; } catch (e) {}</script>
   <link rel="preload" href="{% static 'vendor/fonts/inter-latin-wght-normal.woff2' %}" as="font" type="font/woff2" crossorigin>
   <link href="{% static 'css/app.css' %}" rel="stylesheet">
   <link href="{% static 'vendor/bootstrap-icons/bootstrap-icons.min.css' %}" rel="stylesheet">
@@ -12,14 +12,14 @@
 <body class="min-h-screen">
 {% if user.is_authenticated %}
 <header class="topbar">
-  <button type="button" class="icon-btn" data-sidebar-toggle aria-label="Show or hide the menu" aria-controls="sidebar"><i class="bi bi-list text-xl"></i></button>
+  <button type="button" class="icon-btn" data-sidebar-toggle aria-label="{% translate "Show or hide the menu" %}" aria-controls="sidebar"><i class="bi bi-list text-xl"></i></button>
   <a href="{% url 'expenses:report_list' %}" class="brand"><span class="brand-mark"><i class="bi bi-receipt"></i></span><span class="hidden sm:inline">ClaimBucket</span></a>
   {% if tenant %}
   <span class="h-6 w-px bg-slate-200" aria-hidden="true"></span>
   <span class="account-brand" title="{{ tenant.name }}">
     {% if tenant.logo %}<img src="{{ tenant.logo }}" alt="" class="account-logo">{% else %}<span class="account-logo account-logo-empty" aria-hidden="true">{{ tenant.name|first|upper }}</span>{% endif %}
     <span class="hidden truncate sm:inline">{{ tenant.name }}</span>
-    {% if account_menu.badge %}<span class="account-tag" title="{% if account_menu.badge == 'Demo' %}Demo mode: NetSuite is simulated{% else %}NetSuite sandbox account{% endif %}">{{ account_menu.badge }}</span>{% endif %}
+    {% if account_menu.badge %}<span class="account-tag" title="{% if account_menu.badge == 'Demo' %}{% translate "Demo mode: NetSuite is simulated" %}{% else %}{% translate "NetSuite sandbox account" %}{% endif %}">{{ account_menu.badge }}</span>{% endif %}
   </span>
   {% endif %}
 
@@ -39,9 +39,9 @@
           {% if role_choice %}<div class="truncate text-xs text-slate-500">{{ role_choice.tenant.name }} – {{ role_choice.role_name }}</div>{% endif %}
         </div>
         <form method="post" action="{% url 'logout' %}">{% csrf_token %}
-          <button class="user-menu-item w-full justify-between" role="menuitem">Log out <i class="bi bi-box-arrow-right"></i></button></form>
-        <a href="{% url 'tenants:switch_role' %}" class="user-menu-item" role="menuitem">View my roles</a>
-        <a href="{% url 'security' %}" class="user-menu-item" role="menuitem">Security <span class="text-xs text-slate-400">password, two-factor</span></a>
+          <button class="user-menu-item w-full justify-between" role="menuitem">{% translate "Log out" %} <i class="bi bi-box-arrow-right"></i></button></form>
+        <a href="{% url 'tenants:switch_role' %}" class="user-menu-item" role="menuitem">{% translate "View my roles" %}</a>
+        <a href="{% url 'security' %}" class="user-menu-item" role="menuitem">{% translate "Security & language" %} <span class="text-xs text-slate-400">{% translate "password, two-factor" %}</span></a>
         {% if account_menu %}
         <div class="user-menu-heading">{{ account_menu.current.tenant.name }}</div>
         {% for c in account_menu.roles %}
@@ -53,7 +53,7 @@
           {% endif %}
         {% endfor %}
         {% if account_menu.others %}
-        <div class="user-menu-heading">Switch to another account</div>
+        <div class="user-menu-heading">{% translate "Switch to another account" %}</div>
         <div class="max-h-72 overflow-y-auto">
           {% for o in account_menu.others %}
           <form method="post" action="{% url 'tenants:switch_role' %}">{% csrf_token %}
@@ -69,15 +69,15 @@
 </header>
 
 <div id="sidebar-backdrop" class="fixed inset-0 top-14 z-30 hidden bg-slate-900/30 lg:hidden" data-sidebar-close></div>
-<aside id="sidebar" class="sidebar" aria-label="Main menu">
+<aside id="sidebar" class="sidebar" aria-label="{% translate "Main menu" %}">
   {% if active_employee %}
   <div class="side-context border-b border-slate-200 px-4 py-3">
-    <div class="side-label side-text mb-1">Subsidiary</div>
+    <div class="side-label side-text mb-1">{% translate "Subsidiary" %}</div>
     {% if employee_choice_count > 1 %}
-    <a href="{% url 'expenses:select_employee' %}" class="context-switch" title="Subsidiary: {{ active_employee.context_label }} (switch)">
+    <a href="{% url 'expenses:select_employee' %}" class="context-switch" title="{% blocktranslate with name=active_employee.context_label %}Subsidiary: {{ name }} (switch){% endblocktranslate %}">
       <i class="bi bi-building text-slate-400"></i><span class="side-text truncate">{{ active_employee.context_label }}</span><i class="bi bi-chevron-expand side-text ml-auto text-slate-400"></i></a>
     {% else %}
-    <div class="context-switch cursor-default" title="Subsidiary: {{ active_employee.context_label }}"><i class="bi bi-building text-slate-400"></i><span class="side-text truncate">{{ active_employee.context_label }}</span></div>
+    <div class="context-switch cursor-default" title="{% translate "Subsidiary" %}: {{ active_employee.context_label }}"><i class="bi bi-building text-slate-400"></i><span class="side-text truncate">{{ active_employee.context_label }}</span></div>
     {% endif %}
   </div>
   {% endif %}
@@ -96,31 +96,34 @@
     {% endfor %}
     {% if user.is_superuser %}
     <div class="mt-6 border-t border-slate-200 pt-3">
-      <a href="{% url 'admin:index' %}" class="side-link text-xs text-slate-500" title="Django admin (fallback)"><i class="bi bi-tools"></i><span class="side-text">Django admin (fallback)</span></a>
+      <a href="{% url 'admin:index' %}" class="side-link text-xs text-slate-500" title="{% translate "Django admin (fallback)" %}"><i class="bi bi-tools"></i><span class="side-text">{% translate "Django admin (fallback)" %}</span></a>
     </div>
     {% endif %}
   </nav>
-  <button type="button" class="side-collapse hidden lg:flex" data-sidebar-toggle aria-label="Collapse or expand the menu">
-    <i class="bi bi-chevron-double-left side-collapse-icon"></i><span class="side-text">Collapse menu</span></button>
+  <button type="button" class="side-collapse hidden lg:flex" data-sidebar-toggle aria-label="{% translate "Collapse or expand the menu" %}">
+    <i class="bi bi-chevron-double-left side-collapse-icon"></i><span class="side-text">{% translate "Collapse menu" %}</span></button>
 </aside>
 {% endif %}
 <div class="{% if user.is_authenticated %}content-area{% endif %}">
   <main class="mx-auto max-w-7xl px-4 pt-6 pb-12 sm:px-6 lg:px-8">
     {% if onboarding and onboarding.0 < onboarding.1 and request.resolver_match.url_name != "getting_started" %}
     <div class="alert alert-info"><div class="flex flex-1 flex-wrap items-center gap-x-3 gap-y-1">
-      <span><i class="bi bi-rocket-takeoff"></i> <strong>Finish setting up {{ tenant.name }}</strong>: {{ onboarding.0 }} of {{ onboarding.1 }} steps done.</span>
-      <a href="{% url 'expenses:getting_started' %}" class="font-semibold">Getting started →</a></div></div>
+      <span><i class="bi bi-rocket-takeoff"></i> {% blocktranslate with name=tenant.name done=onboarding.0 total=onboarding.1 %}<strong>Finish setting up {{ name }}</strong>: {{ done }} of {{ total }} steps done.{% endblocktranslate %}</span>
+      <a href="{% url 'expenses:getting_started' %}" class="font-semibold">{% translate "Getting started" %} →</a></div></div>
+    {% endif %}
+    {% if my_email_bounces %}
+    <div class="alert alert-warning"><div><i class="bi bi-envelope-exclamation"></i> {% blocktranslate with email=user.email %}<strong>E-mails to {{ email }} bounce</strong>, so you get no notifications (approvals, comments, payments). Ask your administrator to correct your address, or to clear it on Account settings once your mailbox works again.{% endblocktranslate %}</div></div>
     {% endif %}
     {% for message in messages %}
     <div class="alert alert-{{ message.tags }}" role="alert">
       <div class="flex-1">{{ message }}</div>
-      <button type="button" class="text-current opacity-60 hover:opacity-100" data-dismiss aria-label="Close"><i class="bi bi-x-lg"></i></button>
+      <button type="button" class="text-current opacity-60 hover:opacity-100" data-dismiss aria-label="{% translate "Close" %}"><i class="bi bi-x-lg"></i></button>
     </div>
     {% endfor %}
     {% block content %}{% endblock %}
   </main>
 </div>
-<script>
+<script nonce="{{ csp_nonce }}">
   (() => {
     const root = document.documentElement;
     const desktop = window.matchMedia('(min-width: 1024px)');
@@ -152,6 +155,22 @@
       if (t) document.querySelector(t.dataset.toggle).classList.toggle('hidden');
       const d = e.target.closest('[data-dismiss]');
       if (d) d.closest('.alert').remove();
+      // Table rows that open a record (no inline onclick: the Content Security Policy forbids it)
+      const row = e.target.closest('tr[data-href]');
+      if (row && !e.target.closest('a, button, input, select, label')) window.location = row.dataset.href;
+      const sel = e.target.closest('[data-select-all]');
+      if (sel) sel.select();
+      // Buttons that ask first: <button data-confirm="…">
+      const ask = e.target.closest('button[data-confirm], a[data-confirm]');
+      if (ask && !window.confirm(ask.dataset.confirm)) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+    // Forms that ask first: <form data-confirm="…">; selects that submit their form: <select data-autosubmit>
+    document.addEventListener('submit', (e) => {
+      const f = e.target.closest('form[data-confirm]');
+      if (f && !window.confirm(f.dataset.confirm)) e.preventDefault();
+    });
+    document.addEventListener('change', (e) => {
+      if (e.target.matches('[data-autosubmit]')) e.target.form.requestSubmit ? e.target.form.requestSubmit() : e.target.form.submit();
     });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeMobile(); setMenu(false); } });
 
@@ -160,7 +179,7 @@
       const count = box.querySelector('[data-checklist-count]');
       const update = () => {
         const n = box.querySelectorAll('input[type=checkbox]:checked').length;
-        if (count) count.textContent = n ? `${n} selected` : 'None selected';
+        if (count) count.textContent = n ? '{{ _("%s selected")|escapejs }}'.replace('%s', n) : '{{ _("None selected")|escapejs }}';
       };
       box.addEventListener('change', update);
       update();

@@ -6,11 +6,12 @@ everything inside their own account from the portal's Setup pages.
 """
 from django import forms
 from django.contrib import admin
+from django.db import models
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 
 from .context import tenant_context
-from .models import TIME_ZONES, Membership, NetSuiteConnection, Plan, Tenant, TenantRole, UsageMonth
+from .models import TIME_ZONES, AccountExport, EmailSuppression, Heartbeat, LoginAttempt, Membership, NetSuiteConnection, Plan, Tenant, TenantRole, UsageMonth
 
 
 def superuser_only(request):
@@ -91,7 +92,7 @@ class TenantAdmin(admin.ModelAdmin):
                     "bill_this_month", "is_active", "created_at")
     list_filter = ("is_active", "plan")
     search_fields = ("name", "slug")
-    actions = ["update_usage"]
+    actions = ["update_usage", "export_data", "delete_permanently"]
 
     def get_inlines(self, request, obj):
         return [UsageInline] if obj is not None else []     # a new account has no usage yet
@@ -137,6 +138,48 @@ class TenantAdmin(admin.ModelAdmin):
         for tenant in queryset:
             record(tenant)
         self.message_user(request, f"Usage updated for {queryset.count()} account(s).")
+
+    @admin.action(description="Export all data (zip, download from the account's exports)")
+    def export_data(self, request, queryset):
+        from django.urls import reverse
+        from django.utils.html import format_html
+
+        from .lifecycle import request_export
+
+        for tenant in queryset:
+            export = request_export(tenant, request.user)
+            self.message_user(request, format_html(
+                "Export of {} is being prepared: it appears under <a href=\"{}\">Account exports</a>.",
+                tenant.name, reverse("admin:tenants_accountexport_change", args=[export.pk])))
+
+    @admin.action(description="Delete permanently… (inactive accounts only)")
+    def delete_permanently(self, request, queryset):
+        from django.contrib import messages
+        from django.template.response import TemplateResponse
+
+        from .lifecycle import deletion_summary
+
+        if queryset.count() != 1:
+            self.message_user(request, "Delete one account at a time.", messages.ERROR)
+            return None
+        tenant = queryset.first()
+        if tenant.is_active:
+            self.message_user(request, f"Deactivate {tenant.name} first (untick Active), then delete it.",
+                              messages.ERROR)
+            return None
+        if request.POST.get("confirm_slug") is not None:
+            if request.POST["confirm_slug"].strip() != tenant.slug:
+                self.message_user(request, "The account ID did not match: nothing was deleted.", messages.ERROR)
+                return None
+            from expenses.tasks import enqueue
+
+            enqueue("tenants.lifecycle.delete_account", tenant.pk)
+            self.message_user(request, f"{tenant.name} is being deleted permanently.", messages.WARNING)
+            return None
+        return TemplateResponse(request, "admin/tenants/delete_permanently.html", {
+            **self.admin_site.each_context(request), "title": f"Delete {tenant.name} permanently",
+            "tenant": tenant, "summary": deletion_summary(tenant), "opts": self.model._meta,
+            "action_checkbox_name": admin.helpers.ACTION_CHECKBOX_NAME})
 
     def save_model(self, request, obj, form, change):
         super().save_model(request, obj, form, change)
@@ -218,3 +261,96 @@ class UsageMonthAdmin(admin.ModelAdmin):
                              u.members, u.reports_submitted, u.reports_approved, u.reports_posted,
                              u.estimated_bill if u.estimated_bill is not None else "", u.currency])
         return response
+
+
+class FailedFilter(admin.SimpleListFilter):
+    title = "result"
+    parameter_name = "result"
+
+    def lookups(self, request, model_admin):
+        return [("failed", "Failed"), ("locked", "Refused (locked)"), ("ok", "Successful")]
+
+    def queryset(self, request, queryset):
+        return {"failed": queryset.filter(successful=False, locked_out=False),
+                "locked": queryset.filter(locked_out=True),
+                "ok": queryset.filter(successful=True)}.get(self.value(), queryset)
+
+
+@admin.register(LoginAttempt)
+class LoginAttemptAdmin(admin.ModelAdmin):
+    """Every sign-in attempt (web, admin, API, two-factor code, SSO): spot password guessing."""
+
+    list_display = ("at", "email", "ip", "stage", "result", "user_agent")
+    list_filter = (FailedFilter, "stage", "at")
+    search_fields = ("email", "ip")
+    date_hierarchy = "at"
+    actions = ["unlock"]
+
+    @admin.display(description="Result")
+    def result(self, obj):
+        return "Successful" if obj.successful else ("Refused (locked)" if obj.locked_out else "Failed")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    @admin.action(description="Unlock the selected e-mail addresses / IPs now")
+    def unlock(self, request, queryset):
+        emails = set(queryset.values_list("email", flat=True))
+        ips = set(queryset.exclude(ip=None).values_list("ip", flat=True))
+        deleted = LoginAttempt.objects.filter(successful=False).filter(
+            models.Q(email__in=emails) | models.Q(ip__in=ips)).delete()[0]
+        self.message_user(request, f"Unlocked: {deleted} failed attempt(s) cleared.")
+
+
+@admin.register(EmailSuppression)
+class EmailSuppressionAdmin(admin.ModelAdmin):
+    """Addresses ClaimBucket no longer e-mails (hard bounces and spam complaints from the provider's webhook).
+    Delete a row to send to the address again."""
+
+    list_display = ("email", "reason", "provider", "detail", "updated_at")
+    list_filter = ("reason", "provider")
+    search_fields = ("email",)
+    fields = ("email", "reason", "detail", "provider")
+
+
+@admin.register(Heartbeat)
+class HeartbeatAdmin(admin.ModelAdmin):
+    """System status: the live checks (shown at the top) and the worker heartbeat / open alerts below."""
+
+    list_display = ("name", "at", "detail")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def changelist_view(self, request, extra_context=None):
+        from django.contrib import messages
+
+        from .monitoring import run_checks
+
+        if request.method == "GET":
+            for check in run_checks():
+                self.message_user(request, f"{check.name}: {check.detail}",
+                                  messages.SUCCESS if check.ok else messages.ERROR)
+        return super().changelist_view(request, extra_context)
+
+
+@admin.register(AccountExport)
+class AccountExportAdmin(admin.ModelAdmin):
+    """Data exports of every account (account administrators download theirs on Account settings)."""
+
+    list_display = ("tenant", "created_at", "status", "size", "expires_at", "requested_by")
+    list_filter = ("status", "tenant")
+    readonly_fields = ("tenant", "requested_by", "status", "file", "size", "error", "created_at", "finished_at",
+                       "expires_at")
+
+    def get_queryset(self, request):
+        return AccountExport.all_tenants.select_related("tenant", "requested_by")
+
+    def has_add_permission(self, request):
+        return False

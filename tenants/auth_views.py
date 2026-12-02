@@ -9,6 +9,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.translation import gettext as _, gettext_lazy
 
 from . import security
 
@@ -18,6 +19,15 @@ MAX_TRIES = 5
 
 class LoginView(auth_views.LoginView):
     """Password first; people with two-factor authentication then enter a code (LoginCodeView)."""
+
+    def form_invalid(self, form):
+        from . import lockout
+
+        minutes = lockout.locked_minutes(self.request.POST.get("username", ""), lockout.client_ip(self.request))
+        if minutes:
+            form.errors.clear()
+            form.add_error(None, lockout.message(minutes))
+        return self.render_to_response(self.get_context_data(form=form, locked=bool(minutes)))
 
     def form_valid(self, form):
         user = form.get_user()
@@ -32,29 +42,38 @@ def login_code(request):
     pending = request.session.get(PENDING)
     if not pending or time.time() - pending["at"] > 300:          # 5 minutes to enter the code
         request.session.pop(PENDING, None)
-        messages.error(request, "Please sign in again.")
+        messages.error(request, _("Please sign in again."))
         return redirect("login")
     user = get_user_model().objects.filter(pk=pending["user"], is_active=True).first()
     error = ""
     if request.method == "POST" and user is not None:
+        from . import lockout
+
+        minutes = lockout.locked_minutes(user.email or user.get_username(), lockout.client_ip(request))
+        if minutes:
+            request.session.pop(PENDING, None)
+            lockout.record(request, user.email or user.get_username(), False, stage="code", locked_out=True)
+            messages.error(request, lockout.message(minutes))
+            return redirect("login")
         if security.verify(user, request.POST.get("code", "")):
             request.session.pop(PENDING, None)
             login(request, user, backend=pending["backend"])
             return redirect(pending["next"] or "/")
+        lockout.record(request, user.email or user.get_username(), False, stage="code")
         pending["tries"] += 1
         request.session[PENDING] = pending
         if pending["tries"] >= MAX_TRIES:
             request.session.pop(PENDING, None)
-            messages.error(request, "Too many wrong codes. Please sign in again.")
+            messages.error(request, _("Too many wrong codes. Please sign in again."))
             return redirect("login")
-        error = "That code is not right. Enter the 6-digit code from your authenticator app, or a recovery code."
+        error = _("That code is not right. Enter the 6-digit code from your authenticator app, or a recovery code.")
     return render(request, "registration/login_code.html", {"error": error})
 
 
 class PasswordChangeForm(forms.Form):
-    old_password = forms.CharField(label="Current password", widget=forms.PasswordInput)
-    new_password1 = forms.CharField(label="New password", widget=forms.PasswordInput)
-    new_password2 = forms.CharField(label="Repeat the new password", widget=forms.PasswordInput)
+    old_password = forms.CharField(label=gettext_lazy("Current password"), widget=forms.PasswordInput)
+    new_password1 = forms.CharField(label=gettext_lazy("New password"), widget=forms.PasswordInput)
+    new_password2 = forms.CharField(label=gettext_lazy("Repeat the new password"), widget=forms.PasswordInput)
 
     def __init__(self, user, *args, **kwargs):
         self.user = user
@@ -62,20 +81,20 @@ class PasswordChangeForm(forms.Form):
         for f in self.fields.values():
             f.widget.attrs["class"] = "input"
         length, complexity = security.password_rules(user)
-        self.fields["new_password1"].help_text = (f"At least {length} characters"
-                                                  + (", with upper and lower case and a digit" if complexity else "")
-                                                  + ".")
+        self.fields["new_password1"].help_text = (
+            _("At least %(n)d characters, with upper and lower case and a digit.") if complexity
+            else _("At least %(n)d characters.")) % {"n": length}
 
     def clean_old_password(self):
         if not self.user.check_password(self.cleaned_data["old_password"]):
-            raise forms.ValidationError("Your current password is not right.")
+            raise forms.ValidationError(_("Your current password is not right."))
         return self.cleaned_data["old_password"]
 
     def clean(self):
         data = super().clean()
         p1, p2 = data.get("new_password1"), data.get("new_password2")
         if p1 and p1 != p2:
-            self.add_error("new_password2", "The passwords do not match.")
+            self.add_error("new_password2", _("The passwords do not match."))
         elif p1:
             try:
                 security.check_password(p1, self.user)
@@ -100,32 +119,40 @@ def security_page(request):
             user.set_password(form.cleaned_data["new_password1"])
             user.save(update_fields=["password"])
             update_session_auth_hash(request, user)
-            messages.success(request, "Password changed.")
+            messages.success(request, _("Password changed."))
             return redirect("security")
     elif action == "start":
         if tf is None or not tf.active:
-            tf, _ = TwoFactor.objects.update_or_create(user=user, defaults={
+            tf, _created = TwoFactor.objects.update_or_create(user=user, defaults={
                 "secret": security.new_secret(), "confirmed_at": None, "last_step": 0, "recovery_codes": []})
     elif action == "confirm" and tf and not tf.active:
         if security.confirm(tf, request.POST.get("code", "")):
             context["recovery_codes"] = security.new_recovery_codes(tf)
-            messages.success(request, "Two-factor authentication is on.")
+            messages.success(request, _("Two-factor authentication is on."))
         else:
-            context["code_error"] = "That code is not right. Check the time on your phone and try the next code."
+            context["code_error"] = _("That code is not right. Check the time on your phone and try the next code.")
     elif action in ("new_codes", "disable") and tf and tf.active:
         if not security.verify(user, request.POST.get("code", "")):
-            context["code_error"] = "Enter a current code from your authenticator app (or a recovery code)."
+            context["code_error"] = _("Enter a current code from your authenticator app (or a recovery code).")
         elif action == "new_codes":
             context["recovery_codes"] = security.new_recovery_codes(tf)
         elif context["required"]:
-            context["code_error"] = "An account you work in requires two-factor authentication: it cannot be turned off."
+            context["code_error"] = _("An account you work in requires two-factor authentication: it cannot be turned off.")
         else:
             tf.delete()
-            messages.success(request, "Two-factor authentication is off.")
+            messages.success(request, _("Two-factor authentication is off."))
             return redirect("security")
     if tf and not tf.active:
         uri = security.otpauth_uri(tf.secret, user.email or user.get_username())
         context.update(setup_qr=security.qr_svg_data_uri(uri), setup_secret=tf.secret)
+    from django.conf import settings as conf
+
+    from .i18n import user_language
+
+    tenant = getattr(request, "tenant", None)
+    names = dict(conf.LANGUAGES)
+    context.update(languages=conf.LANGUAGES, my_language=user_language(user),
+                   account_language=names.get(tenant.language if tenant else conf.LANGUAGE_CODE, "English"))
     context.update(form=form, two_factor=tf, active=bool(tf and tf.active),
                    recovery_left=len(tf.recovery_codes) if tf and tf.active else 0,
                    password_rules=security.password_rules(user))
@@ -133,8 +160,8 @@ def security_page(request):
 
 
 class SetPasswordForm(forms.Form):
-    new_password1 = forms.CharField(label="New password", widget=forms.PasswordInput)
-    new_password2 = forms.CharField(label="Repeat the new password", widget=forms.PasswordInput)
+    new_password1 = forms.CharField(label=gettext_lazy("New password"), widget=forms.PasswordInput)
+    new_password2 = forms.CharField(label=gettext_lazy("Repeat the new password"), widget=forms.PasswordInput)
 
     def __init__(self, user, *args, **kwargs):
         self.user = user
@@ -142,15 +169,15 @@ class SetPasswordForm(forms.Form):
         for f in self.fields.values():
             f.widget.attrs["class"] = "input"
         length, complexity = security.password_rules(user)
-        self.fields["new_password1"].help_text = (f"At least {length} characters"
-                                                  + (", with upper and lower case and a digit" if complexity else "")
-                                                  + ".")
+        self.fields["new_password1"].help_text = (
+            _("At least %(n)d characters, with upper and lower case and a digit.") if complexity
+            else _("At least %(n)d characters.")) % {"n": length}
 
     def clean(self):
         data = super().clean()
         p1, p2 = data.get("new_password1"), data.get("new_password2")
         if p1 and p1 != p2:
-            self.add_error("new_password2", "The passwords do not match.")
+            self.add_error("new_password2", _("The passwords do not match."))
         elif p1:
             try:
                 security.check_password(p1, self.user)
@@ -175,10 +202,10 @@ def set_password(request, uidb64, token):
         user.set_password(form.cleaned_data["new_password1"])
         user.save(update_fields=["password"])
         if security.has_two_factor(user):     # two-factor logins still sign in with their code
-            messages.success(request, "Password set. Sign in with it and your authenticator code.")
+            messages.success(request, _("Password set. Sign in with it and your authenticator code."))
             return redirect("login")
         login(request, user, backend="tenants.backends.EmailBackend")
-        messages.success(request, "Password set. Welcome!")
+        messages.success(request, _("Password set. Welcome!"))
         return redirect("/")
     return render(request, "registration/set_password.html", {"form": form, "person": user})
 

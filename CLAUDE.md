@@ -10,7 +10,7 @@ git clone https://github.com/rie-hilmi/netsuite-expense-portal.git && cd netsuit
 python -m venv .venv && . .venv/bin/activate
 pip install --require-hashes -r requirements.txt
 python manage.py migrate && python manage.py load_demo_data
-python manage.py test --parallel 2          # all ~370 tests must pass
+python manage.py test --parallel 2          # all ~425 tests must pass
 python manage.py runserver                   # http://localhost:8000, admin@example.com / demo1234
 ```
 - Work on `main` unless the user asks for a branch. Commit and push only when the user asks.
@@ -48,6 +48,13 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 | `expenses/advances.py` | Cash advance policy: open advances per employee (`open_advances`), the checks used by `policy.py` (`problems`), settlement reminders |
 | `expenses/email_actions.py` + `approval_views.py` | Signed Approve / Reject links in approval e-mails (`links`, `resolve`; token bound to user, report and step) and bulk approval (`services.decide_many`) |
 | `tenants/security.py` + `auth_views.py` | TOTP two-factor (`verify`, recovery codes), account password rules (`check_password`: strictest of the person's accounts), login code step, Security page, set/forgot password; `AccountSecurityMiddleware` enforces required 2FA and the inactivity timeout |
+| `tenants/lockout.py` | Sign-in lockout per e-mail and IP (`locked_minutes`, `record`, `client_ip` with `NUM_PROXIES`); checked in `EmailBackend.authenticate`, the 2FA code step and the API login; `LoginAttempt` |
+| `tenants/sso.py` | Per-account OpenID Connect single sign-on (`SsoConfig`): discovery, PKCE/state/nonce, ID-token verification, `find_login` (JIT logins for employees); session key `sso_tenant` skips 2FA and satisfies "require SSO" (`AccountSecurityMiddleware`) |
+| `tenants/i18n.py` + `locale/` | Languages: `LanguageMiddleware` (person → account default → browser), `language_for(user)` for e-mails, `set_language` view; `UserSettings.language`, `Tenant.language` |
+| `tenants/mail.py` | Bounce/complaint webhooks per provider → `EmailSuppression`; `SuppressingBackend` (the `EMAIL_BACKEND`) drops suppressed recipients before `EMAIL_DELIVERY_BACKEND` sends |
+| `tenants/monitoring.py` | `/healthz/deep/` checks (database, worker heartbeat, queue, failed jobs, NetSuite posting), `check_operations` alerts (once an hour per problem, plus "resolved"); `Heartbeat` |
+| `tenants/lifecycle.py` | Account data export zip (`request_export` → `build_export`, `AccountExport`) and permanent deletion (`delete_account`: rows in dependency order, audit history, files, logins of no other account) |
+| `config/csp.py` | Content Security Policy middleware with a per-request script nonce (`{{ csp_nonce }}`), `/csp-report/` |
 | `expenses/onboarding.py` | Getting started steps (detected from data), invitations (`invite_employees`, set-password links) |
 | `tenants/usage.py` | Plans and usage: monthly figures (`compute`, `record`), estimated bill, user limit (`user_limit_problem`); admin views in `tenants/admin.py` |
 | `expenses/numbering.py` | Document numbering: parameter validation, rendering, restart keys, `assign(report)` (called from `ExpenseReport.save`), `next_number` with a locked `DocumentNumberSequence` |
@@ -77,6 +84,12 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 - **E-mail approval links act as the approver without a login:** keep every action behind `services.approve` / `reject` (they re-check `can_approve`), keep the GET confirmation step, and include anything that changes the approval state in `email_actions._step_key` so old links stop working.
 - **Passwords:** always validate with `tenants.security.check_password` (account rules + Django's), never `validate_password` alone.
 - **Mileage / per diem lines:** `ExpenseLine.save` sets category, currency and amount from the rate; keep it there so every path agrees.
+- **Content Security Policy:** inline `<script>` blocks need `nonce="{{ csp_nonce }}"`; never use inline event handlers (`onclick=`, `onsubmit=`…). Use the data attributes handled in `templates/base.html`: `data-confirm="…"` (forms/buttons), `data-autosubmit` (selects), `data-href` (table rows), `data-select-all`. `config/tests.py` fails on inline handlers. No CDN: every asset is local.
+- **Translations:** wrap every text employees or approvers see: templates with `{% load i18n %}` + `{% translate %}` / `{% blocktranslate with x=… %}` (whole sentences, never fragments glued around variables), Python with `gettext`/`gettext_lazy` and `%(name)s` placeholders (never f-strings), model choice labels with `gettext_lazy`. Text inside page scripts: `'{{ _("…")|escapejs }}'`. Then `python manage.py makemessages -l id --ignore=node_modules --ignore=staticfiles --ignore="*/test*" --ignore=docs`, translate the new entries in `locale/id/LC_MESSAGES/django.po` (no fuzzy entries), `python manage.py compilemessages -l id` and commit `.po` and `.mo` (`tenants/test_i18n.py` fails on untranslated or fuzzy entries). Don't name a local variable `_` in a function that calls `_()`. Setup pages are English for now.
+- **Numbers for scripts:** decimals in templates are localized (Indonesian `1.234,50`). Values read by JavaScript (data attributes, inline JSON) use `|unlocalize` (`{% load l10n %}`); format amounts in JS with `toLocaleString(document.documentElement.lang)`. Form fields stay unlocalized.
+- **E-mails:** send them in the recipient's language: `with translation.override(language_for(user)):` around rendering (see `notifications.send`, `onboarding`). Every message goes through `tenants.mail.SuppressingBackend`; don't bypass `EMAIL_BACKEND`.
+- **Sign-in:** every login path goes through `EmailBackend.authenticate` (lockout) or `sso.callback`; a new login path must record attempts with `lockout.record`.
+- **Account data:** a new account-owned model is picked up automatically by export and deletion (`lifecycle.account_models`) when it inherits `TenantOwned`/`TenantScoped`; stored files must be added to `lifecycle._stored_files`.
 - **Posting to NetSuite never breaks the action that triggered it:** `tasks.push_report` records any failure on the report.
 - **Web and API parity:** business rules live in `services.py`, `policy.py` and `custom_fields.py`, never in a view or serializer only. A feature added to the web form usually also needs the API serializer, `GET /me/` or a list endpoint, plus API tests.
 - **Performance:** list pages are tested for query counts (`expenses/test_performance.py`).
@@ -126,8 +139,10 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 - **Field names in the SuiteQL queries:** the `parent` fields on subsidiary/department/classification/location, `tranprefix` (Transaction Prefix) on subsidiary/location, and custom list options.
 - **Sending the document number as `tranId`** needs *Allow Override* on Expense Report auto-numbering; not yet tried against a real account.
 - **Payment status codes** sent by `customscript_exp_portal_payment_ue.js`, and the receipt RESTlet deployment.
+- **SSO** is tested against a simulated provider only; try it with a real Entra ID / Google / Okta tenant. The mobile API has no SSO flow yet (accounts that require SSO get 403 for non-admins).
 - Not built yet:
-  - SSO (a Keycloak hub);
+  - SSO for the mobile app;
+  - translated Setup pages (administrators see English);
   - the inventory app;
   - custom fields as rule/limit conditions;
   - self-service expense delegates.

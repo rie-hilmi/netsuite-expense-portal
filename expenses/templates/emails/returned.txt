@@ -1,4 +1,4 @@
-{% autoescape off %}Your expense report {{ report.reference }} was returned to you for changes:
+{% load i18n %}{% autoescape off %}{% blocktranslate with ref=report.reference %}Your expense report {{ ref }} was returned to you for changes:{% endblocktranslate %}
 
     {{ report.rejection_reason }}
 {% include "emails/_details.txt" %}{% endautoescape %}

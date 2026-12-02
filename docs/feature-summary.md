@@ -123,12 +123,21 @@ A web app (plus an API for a future mobile app) where employees enter **Expense 
 ## 4b. Security, onboarding and plans
 - **Two-factor authentication:** authenticator app (QR code) with 10 recovery codes; asked at every sign-in (web and API `otp`).
 - **Account security settings:** require 2FA, minimum password length, complexity, inactivity timeout. The strictest rules apply to people in several accounts.
-- **Security page** (user menu): change password, manage 2FA. **Forgot your password?** sends a single-use link.
+- **Security & language page** (user menu): change password, manage 2FA, choose the language. **Forgot your password?** sends a single-use link.
 - **Getting started** (administrators): steps detected from the data, a banner and a menu counter until done, and **Invite everyone without a login** (e-mail with a set-password link).
 - **Plans and usage** (system owner, Django admin):
   - plans (price, included users, extra-user price, user limit), each account's plan and trial;
   - monthly usage (active users, reports…) with the estimated bill and CSV export;
   - a daily *Record usage* job; user limit enforced; account admins see their plan read-only.
+
+## 4c. Production hardening
+- **Sign-in lockout:** 5 failures per e-mail or 30 per IP in 15 minutes block sign-in for 15 minutes (web, admin, API, 2FA codes); every attempt logged in the Django admin with *unlock*.
+- **Single sign-on** per account (Setup → Account settings → Single sign-on): Microsoft Entra ID, Google Workspace, Okta or any OpenID Connect provider; matched by e-mail domain; logins created for active employees; optional *require single sign-on* (administrators keep their password).
+- **Content Security Policy:** only the app's own scripts run (per-request nonce); no inline handlers; violations logged.
+- **Monitoring:** `/healthz/deep/` for an uptime monitor (database, worker heartbeat, queue, failed jobs, NetSuite posting); e-mail alerts to the system owner every hour while a problem lasts, and when resolved; *System status* in the admin.
+- **E-mail bounces:** provider webhooks (Postmark, SendGrid, Mailgun, Amazon SES) build a suppression list; nobody is e-mailed at a bouncing address; the person, the Users list, the approval chain and Account settings show it; administrators clear an address once fixed.
+- **Leaving:** *Export all data* (zip with CSV per record type, users and every receipt; 7 days to download); the system owner can delete an inactive account permanently (typed confirmation).
+- **Languages:** English and Bahasa Indonesia per person (Security & language) or per account (default language); employee and approver pages, e-mails and policy messages translated; dates and amounts in the language's format.
 
 ## 5. NetSuite integration
 - **NetSuite connection per account** (Setup → NetSuite connection):
@@ -370,3 +379,27 @@ Things to do outside the code before going live on the new domain (details in RE
 - [ ] NetSuite: set `custscript_exp_portal_status_url` and `custscript_exp_portal_deleted_url` to the new address.
 - [ ] Optional: rename the GitHub repository to `claimbucket` (old URL keeps redirecting).
 - [ ] Users with 2FA set up before the rename see the old label in their authenticator app; codes still work.
+
+## Pending work for the owner (outside the code)
+These need decisions, accounts or paperwork on the owner's side; the code is ready for them.
+
+### Backups you have actually restored
+- [ ] Turn on daily automatic backups (with point-in-time recovery if the provider offers it) for the managed PostgreSQL database; keep at least 14 days.
+- [ ] Turn on **versioning** (and a lifecycle rule that keeps old versions for 30 days) on the receipts bucket, so a deleted or overwritten receipt can be recovered.
+- [ ] Write down the restore procedure: restore the database backup into a *new* database, point a staging copy of the app at it (`DATABASE_URL`), run `manage.py migrate --check`, sign in, open a few reports and their receipts.
+- [ ] Do one restore drill now and then once a quarter; note how long it took (this is your real recovery time).
+- [ ] Keep one backup copy in a different region or provider.
+
+### Staging environment
+- [ ] A second deployment of the same image (e.g. `staging.claimbucket.com`) with its own database, receipts bucket, `DJANGO_SECRET_KEY` and `NETSUITE_INBOUND_TOKEN`.
+- [ ] Connect it to a **NetSuite sandbox** account, never production.
+- [ ] Use a test mail service (e.g. Mailtrap) or `EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend` so staging never e-mails real people.
+- [ ] Deploy every change to staging first; promote the same image tag to production after a quick check (sign in, submit, approve, post to the sandbox).
+- [ ] Mark it visibly as staging (e.g. `SENTRY_ENVIRONMENT=staging`) and keep search engines out.
+
+### Legal pages
+- [ ] **Terms of service:** the subscription, plans and billing, acceptable use, availability, liability, termination and data export on leaving.
+- [ ] **Privacy policy:** what personal data is processed (employee names, e-mails, expenses, receipts), why, where it is stored, sub-processors (hosting, e-mail, error monitoring, NetSuite), retention, and people's rights.
+- [ ] **Data processing agreement (DPA):** for business customers (ClaimBucket processes their employees' data on their behalf); include the sub-processor list and security measures (encryption, 2FA, access control, backups).
+- [ ] Have a lawyer review them for the countries you sell in (e.g. Indonesia's PDP law, GDPR for EU customers).
+- [ ] Publish them on claimbucket.com and link them from the sign-in page footer.

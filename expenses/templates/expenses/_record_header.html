@@ -1,17 +1,17 @@
-{% comment %}
-NetSuite-style record header: record type label, document number + employee,
+{% load i18n %}{% comment %}
+{% translate "NetSuite-style record header: record type label, document number + employee,
 and the status shown as an uppercase label next to the title.
-Expects `report`; `actions` block content can be passed via the including template.
+Expects `report`; `actions` block content can be passed via the including template." %}
 {% endcomment %}
 <div class="record-header">
   <div class="min-w-0">
-    <div class="record-type">Expense Report{% if report.transaction_type_id or report.is_settlement %} · {{ report.type_label }}{% endif %}</div>
+    <div class="record-type">{% translate "Expense Report" %}{% if report.transaction_type_id or report.is_settlement %} · {{ report.type_label }}{% endif %}</div>
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <h1 class="record-title">{% if report.pk %}{{ report.reference }}{% else %}To Be Generated{% endif %}
+      <h1 class="record-title">{% if report.pk %}{{ report.reference }}{% else %}{% translate "To Be Generated" %}{% endif %}
         <span class="record-entity">{{ report.employee.name }}</span></h1>
       <span class="ns-status ns-status-{{ report.status }}" data-status="{{ report.status }}">{{ report.get_status_display }}</span>
-      {% if report.is_returned %}<span class="ns-status ns-status-returned" title="Returned by the approver">Returned</span>{% endif %}
-      {% with state=report.settlement_state %}{% if state and state != "awaiting_payment" %}<span class="ns-status ns-status-ca-{{ state }}">{% if state == "settled" %}Settled{% elif state == "in_progress" %}Settlement in progress{% else %}Not settled{% endif %}</span>{% endif %}{% endwith %}
+      {% if report.is_returned %}<span class="ns-status ns-status-returned" title="{% translate 'Returned by the approver' %}">{% translate "Returned" %}</span>{% endif %}
+      {% with state=report.settlement_state %}{% if state and state != "awaiting_payment" %}<span class="ns-status ns-status-ca-{{ state }}">{% if state == "settled" %}{% translate "Settled" %}{% elif state == "in_progress" %}{% translate "Settlement in progress" %}{% else %}{% translate "Not settled" %}{% endif %}</span>{% endif %}{% endwith %}
     </div>
   </div>
 </div>

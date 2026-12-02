@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Single sign-on · Setup · ClaimBucket{% endblock %}
+{% block content %}
+<div class="page-header"><div>
+  <div class="eyebrow">Setup · <a href="{% url 'tenants:account_settings' %}">Account settings</a></div>
+  <h1 class="page-title">Single sign-on</h1>
+  <p class="page-lead">People sign in with their company account. Your provider's own multi-factor authentication applies; ClaimBucket's two-factor step is skipped for them.</p>
+</div></div>
+<div class="grid max-w-5xl gap-6 lg:grid-cols-5">
+<form method="post" class="card card-body space-y-5 lg:col-span-3" novalidate>{% csrf_token %}
+  {% for field in form %}{% include "expenses/setup/_field.html" %}{% endfor %}
+  <div class="border-t border-slate-200 pt-4"><button class="btn btn-primary"><i class="bi bi-check-lg"></i> Save</button></div>
+</form>
+<div class="card lg:col-span-2 self-start">
+  <div class="card-header"><i class="bi bi-info-circle"></i> In your provider</div>
+  <div class="card-body space-y-3 text-sm text-slate-600">
+    <p>Register ClaimBucket as a <strong>web application</strong> (OpenID Connect) with this redirect URI:</p>
+    <input class="input font-mono text-xs" readonly value="{{ redirect_uri }}" data-select-all>
+    <p><strong>Microsoft Entra ID:</strong> App registrations → New registration → Web redirect URI above. Copy the Application (client) ID and the Directory (tenant) ID; create a client secret under Certificates &amp; secrets. Issuer: <code>https://login.microsoftonline.com/&lt;tenant ID&gt;/v2.0</code>.</p>
+    <p><strong>Google Workspace:</strong> Google Cloud console → APIs &amp; Services → Credentials → OAuth client ID (Web application). Issuer: <code>https://accounts.google.com</code>; enter your domain under E-mail domains.</p>
+    <p><strong>Okta:</strong> Applications → Create App Integration → OIDC, Web Application. Issuer: <code>https://&lt;your-org&gt;.okta.com</code> (or your authorization server).</p>
+    <p>Scopes used: <code>openid email profile</code>. People are matched by e-mail address.</p>
+  </div>
+</div>
+</div>
+{% endblock %}

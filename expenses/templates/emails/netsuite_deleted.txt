@@ -1,4 +1,4 @@
-{% autoescape off %}The NetSuite transaction for expense report {{ report.reference }} from {{ report.employee.name }} was deleted in NetSuite{% if report.ns_deleted_by %} by {{ report.ns_deleted_by }}{% endif %}.
+{% load i18n %}{% autoescape off %}{% if report.ns_deleted_by %}{% blocktranslate with ref=report.reference name=report.employee.name who=report.ns_deleted_by %}The NetSuite transaction for expense report {{ ref }} from {{ name }} was deleted in NetSuite by {{ who }}.{% endblocktranslate %}{% else %}{% blocktranslate with ref=report.reference name=report.employee.name %}The NetSuite transaction for expense report {{ ref }} from {{ name }} was deleted in NetSuite.{% endblocktranslate %}{% endif %}
 
-Please reject the report in the portal with the reason, so the employee can correct and resubmit it. A new NetSuite transaction is created after it is approved again.
+{% translate "Please reject the report in the portal with the reason, so the employee can correct and resubmit it. A new NetSuite transaction is created after it is approved again." %}
 {% include "emails/_details.txt" %}{% endautoescape %}

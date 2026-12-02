@@ -1,0 +1,16 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<p><strong>This deletes {{ tenant.name }} and everything in it. It cannot be undone.</strong> Export the data first if the customer may need it.</p>
+<p>What will be deleted:</p>
+<ul>{% for label, count in summary.items %}<li>{{ count }} {{ label }}</li>{% endfor %}
+  <li>The NetSuite connection, usage history and data exports of the account</li></ul>
+<p>Transactions already posted to NetSuite stay in NetSuite.</p>
+<form method="post">{% csrf_token %}
+  <input type="hidden" name="action" value="delete_permanently">
+  <input type="hidden" name="{{ action_checkbox_name }}" value="{{ tenant.pk }}">
+  <p><label for="confirm_slug">Type the account ID <code>{{ tenant.slug }}</code> to confirm:</label>
+     <input id="confirm_slug" name="confirm_slug" autocomplete="off" required></p>
+  <input type="submit" class="deletelink" value="Delete permanently" style="background:#ba2121;color:#fff;border:0;padding:8px 14px;border-radius:4px">
+  <a href="{% url 'admin:tenants_tenant_changelist' %}" class="button cancel-link">Cancel</a>
+</form>
+{% endblock %}

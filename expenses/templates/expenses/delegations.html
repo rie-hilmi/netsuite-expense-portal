@@ -1,12 +1,13 @@
 {% extends "base.html" %}
+{% load i18n %}
 {% load portal_extras %}
-{% block title %}Out of office · ClaimBucket{% endblock %}
+{% block title %}{% translate "Out of office · ClaimBucket" %}{% endblock %}
 {% block content %}
-<h1 class="page-title">Out of office</h1>
-<p class="mb-4 text-sm text-slate-500">While you are away, someone else can approve the expense reports waiting for you. Their approval is recorded as "on behalf of" you. You can still approve yourself.</p>
+<h1 class="page-title">{% translate "Out of office" %}</h1>
+<p class="mb-4 text-sm text-slate-500">{% translate 'While you are away, someone else can approve the expense reports waiting for you. Their approval is recorded as "on behalf of" you. You can still approve yourself.' %}</p>
 <div class="grid gap-4 lg:grid-cols-2">
   <div class="card card-body">
-    <h2 class="mb-3 font-semibold">Add a delegate</h2>
+    <h2 class="mb-3 font-semibold">{% translate "Add a delegate" %}</h2>
     <form method="post" class="space-y-3" novalidate>{% csrf_token %}
       {% for field in form %}
       <div>
@@ -14,29 +15,29 @@
         {% if field.errors %}<div class="field-error">{{ field.errors|striptags }}</div>{% endif %}
       </div>
       {% endfor %}
-      <button class="btn btn-primary"><i class="bi bi-person-check"></i> Save</button>
+      <button class="btn btn-primary"><i class="bi bi-person-check"></i> {% translate "Save" %}</button>
     </form>
   </div>
   <div class="space-y-4">
     <div class="card">
-      <div class="card-header">People approving for you</div>
+      <div class="card-header">{% translate "People approving for you" %}</div>
       <ul class="divide-y divide-slate-100 text-sm">
         {% for d in given %}
         <li class="flex items-center justify-between gap-3 px-4 py-2.5">
           <span><strong>{{ d.delegate|person }}</strong> · {{ d.start_date|date:"j M Y" }} – {{ d.end_date|date:"j M Y" }}
-            {% if d.start_date <= today %}<span class="badge badge-approved ml-1">Active</span>{% else %}<span class="badge badge-draft ml-1">Upcoming</span>{% endif %}
+            {% if d.start_date <= today %}<span class="badge badge-approved ml-1">{% translate "Active" %}</span>{% else %}<span class="badge badge-draft ml-1">{% translate "Upcoming" %}</span>{% endif %}
             {% if d.reason %}<span class="block text-xs text-slate-500">{{ d.reason }}</span>{% endif %}</span>
-          <form method="post">{% csrf_token %}<button name="delete" value="{{ d.pk }}" class="btn btn-sm btn-danger" title="Remove"><i class="bi bi-trash"></i></button></form>
+          <form method="post">{% csrf_token %}<button name="delete" value="{{ d.pk }}" class="btn btn-sm btn-danger" title="{% translate 'Remove' %}"><i class="bi bi-trash"></i></button></form>
         </li>
-        {% empty %}<li class="px-4 py-3 text-slate-500">Nobody. Reports wait for you.</li>{% endfor %}
+        {% empty %}<li class="px-4 py-3 text-slate-500">{% translate "Nobody. Reports wait for you." %}</li>{% endfor %}
       </ul>
     </div>
     <div class="card">
-      <div class="card-header">You approve for</div>
+      <div class="card-header">{% translate "You approve for" %}</div>
       <ul class="divide-y divide-slate-100 text-sm">
         {% for d in received %}
         <li class="px-4 py-2.5"><strong>{{ d.delegator|person }}</strong> · {{ d.start_date|date:"j M Y" }} – {{ d.end_date|date:"j M Y" }}{% if d.reason %} <span class="text-slate-500">({{ d.reason }})</span>{% endif %}</li>
-        {% empty %}<li class="px-4 py-3 text-slate-500">Nobody.</li>{% endfor %}
+        {% empty %}<li class="px-4 py-3 text-slate-500">{% translate "Nobody." %}</li>{% endfor %}
       </ul>
     </div>
   </div>

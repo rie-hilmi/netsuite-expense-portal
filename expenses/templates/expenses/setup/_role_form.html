@@ -52,7 +52,7 @@
   </div>
   <p class="mt-2 text-xs text-slate-500">Expense lines, approval rule steps and custom field options follow their record (expense reports, approval rules, custom fields).</p>
 </div>
-<script>
+<script nonce="{{ csp_nonce }}">
   (() => {
     const root = document.querySelector('[data-perm-tabs]');
     const show = (key) => {

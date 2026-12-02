@@ -14,6 +14,10 @@ def portal(request):
         from .services import has_team, reports_awaiting
 
         ctx["approval_count"] = reports_awaiting(request.user).count()
+        from tenants.models import EmailSuppression
+
+        ctx["my_email_bounces"] = bool(request.user.email) and EmailSuppression.objects.filter(
+            email=request.user.email.lower()).exists()
         ctx["has_team"] = has_team(request.user)
         from .setup import menu
 

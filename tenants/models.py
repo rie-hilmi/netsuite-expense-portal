@@ -61,6 +61,8 @@ class Tenant(models.Model):
                             help_text="Small PNG shown next to the application logo (stored as a data URI).")
     created_at = models.DateTimeField(auto_now_add=True)
     # Subscription (system owner)
+    language = models.CharField("default language", max_length=10, default="en", help_text=(
+        "For people who have not chosen a language, and for e-mails to them."))
     plan = models.ForeignKey(Plan, null=True, blank=True, on_delete=models.PROTECT, related_name="accounts")
     trial_ends_on = models.DateField(null=True, blank=True, help_text="Empty: not on trial.")
     # Security (Account settings → Security)
@@ -299,4 +301,163 @@ class UsageMonth(models.Model):
         return f"{self.tenant} {self.month:%Y-%m}"
 
 
-__all__ = ["Plan", "UsageMonth", "TwoFactor", "Tenant", "TenantRole", "Membership", "NetSuiteConnection", "TenantManager", "hash_token"]
+class UserSettings(models.Model):
+    """A login's personal settings, for every account (language)."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="settings")
+    language = models.CharField(max_length=10, blank=True, help_text="Empty: the account's default language.")
+
+    class Meta:
+        verbose_name = "user settings"
+        verbose_name_plural = "user settings"
+
+    def __str__(self):
+        return f"Settings of {self.user}"
+
+
+class LoginAttempt(models.Model):
+    """One sign-in attempt (web, admin, API or the 2FA code step). Used for the lockout (tenants/lockout.py)
+    and shown to the system owner in the admin. Kept for LOGIN_ATTEMPT_RETENTION_DAYS."""
+
+    class Stage(models.TextChoices):
+        PASSWORD = "password", "Password"
+        CODE = "code", "Two-factor code"
+        SSO = "sso", "Single sign-on"
+
+    email = models.CharField(max_length=254, db_index=True, help_text="What was typed (lower case).")
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    successful = models.BooleanField(default=False)
+    stage = models.CharField(max_length=10, choices=Stage.choices, default=Stage.PASSWORD)
+    locked_out = models.BooleanField(default=False, help_text="Refused because of the lockout.")
+    user_agent = models.CharField(max_length=200, blank=True)
+    at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-at"]
+        indexes = [models.Index(fields=["email", "at"]), models.Index(fields=["ip", "at"])]
+
+    def __str__(self):
+        return f"{self.email} {'ok' if self.successful else 'failed'} {self.at:%Y-%m-%d %H:%M}"
+
+
+class EmailSuppression(models.Model):
+    """An address that hard-bounced or complained: ClaimBucket stops e-mailing it (tenants/mail.py)."""
+
+    class Reason(models.TextChoices):
+        BOUNCE = "bounce", "Bounced"
+        COMPLAINT = "complaint", "Marked as spam"
+        MANUAL = "manual", "Added by hand"
+
+    email = models.EmailField(unique=True)
+    reason = models.CharField(max_length=10, choices=Reason.choices, default=Reason.BOUNCE)
+    detail = models.CharField(max_length=500, blank=True, help_text="What the mail provider said.")
+    provider = models.CharField(max_length=30, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        verbose_name = "e-mail suppression"
+
+    def __str__(self):
+        return f"{self.email} ({self.get_reason_display()})"
+
+    def save(self, *args, **kwargs):
+        self.email = (self.email or "").strip().lower()
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def blocked(cls, addresses) -> set[str]:
+        wanted = {a.strip().lower() for a in addresses if a}
+        if not wanted:
+            return set()
+        return set(cls.objects.filter(email__in=wanted).values_list("email", flat=True))
+
+
+class Heartbeat(models.Model):
+    """Platform bookkeeping for monitoring (tenants/monitoring.py): the worker's last heartbeat, and when each
+    alert was last sent (so an ongoing problem is e-mailed once an hour, not every check)."""
+
+    name = models.CharField(max_length=100, unique=True)
+    at = models.DateTimeField()
+    detail = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "system status"
+        verbose_name_plural = "system status"
+
+    def __str__(self):
+        return self.name
+
+
+class SsoConfig(TenantOwned):
+    """Single sign-on for one account (OpenID Connect: Microsoft Entra ID, Google Workspace, Okta, Keycloak…).
+    See tenants/sso.py."""
+
+    class Provider(models.TextChoices):
+        ENTRA = "entra", "Microsoft Entra ID"
+        GOOGLE = "google", "Google Workspace"
+        OKTA = "okta", "Okta"
+        OTHER = "other", "Other OpenID Connect provider"
+
+    enabled = models.BooleanField(default=False)
+    provider = models.CharField(max_length=10, choices=Provider.choices, default=Provider.ENTRA)
+    issuer = models.URLField("issuer URL", max_length=300, help_text=(
+        "Microsoft: https://login.microsoftonline.com/<directory (tenant) ID>/v2.0 · Google: "
+        "https://accounts.google.com · Okta: https://<your-org>.okta.com"))
+    client_id = models.CharField("client ID", max_length=255)
+    client_secret = EncryptedTextField(blank=True)
+    email_domains = models.CharField(max_length=500, blank=True, help_text=(
+        "Comma-separated, e.g. acme.com, acme.co.id. People with these addresses are sent to this sign-in. "
+        "Google: required, so only your company's addresses are accepted."))
+    enforce = models.BooleanField("require single sign-on", default=False, help_text=(
+        "People must sign in through your provider to work in this account. Account administrators can still "
+        "use their password (so a provider outage cannot lock everyone out)."))
+    create_logins = models.BooleanField("create logins for employees", default=True, help_text=(
+        "An active employee who signs in through your provider for the first time gets a login automatically."))
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta(TenantOwned.Meta):
+        verbose_name = "single sign-on"
+        constraints = [models.UniqueConstraint(fields=["tenant"], name="one_sso_per_account")]
+
+    def __str__(self):
+        return f"SSO for {self.tenant_id} ({self.get_provider_display()})"
+
+    @property
+    def domains(self) -> list[str]:
+        return [d.strip().lower().lstrip("@") for d in self.email_domains.split(",") if d.strip()]
+
+
+def export_upload_to(instance, filename):
+    return f"exports/{instance.tenant_id}/{filename}"
+
+
+class AccountExport(TenantOwned):
+    """A zip with all of an account's data (CSV per record type + receipts), built in the background
+    (tenants/lifecycle.py) and downloadable by account administrators for EXPORT_KEEP_DAYS."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Being prepared"
+        READY = "ready", "Ready"
+        FAILED = "failed", "Failed"
+
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                     related_name="+")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    file = models.FileField(upload_to=export_upload_to, blank=True)
+    size = models.BigIntegerField(default=0)
+    error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta(TenantOwned.Meta):
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Export {self.created_at:%Y-%m-%d %H:%M} ({self.get_status_display()})"
+
+
+__all__ = ["UserSettings", "SsoConfig", "AccountExport", "Heartbeat", "LoginAttempt", "EmailSuppression", "Plan", "UsageMonth", "TwoFactor", "Tenant", "TenantRole", "Membership", "NetSuiteConnection", "TenantManager", "hash_token"]

@@ -1,22 +1,22 @@
-{% load humanize %}<!doctype html>
-<html><body style="margin:0;padding:24px;background:#f1f5f9;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1e293b">
+{% load humanize i18n %}<!doctype html>
+{% get_current_language as LANG %}<html lang="{{ LANG }}"><body style="margin:0;padding:24px;background:#f1f5f9;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1e293b">
 <table role="presentation" width="100%" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:8px">
   <tr><td style="padding:20px 24px;border-bottom:1px solid #e2e8f0">
-    <div style="font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:#64748b">Expense Report</div>
+    <div style="font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:#64748b">{% translate "Expense Report" %}</div>
     <div style="font-size:20px;font-weight:600">{{ report.reference }} <span style="font-weight:400;color:#475569">{{ report.employee.name }}</span></div>
     <div style="display:inline-block;margin-top:6px;padding:2px 8px;border:1px solid #cbd5e1;border-radius:3px;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase">{{ report.get_status_display }}</div>
   </td></tr>
   <tr><td style="padding:20px 24px;font-size:15px;line-height:1.5">
     {% include "emails/_message.html" %}
     <table role="presentation" width="100%" style="margin:16px 0;border-collapse:collapse;font-size:14px">
-      <tr><td style="color:#64748b;padding:4px 0">Purpose</td><td style="padding:4px 0">{{ report.purpose }}</td></tr>
-      <tr><td style="color:#64748b;padding:4px 0">Date</td><td style="padding:4px 0">{{ report.tran_date }}</td></tr>
-      <tr><td style="color:#64748b;padding:4px 0">Subsidiary</td><td style="padding:4px 0">{{ report.subsidiary|default:"–" }}</td></tr>
-      <tr><td style="color:#64748b;padding:4px 0">Total</td><td style="padding:4px 0;font-weight:600">{{ report.total|intcomma }} {{ report.currency|default:"" }} ({{ lines|length }} line{{ lines|length|pluralize }})</td></tr>
+      <tr><td style="color:#64748b;padding:4px 0">{% translate "Purpose" %}</td><td style="padding:4px 0">{{ report.purpose }}</td></tr>
+      <tr><td style="color:#64748b;padding:4px 0">{% translate "Date" %}</td><td style="padding:4px 0">{{ report.tran_date }}</td></tr>
+      <tr><td style="color:#64748b;padding:4px 0">{% translate "Subsidiary" %}</td><td style="padding:4px 0">{{ report.subsidiary|default:"–" }}</td></tr>
+      <tr><td style="color:#64748b;padding:4px 0">{% translate "Total" %}</td><td style="padding:4px 0;font-weight:600">{{ report.total|intcomma }} {{ report.currency|default:"" }} ({% blocktranslate count n=lines|length %}{{ n }} line{% plural %}{{ n }} lines{% endblocktranslate %})</td></tr>
     </table>
-    {% if approve_url %}<a href="{{ approve_url }}" style="display:inline-block;background:#047857;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:600;margin-right:8px">Approve</a><a href="{{ reject_url }}" style="display:inline-block;background:#ffffff;color:#b91c1c;border:1px solid #fca5a5;text-decoration:none;padding:9px 17px;border-radius:6px;font-weight:600;margin-right:8px">Reject</a>{% endif %}
-    <a href="{{ url }}" style="display:inline-block;{% if approve_url %}color:#3d5e8f;padding:10px 4px;{% else %}background:#3d5e8f;color:#ffffff;padding:10px 18px;border-radius:6px;{% endif %}text-decoration:none;font-weight:600">Open {{ report.reference }}</a>
-    {% if approve_url %}<p style="margin:12px 0 0;font-size:12px;color:#64748b">Approve and Reject open a page to confirm. The links are personal and work until the report moves on.</p>{% endif %}
+    {% if approve_url %}<a href="{{ approve_url }}" style="display:inline-block;background:#047857;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:600;margin-right:8px">{% translate "Approve" %}</a><a href="{{ reject_url }}" style="display:inline-block;background:#ffffff;color:#b91c1c;border:1px solid #fca5a5;text-decoration:none;padding:9px 17px;border-radius:6px;font-weight:600;margin-right:8px">{% translate "Reject" %}</a>{% endif %}
+    <a href="{{ url }}" style="display:inline-block;{% if approve_url %}color:#3d5e8f;padding:10px 4px;{% else %}background:#3d5e8f;color:#ffffff;padding:10px 18px;border-radius:6px;{% endif %}text-decoration:none;font-weight:600">{% blocktranslate with ref=report.reference %}Open {{ ref }}{% endblocktranslate %}</a>
+    {% if approve_url %}<p style="margin:12px 0 0;font-size:12px;color:#64748b">{% translate "Approve and Reject open a page to confirm. The links are personal and work until the report moves on." %}</p>{% endif %}
   </td></tr>
-  <tr><td style="padding:12px 24px;border-top:1px solid #e2e8f0;font-size:12px;color:#94a3b8">Sent by ClaimBucket. You receive this because of your role on this expense report.</td></tr>
+  <tr><td style="padding:12px 24px;border-top:1px solid #e2e8f0;font-size:12px;color:#94a3b8">{% translate "Sent by ClaimBucket. You receive this because of your role on this expense report." %}</td></tr>
 </table></body></html>

@@ -1,4 +1,4 @@
-{% autoescape off %}Your Cash Advance {{ report.reference }} was paid on {{ report.paid_date|date:"DATE_FORMAT" }}, {{ days }} days ago, and has not been settled yet.{% if overdue %} It is overdue: no new Cash Advance can be submitted until it is settled.{% endif %}
+{% load i18n %}{% autoescape off %}{% blocktranslate with ref=report.reference paid=report.paid_date|date:"DATE_FORMAT" %}Your Cash Advance {{ ref }} was paid on {{ paid }}, {{ days }} days ago, and has not been settled yet.{% endblocktranslate %}{% if overdue %} {% translate "It is overdue: no new Cash Advance can be submitted until it is settled." %}{% endif %}
 
-Open it and click "Create Settlement" to report what you actually spent and return any money left over.
+{% translate 'Open it and click "Create Settlement" to report what you actually spent and return any money left over.' %}
 {% include "emails/_details.txt" %}{% endautoescape %}

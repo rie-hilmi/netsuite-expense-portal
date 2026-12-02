@@ -12,6 +12,9 @@ SCHEDULES = {
     "Send approval reminders": ("expenses.tasks.send_approval_reminders", Schedule.DAILY, None, time(7, 0)),
     "Send settlement reminders": ("expenses.tasks.send_settlement_reminders", Schedule.DAILY, None, time(7, 15)),
     "Record usage": ("expenses.tasks.record_usage", Schedule.DAILY, None, time(3, 45)),
+    "Check operations (heartbeat and alerts)": ("expenses.tasks.check_operations", Schedule.MINUTES, 10, None),
+    "Purge expired data exports": ("expenses.tasks.purge_exports", Schedule.DAILY, None, time(3, 55)),
+    "Purge old sign-in attempts": ("expenses.tasks.purge_login_attempts", Schedule.DAILY, None, time(3, 50)),
 }
 
 

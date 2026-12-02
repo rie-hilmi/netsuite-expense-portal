@@ -73,7 +73,22 @@ class AccountSecurityMiddleware:
         if tenant is not None and user is not None and user.is_authenticated and not request.path.startswith("/api/"):
             if tenant.session_timeout_minutes:
                 request.session.set_expiry(tenant.session_timeout_minutes * 60)
-            if tenant.require_two_factor and not request.path.startswith(self.ALLOWED):
+            from .sso import SSO_TENANT
+
+            via_sso = request.session.get(SSO_TENANT) == tenant.pk     # the provider's own MFA applies
+            if not via_sso and not request.path.startswith(self.ALLOWED):
+                from .models import SsoConfig
+
+                config = SsoConfig.objects.filter(enabled=True, enforce=True).first()
+                if config is not None and not (request.role_choice and request.role_choice.role_key == "admin"):
+                    from urllib.parse import urlencode
+
+                    from django.contrib import messages
+
+                    messages.info(request, f"{tenant.name} requires single sign-on.")
+                    return redirect(reverse("sso_start") + "?" + urlencode(
+                        {"email": user.email, "account": tenant.slug, "next": request.get_full_path()}))
+            if tenant.require_two_factor and not via_sso and not request.path.startswith(self.ALLOWED):
                 from .security import has_two_factor
 
                 if not has_two_factor(user):

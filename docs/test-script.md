@@ -1339,7 +1339,8 @@ Check the `runserver` console after each step.
 | MAIL-01 | Report submitted | To the current approver(s) and their out-of-office delegate: "<number> from <employee> needs your approval", with purpose, date, subsidiary, total and an *Open* link |
 | MAIL-02 | Approved (final step) | To the employee and the delegate who entered it: "…was approved" |
 | MAIL-03 | Rejected | "…was returned to you for changes", with the reason |
-| MAIL-04 | Paid / payment reversed (NS-04) | "…has been paid on … (payment BP-77)" / "payment was reversed" |
+| MAIL-04 | Paid / payment reversed (NS-04) | "…has been paid. Payment date: … Payment: BP-77." / "payment was reversed" |
+| MAIL-09 | Set Sam's language to Bahasa Indonesia (Security & language), then submit a report he approves | His e-mail arrives in Indonesian ("… memerlukan persetujuan Anda"); English recipients of the same event get English |
 | MAIL-05 | Deleted in NetSuite (NS-05) | To the employee, naming who deleted it |
 | MAIL-06 | Reminder (APR-13) | "…has been waiting for your approval since…", with Approve / Reject links |
 | MAIL-07 | New comment (APR-17) | "New comment on …" to everyone involved except the author |
@@ -1366,6 +1367,40 @@ Each e-mail has a plain-text and an HTML part; the link opens the report.
 
 ---
 
+## 19a. Production hardening (HARD)
+
+| ID | Step | Expected result |
+|---|---|---|
+| HARD-01 | Sign in as `staff@example.com` with a wrong password 5 times | The 5th attempt shows "Too many failed sign-in attempts… blocked for 15 minutes" |
+| HARD-02 | Now sign in with the right password | Still refused with the same message |
+| HARD-03 | As `platform@example.com`: Django admin → Login attempts, filter *Failed*, select the rows, action *Unlock* | `staff@` can sign in again |
+| HARD-04 | Enter a wrong two-factor code 5 times (for a login with 2FA) | Back to sign-in; the address is locked as in HARD-01 |
+| HARD-05 | Open any page with the browser's developer tools → Console | No "Content Security Policy" errors; response header `Content-Security-Policy` present |
+| HARD-06 | Delete a draft, change the *Employee* filter, click a report row | Confirmation dialog, filter submits, row opens (all without inline scripts) |
+| HARD-07 | Sign-in page: switch the language to *Bahasa Indonesia* | Page in Indonesian ("Masuk", "Lupa kata sandi?") |
+| HARD-08 | As `admin@second.example.com` (Second Company's default language is Indonesian) | Menu and pages in Indonesian; amounts like `1.234,50`, dates like `1 Des. 2026` |
+| HARD-09 | Security & language → Language = English | Pages switch to English for this login in every account |
+| HARD-10 | As admin: Account settings → Default language | The choice applies to everyone who has not picked a language |
+| HARD-11 | Account settings → *Export all data*, wait a minute, refresh | A *Ready* export with *Download*; the zip has README, one CSV per record type, `users.csv` and `receipts/<number>/…` |
+| HARD-12 | As Second Company's admin open the download link of Demo Company's export | 404 |
+| HARD-13 | Django admin → Accounts → select an *active* account → *Delete permanently…* | Refused: "Deactivate … first" |
+| HARD-14 | Untick *Active*, run the action again, type a wrong account ID | Nothing deleted |
+| HARD-15 | Type the right ID (use a throw-away account) | Account, its data and logins without another account are gone; other accounts unchanged |
+| HARD-16 | `curl -X POST /webhooks/email/postmark/<EMAIL_WEBHOOK_TOKEN>/ -d '{"RecordType":"Bounce","Type":"HardBounce","Email":"sam@example.com"}'` | `{"suppressed": 1}`; Sam sees the bounce banner; Users list shows "(bounces)"; his approvals show "not notified" |
+| HARD-17 | Account settings → E-mail delivery → *Clear* for Sam | He receives e-mails again |
+| HARD-18 | Same webhook with a wrong token | 403 |
+| HARD-19 | `GET /healthz/deep/?token=<HEALTHZ_TOKEN>` with the worker running | 200, every check ok |
+| HARD-20 | Stop the worker for 30 minutes, call it again | 503, `worker` failing; the owners get one alert e-mail when it was running, and "Resolved" after restarting |
+| HARD-21 | Django admin → System status | The live checks at the top |
+| HARD-22 | SSO (needs a test tenant of Entra ID / Google / Okta): Setup → Account settings → Single sign-on, enter issuer, client ID/secret, domain; register the redirect URI shown | Saved (the issuer is checked) |
+| HARD-23 | Sign out → *Sign in with single sign-on* → work e-mail | Sent to the provider; back signed in to that account without the ClaimBucket 2FA step |
+| HARD-24 | An active employee without a login signs in with SSO | A login is created and works |
+| HARD-25 | Tick *Require single sign-on*; an employee signs in with a password | Sent to single sign-on; an account administrator can still use the password |
+
+**Result:** ☐ Pass ☐ Fail · Notes:
+
+---
+
 ## 20. Sign-off
 
 | Area | Cases | Passed | Failed | Tester | Date |
@@ -1378,6 +1413,7 @@ Each e-mail has a plain-text and an HTML part; the link opens the report.
 | Delegates and visibility (DEL, VIS) | 7 | | | | |
 | Document numbering and segments (DN, SEG) | 12 | | | | |
 | Setup (SET) | 6 | | | | |
+| Production hardening (HARD) | 25 | | | | |
 | Saved searches (SS) | 7 | | | | |
 | NetSuite integration (NS) | 7 | | | | |
 | Search, API, e-mail, security (SR, API, MAIL, SEC) | 6 groups | | | | |

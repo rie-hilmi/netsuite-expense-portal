@@ -58,6 +58,13 @@ SuiteTalk REST Web Services.
     override the rules.
   * Nobody can approve their own report.
   * Expense categories can require a receipt (`requires_receipt`, managed in the admin).
+* **Security:** two-factor authentication, account password rules, sign-in lockout, single
+  sign-on (Microsoft Entra ID, Google Workspace, Okta), a strict Content Security Policy and an
+  audit trail.
+* **Languages:** English and Bahasa Indonesia, per person or per account, with local date and
+  number formats; e-mails in each recipient's language.
+* **Operations:** deep health check for uptime monitors, e-mail alerts, bounce handling, data
+  export and permanent account deletion.
 * Integration:
   * The push is **idempotent**. It uses `PUT /record/v1/expenseReport/eid:<externalId>`
     with `replace=expense`, so a retry never creates a duplicate.
@@ -596,6 +603,19 @@ Each email has a plain-text and an HTML version with a link to the report.
 * **Switching off:** set `EMAIL_NOTIFICATIONS=false`.
 * **No duplicates:** a repeated status message from NetSuite does not send a second
   email.
+* **Language:** each e-mail is in the recipient's language (see [Languages](#languages-english-bahasa-indonesia)).
+* **Bounces and spam complaints:** point your mail provider's bounce webhook to
+  `https://claimbucket.com/webhooks/email/<provider>/<EMAIL_WEBHOOK_TOKEN>/`, where `<provider>` is
+  `postmark`, `sendgrid`, `mailgun` or `ses` (Amazon SES through an SNS HTTPS subscription; it is
+  confirmed automatically). Set `EMAIL_WEBHOOK_TOKEN` to a long random value.
+  * Hard bounces and complaints put the address on a **suppression list**: ClaimBucket stops
+    e-mailing it (protects your sending reputation). Soft bounces are ignored.
+  * The person sees a banner; *Setup → Users* marks the address "(bounces)"; on a report waiting
+    for them, the approval chain says they are not notified (approvals still appear under
+    *Approvals*).
+  * *Account settings → E-mail delivery* lists this account's bounced addresses; an administrator
+    clears one once it is fixed. The system owner sees all of them in the Django admin
+    (*E-mail suppressions*).
 
 ### Multi-subsidiary employees
 * The portal links **every** NetSuite employee record with the same email address to
@@ -811,6 +831,10 @@ Redis is needed.
   | Refresh reference data from NetSuite | daily 02:00 |
   | Purge old integration logs | daily 03:30 |
   | Approval reminders | daily 07:00 |
+  | Settlement reminders | daily 07:15 |
+  | Record usage | daily 03:45 |
+  | Purge old sign-in attempts / expired data exports | daily 03:50 / 03:55 |
+  | Check operations (worker heartbeat, owner alerts) | every 10 minutes |
 
   You can see them, and every job run, in `/admin` under *Django Q*.
 * **Development:** while `DJANGO_DEBUG` is true, jobs run immediately inside the web
@@ -819,7 +843,7 @@ Redis is needed.
   `push_expense_reports`, `sync_netsuite_reference` and `purge_integration_logs`.
 
 ## Security: two-factor authentication and password rules
-* **Two-factor authentication (per person):** *user menu → Security → Set up two-factor
+* **Two-factor authentication (per person):** *user menu → Security & language → Set up two-factor
   authentication*.
   * Scan the QR code with any authenticator app (Google Authenticator, Microsoft
     Authenticator, 1Password…), enter a code, and save the 10 single-use **recovery codes**.
@@ -840,6 +864,70 @@ Redis is needed.
 * **Passwords:** everyone can change theirs on *Security*. *Forgot your password?* on the sign-in
   page e-mails a link to set a new one; the page never says whether an address exists.
   Links work for `PASSWORD_LINK_DAYS` days (default 14) and only once.
+
+### Sign-in protection (lockout)
+* After **5 failed sign-ins** for one e-mail address within 15 minutes, that address is blocked
+  for 15 minutes, even with the right password. Wrong two-factor codes count too.
+* After **30 failures from one IP address** in the same window, that IP is blocked (password
+  spraying across many logins).
+* It works the same in the portal, the Django admin and the API, and for addresses that have no
+  login (so it reveals nothing about which logins exist). A successful sign-in clears the count.
+* The system owner sees every attempt in the Django admin (**Login attempts**: e-mail, IP,
+  web/code/SSO, result) and can **unlock** selected addresses. Attempts are kept 90 days.
+* Settings: `LOGIN_MAX_FAILURES`, `LOGIN_IP_MAX_FAILURES`, `LOGIN_LOCKOUT_MINUTES`,
+  `LOGIN_ATTEMPT_RETENTION_DAYS`. Behind a load balancer the client IP is read from
+  `X-Forwarded-For` (`NUM_PROXIES`, default 1 in production).
+
+### Single sign-on (Microsoft Entra ID, Google Workspace, Okta)
+*Setup → Account settings → Single sign-on* (account administrators). Any OpenID Connect provider
+works (Keycloak too).
+1. In the provider, register ClaimBucket as a **web application** with the redirect URI shown on
+   the page (`https://claimbucket.com/accounts/sso/callback/`). Copy the client ID and secret.
+2. In ClaimBucket enter the issuer URL, client ID, client secret and your **e-mail domains**:
+
+   | Provider | Issuer URL |
+   |---|---|
+   | Microsoft Entra ID | `https://login.microsoftonline.com/<directory (tenant) ID>/v2.0` |
+   | Google Workspace | `https://accounts.google.com` (e-mail domain required) |
+   | Okta | `https://<your-org>.okta.com` (or your authorization server) |
+
+3. People click **Sign in with single sign-on** and enter their work e-mail; ClaimBucket finds the
+   account by its domains (or by membership) and sends them to the provider.
+
+* People are matched by **e-mail address**. With *Create logins for employees*, an active
+  NetSuite employee who signs in for the first time gets a login automatically (within the
+  plan's user limit).
+* The provider's own MFA applies: ClaimBucket's two-factor step is skipped for SSO sessions.
+* **Require single sign-on:** everyone except account administrators must come through the
+  provider (administrators keep their password, so a provider outage cannot lock everyone out).
+  The mobile API refuses password tokens for them for now.
+* Security: authorization code flow with PKCE, state and nonce; the ID token's signature
+  (provider's published keys), issuer, audience and expiry are verified; unverified e-mails are
+  refused. The client secret is stored encrypted.
+
+### Languages (English, Bahasa Indonesia)
+* Each person picks a language on *user menu → Security & language*; otherwise the account's
+  **default language** (*Setup → Account settings*), otherwise the browser's. The sign-in page
+  has a language switcher.
+* E-mails (notifications, approval requests, invitations, password resets) go out in each
+  recipient's language.
+* Dates and amounts follow the language: `1,234.50` and `Dec. 1, 2026` in English,
+  `1.234,50` and `1 Des. 2026` in Indonesian.
+* Translated: everything employees and approvers use (reports, approvals, team reports, out of
+  office, saved search results, sign-in, security, e-mails, policy messages). Setup pages for
+  administrators are in English for now. Data from NetSuite (names, categories, transaction
+  types) is shown as it is in NetSuite.
+* The demo's *Second Company* uses Indonesian as its default language.
+* **Adding a language:** add it to `LANGUAGES` in `config/settings.py`, run
+  `python manage.py makemessages -l <code>`, translate `locale/<code>/LC_MESSAGES/django.po`,
+  then `python manage.py compilemessages` and commit both files.
+
+### Content Security Policy
+Every page carries a strict **Content Security Policy**: the browser runs only ClaimBucket's own
+scripts (inline scripts need the page's random nonce), loads nothing from other sites and
+cannot be framed. A script injected into a page through user data would not run. Violations are
+logged (`/csp-report/`). `CSP_REPORT_ONLY=true` reports without blocking (useful after a
+change); `CSP_EXTRA_IMG_SRC` allows extra image hosts.
 
 ## Getting started (new accounts)
 **Setup → Getting started** guides a new account's administrator. Each step is ticked by itself
@@ -881,6 +969,25 @@ In the **Django admin** (system owner only):
   bottom of *Account settings*.
 * The demo has three plans (Starter, Business, Enterprise): *Demo Company* is on Business,
   *Second Company* on a Starter trial.
+
+## Leaving: data export and account deletion
+* **Export all data** (*Setup → Account settings*, account administrators; or the system owner's
+  *Export all data* action on the accounts list): a zip prepared in the background with
+  * one CSV file per record type (reports, lines, approval steps, comments, employees, setup,
+    integration logs…), secrets left out;
+  * `users.csv` (e-mail and name of everyone with access);
+  * every receipt and return proof, in a folder per report number;
+  * a README describing the files.
+  It can be downloaded on *Account settings* for `EXPORT_KEEP_DAYS` days (default 7), then it is
+  deleted by the daily job.
+* **Delete permanently** (system owner only, Django admin → Accounts → *Delete permanently…*):
+  1. Untick *Active* on the account first (people lose access immediately).
+  2. Export the data if the customer may need it.
+  3. Run the action: the page lists what will be deleted; type the account ID to confirm.
+
+  Deleted: every record of the account and its audit history, receipts and other stored files,
+  the NetSuite connection, usage and exports, and the logins that belong to no other account.
+  Transactions already posted to NetSuite stay in NetSuite. It cannot be undone.
 
 ## Accounts (multi-tenant)
 One installation serves many client accounts. Each account has its own users, roles,
@@ -1343,6 +1450,27 @@ Measured on PostgreSQL with 1,000 pending reports (3 lines each):
   * **Major upgrades** (for example Django 5.2 → 6.x) can pass CI but still deserve a
     read of the release notes and a quick manual test before merging.
 
+## Monitoring and alerts
+* **`/healthz/`** – for the hosting platform: the app and the database answer.
+* **`/healthz/deep/`** – for an external uptime monitor (UptimeRobot, Better Stack, Pingdom…):
+  `200` when healthy, `503` with the failing checks otherwise. Set `HEALTHZ_TOKEN` and call
+  `/healthz/deep/?token=…` (or send `X-Health-Token`). Checks:
+
+  | Check | Fails when |
+  |---|---|
+  | database | it does not answer |
+  | worker | no heartbeat for `MONITOR_WORKER_STALE_MINUTES` (25) – the worker is down |
+  | queue | more than `MONITOR_QUEUE_MAX` (200) jobs waiting |
+  | failed_jobs | more than `MONITOR_FAILED_JOBS_MAX` (0) background jobs failed in the last hour |
+  | netsuite_posting | more than `MONITOR_SYNC_FAILED_MAX` (20) reports failed to post to NetSuite |
+
+* **Alerts by e-mail:** the *Check operations* job (every 10 minutes) e-mails `OPS_ALERT_EMAILS`
+  (default: the system owners) when a check fails – once an hour while it lasts – and once more
+  when it is resolved. A dead worker cannot send e-mail, so also point an uptime monitor at
+  `/healthz/deep/`.
+* **System status** in the Django admin shows the live checks.
+* Errors go to Sentry when `SENTRY_DSN` is set.
+
 ## Deployment
 The app ships as one Docker image with four roles: `web` (gunicorn), `worker`
 (background jobs), `release` (migrations and schedules, run once per deploy) and
@@ -1370,7 +1498,9 @@ docker compose run --rm web manage create_account "Acme" --admin-email it@acme.e
 | Receipts | private S3-compatible bucket: `RECEIPT_STORAGE=s3`, `AWS_STORAGE_BUCKET_NAME`, `AWS_S3_REGION_NAME`, credentials (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, or the platform's IAM role); for Cloudflare R2, MinIO or Google Cloud Storage (interoperability/HMAC keys) also set `AWS_S3_ENDPOINT_URL` |
 | Secrets | `DJANGO_SECRET_KEY` (50+ random characters; the app refuses to start without it when not in debug), NetSuite credentials and private key, `NETSUITE_INBOUND_TOKEN`, all in the platform's secret store |
 | Settings | `DJANGO_DEBUG=false`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS`, `PORTAL_BASE_URL`, `DEFAULT_FROM_EMAIL` (see *Domain* below) |
-| Monitoring | optional `SENTRY_DSN` for error reports (no personal data is sent) |
+| Monitoring | optional `SENTRY_DSN` for error reports (no personal data is sent); `HEALTHZ_TOKEN` and an uptime monitor on `/healthz/deep/`; `OPS_ALERT_EMAILS` (see [Monitoring and alerts](#monitoring-and-alerts)) |
+| E-mail bounces | `EMAIL_WEBHOOK_TOKEN` plus the provider's webhook (see [Email notifications](#email-notifications)) |
+| Proxy | `NUM_PROXIES` = load balancers in front of the app (default 1), so sign-in lockout sees the real client IP |
 
 **Domain: claimbucket.com**
 

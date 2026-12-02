@@ -17,6 +17,11 @@
   <div class="border-t border-slate-200 pt-4"><button class="btn btn-primary"><i class="bi bi-check-lg"></i> Save</button></div>
 </form>
 <div class="card mt-6 max-w-2xl">
+  <div class="card-header flex items-center justify-between gap-2"><span><i class="bi bi-building-lock"></i> Single sign-on</span>
+    <a class="btn btn-secondary btn-sm" href="{% url 'tenants:sso_settings' %}">Set up</a></div>
+  <p class="card-body text-sm text-slate-600">Let people sign in with their company account: Microsoft Entra ID, Google Workspace, Okta or another OpenID Connect provider.</p>
+</div>
+<div class="card mt-6 max-w-2xl">
   <div class="card-header"><i class="bi bi-receipt-cutoff"></i> Plan and usage</div>
   <div class="card-body grid gap-4 text-sm sm:grid-cols-3">
     <div><div class="label mb-1">Plan</div>
@@ -30,5 +35,39 @@
       <div class="text-xs text-slate-500">{{ usage.reports_posted }} posted to NetSuite</div></div>
   </div>
   <p class="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">To change the plan, contact us.</p>
+</div>
+<div class="card mt-6 max-w-2xl">
+  <div class="card-header flex items-center justify-between gap-2"><span><i class="bi bi-box-arrow-down"></i> Export all data</span>
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="export"><button class="btn btn-secondary btn-sm">Export</button></form></div>
+  <p class="px-4 pt-3 text-sm text-slate-600">A zip with every record of this account as CSV files (reports, lines, approvals, comments, setup) and every receipt. It is prepared in the background and can be downloaded here for {{ export_days }} days.</p>
+  {% if exports %}
+  <ul class="divide-y divide-slate-100 text-sm">
+    {% for e in exports %}
+    <li class="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+      <div>{{ e.created_at|date:"DATETIME_FORMAT" }}{% if e.requested_by %} · {{ e.requested_by.get_full_name|default:e.requested_by.email }}{% endif %}
+        <div class="text-xs text-slate-500">{{ e.get_status_display }}{% if e.status == "ready" %} · {{ e.size|filesizeformat }} · until {{ e.expires_at|date:"DATE_FORMAT" }}{% elif e.status == "failed" %} · {{ e.error|truncatechars:120 }}{% endif %}</div></div>
+      {% if e.status == "ready" and e.file %}<a class="btn btn-secondary btn-sm" href="{% url 'tenants:export_download' e.pk %}"><i class="bi bi-download"></i> Download</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<div class="pb-3"></div>{% endif %}
+</div>
+
+<div class="card mt-6 max-w-2xl">
+  <div class="card-header"><i class="bi bi-envelope-exclamation"></i> E-mail delivery</div>
+  {% if bounced %}
+  <p class="px-4 pt-3 text-sm text-slate-600">E-mails to these addresses bounced or were marked as spam, so ClaimBucket no longer sends to them (approvals still appear in the portal). Correct the address in NetSuite, or clear it once the mailbox works again.</p>
+  <ul class="divide-y divide-slate-100 text-sm">
+    {% for b in bounced %}
+    <li class="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
+      <div><span class="font-medium">{{ b.email }}</span> <span class="badge badge-returned">{{ b.get_reason_display }}</span>
+        <div class="text-xs text-slate-500">{{ b.updated_at|date:"DATE_FORMAT" }}{% if b.detail %} · {{ b.detail|truncatechars:120 }}{% endif %}</div></div>
+      <form method="post" data-confirm="Send e-mails to {{ b.email }} again?">{% csrf_token %}<input type="hidden" name="action" value="clear_email"><input type="hidden" name="email" value="{{ b.email }}"><button class="btn btn-secondary btn-sm">Clear</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="card-body text-sm text-slate-500">No delivery problems: every address in this account receives e-mails.</p>
+  {% endif %}
 </div>
 {% endblock %}
