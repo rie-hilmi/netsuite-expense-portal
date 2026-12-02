@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: ClaimBucket\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-02 12:46+0000\n"
+"POT-Creation-Date: 2026-12-02 13:34+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: ClaimBucket\n"
 "Language-Team: Bahasa Indonesia\n"
@@ -167,7 +167,7 @@ msgstr "Lokasi"
 msgid "Employee"
 msgstr "Karyawan"
 
-#: expenses/dashboard_views.py:36 expenses/models.py:1271
+#: expenses/dashboard_views.py:36 expenses/models.py:1261
 msgid "Year"
 msgstr "Tahun"
 
@@ -285,68 +285,68 @@ msgstr "Sampai tanggal"
 msgid "“Date to” must be on or after “Date from”."
 msgstr "“Sampai tanggal” harus sama dengan atau setelah “Dari tanggal”."
 
-#: expenses/models.py:168
+#: expenses/models.py:156
 msgid "Reimbursement"
 msgstr "Penggantian Biaya"
 
-#: expenses/models.py:169
+#: expenses/models.py:157
 msgid "Petty Cash"
 msgstr "Kas Kecil"
 
-#: expenses/models.py:170 expenses/templates/expenses/settlement_form.html:13
+#: expenses/models.py:158 expenses/templates/expenses/settlement_form.html:13
 msgid "Cash Advance"
 msgstr "Uang Muka"
 
-#: expenses/models.py:242
+#: expenses/models.py:230
 msgid "Draft"
 msgstr "Draf"
 
-#: expenses/models.py:243
+#: expenses/models.py:231
 msgid "Pending Approval"
 msgstr "Menunggu Persetujuan"
 
-#: expenses/models.py:244 expenses/models.py:902
+#: expenses/models.py:232 expenses/models.py:890
 #: expenses/templates/expenses/report_detail.html:91
 msgid "Approved"
 msgstr "Disetujui"
 
-#: expenses/models.py:245 expenses/templates/expenses/report_detail.html:95
+#: expenses/models.py:233 expenses/templates/expenses/report_detail.html:95
 msgid "Paid"
 msgstr "Dibayar"
 
-#: expenses/models.py:250
+#: expenses/models.py:238
 msgid "Not sent"
 msgstr "Belum dikirim"
 
-#: expenses/models.py:251
+#: expenses/models.py:239
 msgid "Posted to NetSuite"
 msgstr "Diposting ke NetSuite"
 
-#: expenses/models.py:252
+#: expenses/models.py:240
 msgid "Sync failed"
 msgstr "Sinkronisasi gagal"
 
-#: expenses/models.py:253 expenses/templates/expenses/approval_list.html:17
+#: expenses/models.py:241 expenses/templates/expenses/approval_list.html:17
 msgid "Deleted in NetSuite"
 msgstr "Dihapus di NetSuite"
 
-#: expenses/models.py:254
+#: expenses/models.py:242
 msgid "Nothing to post"
 msgstr "Tidak ada yang diposting"
 
-#: expenses/models.py:901 expenses/templates/expenses/approval_list.html:39
+#: expenses/models.py:889 expenses/templates/expenses/approval_list.html:39
 msgid "Waiting"
 msgstr "Menunggu"
 
-#: expenses/models.py:903
+#: expenses/models.py:891
 msgid "Skipped"
 msgstr "Dilewati"
 
-#: expenses/models.py:1269
+#: expenses/models.py:1259
 msgid "Month"
 msgstr "Bulan"
 
-#: expenses/models.py:1270
+#: expenses/models.py:1260
 msgid "Quarter"
 msgstr "Kuartal"
 
@@ -397,7 +397,6 @@ msgstr "Komentar baru pada {ref} ({employee})"
 
 #: expenses/notifications.py:29
 #, python-brace-format
-#| msgid "New comment on {ref} ({employee})"
 msgid "{author} mentioned you on {ref} ({employee})"
 msgstr "{author} menyebut Anda di {ref} ({employee})"
 
@@ -565,7 +564,6 @@ msgid "Write a comment first."
 msgstr "Tulis komentar terlebih dahulu."
 
 #: expenses/services.py:639
-#| msgid "The password must have at least %(n)d characters."
 msgid "A comment can have at most 4,000 characters."
 msgstr "Komentar maksimal 4.000 karakter."
 
@@ -573,74 +571,74 @@ msgstr "Komentar maksimal 4.000 karakter."
 msgid "The comment you reply to is not on this report."
 msgstr "Komentar yang Anda balas tidak ada di laporan ini."
 
-#: expenses/setup.py:1213
+#: expenses/setup.py:1214
 msgid "My reports"
 msgstr "Laporan saya"
 
-#: expenses/setup.py:1215
+#: expenses/setup.py:1216
 msgid "Approvals"
 msgstr "Persetujuan"
 
-#: expenses/setup.py:1219
+#: expenses/setup.py:1220
 msgid "Team reports"
 msgstr "Laporan tim"
 
-#: expenses/setup.py:1220 expenses/templates/expenses/dashboard.html:2
+#: expenses/setup.py:1221 expenses/templates/expenses/dashboard.html:2
 #: expenses/templates/expenses/dashboard.html:5
 msgid "Dashboard"
 msgstr "Dasbor"
 
-#: expenses/setup.py:1229 expenses/templates/expenses/cards/mine.html:2
+#: expenses/setup.py:1230 expenses/templates/expenses/cards/mine.html:2
 #: expenses/templates/expenses/cards/mine.html:5
 msgid "Card transactions"
 msgstr "Transaksi kartu"
 
-#: expenses/setup.py:1231 expenses/templates/expenses/recurring/edit.html:2
+#: expenses/setup.py:1232 expenses/templates/expenses/recurring/edit.html:2
 #: expenses/templates/expenses/recurring/edit.html:5
 #: expenses/templates/expenses/recurring/list.html:2
 #: expenses/templates/expenses/recurring/list.html:5
 msgid "Recurring reports"
 msgstr "Laporan berulang"
 
-#: expenses/setup.py:1233 expenses/templates/expenses/approval_list.html:8
+#: expenses/setup.py:1234 expenses/templates/expenses/approval_list.html:8
 #: expenses/templates/expenses/delegations.html:6
 msgid "Out of office"
 msgstr "Sedang tidak di kantor"
 
-#: expenses/setup.py:1238 templates/base.html:112
+#: expenses/setup.py:1239 templates/base.html:112
 msgid "Getting started"
 msgstr "Memulai"
 
-#: expenses/setup.py:1251
+#: expenses/setup.py:1257
 msgid "Account settings"
 msgstr "Pengaturan akun"
 
-#: expenses/setup.py:1254
+#: expenses/setup.py:1260
 msgid "NetSuite connection"
 msgstr "Koneksi NetSuite"
 
-#: expenses/setup.py:1257
+#: expenses/setup.py:1263
 msgid "NetSuite integration"
 msgstr "Integrasi NetSuite"
 
-#: expenses/setup.py:1260
+#: expenses/setup.py:1266
 msgid "Integration log"
 msgstr "Log integrasi"
 
-#: expenses/setup.py:1263
+#: expenses/setup.py:1269
 msgid "Expense"
 msgstr "Pengeluaran"
 
-#: expenses/setup.py:1270 expenses/templates/expenses/searches/list.html:8
+#: expenses/setup.py:1276 expenses/templates/expenses/searches/list.html:8
 #: expenses/templates/expenses/searches/results.html:7
 msgid "Saved searches"
 msgstr "Pencarian tersimpan"
 
-#: expenses/setup.py:1275 expenses/templates/expenses/searches/list.html:7
+#: expenses/setup.py:1281 expenses/templates/expenses/searches/list.html:7
 msgid "Searches"
 msgstr "Pencarian"
 
-#: expenses/setup.py:1277
+#: expenses/setup.py:1283
 msgid "Setup"
 msgstr "Pengaturan"
 
@@ -769,13 +767,11 @@ msgstr ""
 
 #: expenses/templates/emails/_message.html:7
 #, python-format
-#| msgid "<strong>%(who)s</strong> commented:"
 msgid "<strong>%(who)s</strong> mentioned you:"
 msgstr "<strong>%(who)s</strong> menyebut Anda:"
 
 #: expenses/templates/emails/_message.html:8
 #, python-format
-#| msgid "<strong>%(who)s</strong> commented:"
 msgid "<strong>%(who)s</strong> replied:"
 msgstr "<strong>%(who)s</strong> membalas:"
 
@@ -859,7 +855,7 @@ msgstr "Setujui"
 
 #: expenses/templates/emails/base.html:17
 #: expenses/templates/expenses/report_detail.html:142
-#: expenses/templates/expenses/report_detail.html:208
+#: expenses/templates/expenses/report_detail.html:209
 msgid "Reject"
 msgstr "Tolak"
 
@@ -886,7 +882,6 @@ msgstr ""
 
 #: expenses/templates/emails/comment.txt:1
 #, python-format
-#| msgid "%(who)s commented on expense report %(ref)s from %(name)s:"
 msgid ""
 "%(who)s replied in the comments on expense report %(ref)s from %(name)s:"
 msgstr ""
@@ -993,7 +988,6 @@ msgstr ""
 
 #: expenses/templates/emails/mention.txt:1
 #, python-format
-#| msgid "%(who)s commented on expense report %(ref)s from %(name)s:"
 msgid ""
 "%(who)s mentioned you in a comment on expense report %(ref)s from %(name)s:"
 msgstr ""
@@ -1308,7 +1302,6 @@ msgstr "Tidak ada yang perlu disetujui."
 
 #: expenses/templates/expenses/approval_list.html:70 templates/base.html:182
 #, python-brace-format
-#| msgid "None selected"
 msgid "{n} selected"
 msgstr "{n} dipilih"
 
@@ -1972,9 +1965,6 @@ msgid "Comment"
 msgstr "Komentar"
 
 #: expenses/templates/expenses/report_detail.html:174
-#| msgid ""
-#| "Ask a question or add a note. Everyone involved in this report gets it by "
-#| "e-mail."
 msgid ""
 "Ask a question or add a note. Type @ to tag someone. Everyone involved in "
 "this report gets it by e-mail."
@@ -1996,26 +1986,38 @@ msgid "System"
 msgstr "Sistem"
 
 #: expenses/templates/expenses/report_detail.html:189
+msgid "Made through the API (mobile app)"
+msgstr "Dibuat melalui API (aplikasi seluler)"
+
+#: expenses/templates/expenses/report_detail.html:189
+msgid "Made by a background job"
+msgstr "Dibuat oleh proses latar belakang"
+
+#: expenses/templates/expenses/report_detail.html:189
+msgid "Job"
+msgstr "Proses"
+
+#: expenses/templates/expenses/report_detail.html:190
 msgid "the report"
 msgstr "laporan"
 
-#: expenses/templates/expenses/report_detail.html:205
+#: expenses/templates/expenses/report_detail.html:206
 msgid "Return to the employee"
 msgstr "Kembalikan ke karyawan"
 
-#: expenses/templates/expenses/report_detail.html:206
+#: expenses/templates/expenses/report_detail.html:207
 msgid "This report is approved but has no NetSuite transaction"
 msgstr "Laporan ini sudah disetujui tetapi belum memiliki transaksi NetSuite"
 
-#: expenses/templates/expenses/report_detail.html:206
+#: expenses/templates/expenses/report_detail.html:207
 msgid "(the push to NetSuite failed)"
 msgstr "(pengiriman ke NetSuite gagal)"
 
-#: expenses/templates/expenses/report_detail.html:206
+#: expenses/templates/expenses/report_detail.html:207
 msgid ". Rejecting it sends it back to"
 msgstr ". Menolaknya akan mengembalikannya ke"
 
-#: expenses/templates/expenses/report_detail.html:206
+#: expenses/templates/expenses/report_detail.html:207
 msgid ""
 "as Draft; after they resubmit and it is approved, a new NetSuite transaction"
 " is created."
@@ -2023,11 +2025,11 @@ msgstr ""
 "sebagai Draf; setelah diajukan kembali dan disetujui, transaksi NetSuite "
 "baru dibuat."
 
-#: expenses/templates/expenses/report_detail.html:214
+#: expenses/templates/expenses/report_detail.html:215
 msgid "Integration log (this report)"
 msgstr "Log integrasi (laporan ini)"
 
-#: expenses/templates/expenses/report_detail.html:223
+#: expenses/templates/expenses/report_detail.html:224
 msgid "Nobody with that name can see this report"
 msgstr "Tidak ada orang dengan nama itu yang dapat melihat laporan ini"
 

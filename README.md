@@ -822,22 +822,55 @@ Setup:
    * A partial payment leaves the report *Approved*.
 
 ### Audit trail
-Every change to an expense report, its lines, out-of-office delegations and category
-limits is recorded with `django-simple-history`.
+Every change is recorded with `django-simple-history`: who, when, from where, why, and each
+changed field with its old and new value.
 
-* **What's recorded:** who made the change, when, why ("Submitted for approval",
-  "Approved on behalf of …", "Returned to the employee", "Posted to NetSuite as …",
-  "NetSuite: paid"), and each changed field with its old and new value. Deleted lines
-  are kept in the history.
-* **Who is recorded:** the person for changes made in the browser and through the API
-  (with the mobile app's token). NetSuite and background jobs show as *System*.
+* **What's audited:** expense reports, lines and approval steps; approval rules, steps and groups;
+  category limits, budgets, the cash advance policy, mileage and per diem rates; custom fields and
+  their list options; document numbering; saved searches; out-of-office delegations; corporate cards
+  and card transactions; recurring reports; **roles** (with their permissions), **users** (access,
+  administrator, roles given); **single sign-on** settings; **account settings** (security policy,
+  language, plan) and the **NetSuite connection**. Secrets (keys, tokens, the SSO client secret) are
+  never copied into the history; the account logo isn't either.
+* **Why:** "Submitted for approval", "Approved on behalf of …", "Returned to the employee",
+  "Posted to NetSuite as …", "NetSuite: paid"…
+* **Who and from where:** the person for changes made in the browser or through the API; *System*
+  for NetSuite, background jobs and commands. Each change also records its source: **Web**, **API**
+  (mobile app), **Background job** or **System**; the report history marks API and job changes.
 * **Where to see it:**
   * the *History* section on each report, for everyone who can open the report;
-  * `GET /api/v1/reports/{id}/history/`;
-  * *History* in `/admin` for reports and delegations.
-* **Retention:** history is never purged automatically. It complements the
-  [integration logs](#integration-logs-both-directions), which record the calls to and
-  from NetSuite.
+  * the *History* on Setup records;
+  * **Setup → Deleted records** (below);
+  * `GET /api/v1/reports/{id}/history/`; *History* in `/admin`.
+
+### Deleted records
+**Setup → Deleted records**, like NetSuite's *Deleted Record* search: every record deleted in the
+account, newest first.
+
+* Columns: when, record type, record (document number, name), deleted by, from (Web, API, Background
+  job, System) and what was deleted with it. Filters: record type, person (or *System*), date range.
+  **Export CSV** exports the filtered list.
+* Lines, approval steps and list options deleted together with their report, rule or custom field
+  are listed under it (e.g. "2 parts"), not as rows of their own; a line removed from a draft on its
+  own is its own row.
+* Opening a row shows **every value the record had when it was deleted**, what was deleted with it,
+  and the record's full history before that.
+* Who can see it: account administrators, and any role with the permission **Deleted records: View**
+  (Setup → Roles → Permissions → Setup), e.g. for auditors or Finance.
+* Records are not restored from here: the values are there to re-enter anything that was deleted by
+  mistake. Setup data is normally made inactive rather than deleted.
+
+### Retention
+| Data | Kept |
+|---|---|
+| Records, their audit history and deleted records | for the life of the account |
+| Integration logs | `INTEGRATION_LOG_RETENTION_DAYS` (default 180 days) |
+| Sign-in attempts | `LOGIN_ATTEMPT_RETENTION_DAYS` (default 90 days) |
+| Data exports | `EXPORT_KEEP_DAYS` (default 7 days) |
+| Everything of an account, including its history | until the system owner deletes the account permanently |
+
+Personal data in deleted records stays in the history until the account is deleted; say so in your
+privacy policy.
 
 ### Integration logs (both directions)
 Every call between the portal and NetSuite is logged on **both** sides with the same

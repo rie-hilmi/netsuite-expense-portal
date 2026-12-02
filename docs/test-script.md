@@ -1430,6 +1430,13 @@ Each e-mail has a plain-text and an HTML part; the link opens the report.
 | SPD-22 | Click *Reply* under the comment, write and send | The reply appears under the comment; Sam and Fiona get an e-mail saying Alex replied |
 | SPD-23 | Type `@eve` (someone who cannot see the report) | "Nobody with that name can see this report" |
 
+| SPD-24 | As Sam delete a draft with two lines; as admin open Setup → Deleted records | One row: the report, deleted by Sam, from Web, "2 parts" |
+| SPD-25 | Open the row | Every value of the report, the two lines deleted with it, and its history |
+| SPD-26 | Filter by record type, person and dates; *Export CSV* | The list narrows; the CSV has the same rows |
+| SPD-27 | Delete a draft through the API (mobile app) | The row shows *API* |
+| SPD-28 | As a user without the permission open `/setup/deleted-records/` | 403; give their role *Deleted records: View* → the page opens |
+| SPD-29 | Change a role's permissions and a user's roles; open the role / user | Their History shows who changed what |
+
 **Result:** ☐ Pass ☐ Fail · Notes:
 
 ---
@@ -1447,7 +1454,7 @@ Each e-mail has a plain-text and an HTML part; the link opens the report.
 | Document numbering and segments (DN, SEG) | 12 | | | | |
 | Setup (SET) | 6 | | | | |
 | Production hardening (HARD) | 25 | | | | |
-| Spending features (SPD) | 23 | | | | |
+| Spending features (SPD) | 29 | | | | |
 | Saved searches (SS) | 7 | | | | |
 | NetSuite integration (NS) | 7 | | | | |
 | Search, API, e-mail, security (SR, API, MAIL, SEC) | 6 groups | | | | |

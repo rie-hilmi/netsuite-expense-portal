@@ -88,6 +88,7 @@ MIDDLEWARE = [
     "expenses.org.OrgChartMiddleware",  # org chart cached per request (approval routing)
     "expenses.employee_context.ActiveEmployeeMiddleware",
     "simple_history.middleware.HistoryRequestMiddleware",  # records who made each change
+    "tenants.audit.AuditSourceMiddleware",  # ... and where (web or API)
     "django.contrib.messages.middleware.MessageMiddleware",
     "tenants.middleware.AccountSecurityMiddleware",  # account security: required 2FA, inactivity timeout
     "django.middleware.clickjacking.XFrameOptionsMiddleware",

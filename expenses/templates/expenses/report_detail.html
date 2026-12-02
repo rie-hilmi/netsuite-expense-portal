@@ -186,6 +186,7 @@
       <div class="flex flex-wrap items-baseline gap-x-2">
         <span class="tabular-nums text-slate-500">{{ h.when|date:"Y-m-d H:i" }}</span>
         <strong>{% if h.user %}{{ h.user|person }}{% else %}{% translate "System" %}{% endif %}</strong>
+        {% if h.source == "api" %}<span class="badge badge-draft" title="{% translate 'Made through the API (mobile app)' %}">API</span>{% elif h.source == "job" %}<span class="badge badge-draft" title="{% translate 'Made by a background job' %}">{% translate "Job" %}</span>{% endif %}
         <span class="text-slate-600">{{ h.action }} {% if h.what == "Report" %}{% translate "the report" %}{% else %}{{ h.what }}{% endif %}</span>
         {% if h.reason %}<span class="badge badge-draft">{{ h.reason }}</span>{% endif %}
       </div>

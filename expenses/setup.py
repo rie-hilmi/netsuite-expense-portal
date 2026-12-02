@@ -546,6 +546,7 @@ PERMISSION_GROUPS = [
         "customfield": "Custom fields", "documentnumbering": "Document numbering",
         "advancepolicy": "Cash advance policy", "allowancerate": "Mileage and per diem rates",
         "budget": "Budgets", "corporatecard": "Corporate cards", "cardtransaction": "Card transactions",
+        "deletedrecord": "Deleted records",
         "approvaldelegation": "Out-of-office delegations",
         "membership": "Users", "tenantrole": "Roles", "netsuiteconnection": "NetSuite connection",
         "integrationlog": "Integration log", "synclog": "Sync log"}),
@@ -1247,6 +1248,11 @@ def menu(request, approval_count=0, has_team=False, onboarding=None):
     if netsuite_tabs:
         setup.append(item(FAMILIES["netsuite"], netsuite_tabs[0].list_url(), "database",
                           bool(current and current.family == "netsuite")))
+    from .deleted_views import can_view as can_view_deleted
+
+    if getattr(request, "tenant", None) and can_view_deleted(user):
+        setup.append(item("Deleted records", reverse("expenses:deleted_records"), "trash3",
+                          url_name in ("deleted_records", "deleted_record")))
     if is_account_admin(user) and getattr(request, "tenant", None):
         setup.append(item(_("Account settings"), reverse("tenants:account_settings"), "gear",
                           url_name == "account_settings"))

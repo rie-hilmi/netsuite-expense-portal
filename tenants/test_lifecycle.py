@@ -111,6 +111,7 @@ class LifecycleTests(TestCase):
         self.assertFalse(Tenant.objects.filter(slug="demo").exists())
         self.assertEqual(self.counts(self.second), second_before)
         self.assertFalse(ExpenseReport.history.model.objects.filter(id__in=history_ids).exists())
+        self.assertFalse(Tenant.history.filter(id=self.demo.pk).exists())       # the account's own history too
         self.assertFalse(User.objects.filter(email__in=only_demo).exists())
         self.assertTrue(User.objects.filter(email="admin@example.com").exists())      # also in Second Company
         self.assertFalse((os.path.exists(os.path.join(MEDIA, self.receipt_name))))

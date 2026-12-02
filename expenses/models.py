@@ -8,21 +8,9 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 from django.db.models import F, Sum
 from django.utils import timezone
-from simple_history.models import HistoricalRecords
 
+from tenants.audit import audit_trail, history_user  # noqa: F401 (history_user: used by migrations)
 from tenants.scoping import TenantManager, TenantOwned, TenantQuerySet, TenantScoped
-
-
-def history_user(instance=None, request=None, **kwargs):
-    """The portal user behind a change; None for NetSuite, background jobs and API keys."""
-    from django.contrib.auth import get_user_model
-
-    user = getattr(request, "user", None)
-    return user if isinstance(user, get_user_model()) and user.is_authenticated else None
-
-
-def audit_trail(**kwargs):
-    return HistoricalRecords(get_user=history_user, **kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -1024,6 +1012,8 @@ class CustomFieldOption(TenantScoped):
     is_active = models.BooleanField(default=True)
     order = models.PositiveSmallIntegerField(default=0)
 
+
+    history = audit_trail()
     class Meta:
         ordering = ["order", "label"]
         constraints = [models.UniqueConstraint(fields=["field", "value"], name="unique_custom_field_option")]
@@ -1338,6 +1328,8 @@ class CardTransaction(TenantOwned):
     imported_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                     related_name="+")
 
+
+    history = audit_trail()
     class Meta:
         ordering = ["-transaction_date", "-pk"]
         constraints = [models.UniqueConstraint(fields=["tenant", "reference"], condition=~models.Q(reference=""),
@@ -1376,3 +1368,13 @@ class RecurringReport(TenantOwned):
 
     def __str__(self):
         return f"{self.purpose} (monthly, day {self.day_of_month})"
+
+
+class DeletedRecord(models.Model):
+    """No table: carries the 'View deleted records' permission (Setup → Deleted records), which roles can grant
+    like any other. The records themselves are the audit history (expenses/deleted_records.py)."""
+
+    class Meta:
+        managed = False
+        default_permissions = ("view",)
+        verbose_name = "deleted record"

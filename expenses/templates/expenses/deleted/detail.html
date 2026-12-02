@@ -1,0 +1,37 @@
+{% extends "base.html" %}{% load portal_extras %}
+{% block title %}{{ row.name }} · Deleted records · ClaimBucket{% endblock %}
+{% block content %}
+<div class="page-header"><div>
+  <div class="eyebrow">Setup · <a href="{% url 'expenses:deleted_records' %}">Deleted records</a></div>
+  <h1 class="page-title">{{ row.name }} <span class="text-base font-normal text-slate-500">{{ row.label }} #{{ row.id }}</span></h1>
+  <p class="page-lead"><span class="badge badge-returned">Deleted</span> {{ row.when|date:"Y-m-d H:i" }} by {% if row.user %}<strong>{{ row.user|person }}</strong>{% else %}System{% endif %}{% if row.source %} · {{ row.source }}{% endif %}</p>
+</div></div>
+<div class="grid gap-6 lg:grid-cols-2">
+  <div class="card self-start">
+    <div class="card-header"><i class="bi bi-card-list"></i> Values when deleted</div>
+    <dl class="divide-y divide-slate-100 text-sm">
+      {% for v in values %}<div class="grid grid-cols-3 gap-3 px-4 py-2"><dt class="text-slate-500">{{ v.label }}</dt><dd class="col-span-2 break-words">{{ v.value }}</dd></div>{% endfor %}
+    </dl>
+  </div>
+  <div class="space-y-6">
+    {% if parts %}
+    <div class="card">
+      <div class="card-header"><i class="bi bi-diagram-2"></i> Deleted with it ({{ parts|length }})</div>
+      <ul class="divide-y divide-slate-100 text-sm">{% for p in parts %}<li class="px-4 py-2">{{ p.label }}: {{ p.name }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    <div class="card">
+      <div class="card-header"><i class="bi bi-clock-history"></i> History ({{ history|length }})</div>
+      <ol class="divide-y divide-slate-100 text-sm">
+        {% for h in history %}
+        <li class="px-4 py-2.5">
+          <div class="flex flex-wrap items-baseline gap-x-2"><span class="tabular-nums text-slate-500">{{ h.when|date:"Y-m-d H:i" }}</span>
+            <strong>{% if h.user %}{{ h.user|person }}{% else %}System{% endif %}</strong><span class="text-slate-600">{{ h.action }}</span></div>
+          {% if h.changes %}<ul class="mt-1 ml-4 space-y-0.5 text-xs text-slate-600">{% for c in h.changes %}<li><span class="font-medium text-slate-700">{{ c.field }}:</span> <span class="line-through decoration-slate-400">{{ c.old }}</span> → {{ c.new }}</li>{% endfor %}</ul>{% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+    </div>
+  </div>
+</div>
+{% endblock %}

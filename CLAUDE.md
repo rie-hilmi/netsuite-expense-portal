@@ -54,6 +54,7 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
 | `tenants/mail.py` | Bounce/complaint webhooks per provider → `EmailSuppression`; `SuppressingBackend` (the `EMAIL_BACKEND`) drops suppressed recipients before `EMAIL_DELIVERY_BACKEND` sends |
 | `tenants/monitoring.py` | `/healthz/deep/` checks (database, worker heartbeat, queue, failed jobs, NetSuite posting), `check_operations` alerts (once an hour per problem, plus "resolved"); `Heartbeat` |
 | `tenants/lifecycle.py` | Account data export zip (`request_export` → `build_export`, `AccountExport`) and permanent deletion (`delete_account`: rows in dependency order, audit history, files, logins of no other account) |
+| `tenants/audit.py` + `expenses/deleted_records.py` | `audit_trail()` (history with `history_source`: web/api/job/system, set by `AuditSourceMiddleware` and `jobs.run_in_tenant`); Setup → Deleted records (`deleted`, `detail`, CSV) over every account model's "-" history rows, parts grouped under their parent; permission `expenses.view_deletedrecord` (model `DeletedRecord`, no table) |
 | `config/csp.py` | Content Security Policy middleware with a per-request script nonce (`{{ csp_nonce }}`), `/csp-report/` |
 | `expenses/analytics.py` | What counts as spending (submitted reports; a Cash Advance until its settlement is submitted), `period_bounds`; shared by budgets and the dashboard |
 | `expenses/budgets.py` | `Budget` checks before submitting (`problems`, via `policy.py`), usage per period (`Budgets.used`, segment trees), `overview` for the dashboard |
@@ -106,7 +107,7 @@ python manage.py runserver                   # http://localhost:8000, admin@exam
   - When you use `.only()`, include every field the template touches (e.g. `entered_by_id`).
 - **Time zones:** each account has `Tenant.time_zone`, activated per request and per job. Keep choices (`TIME_ZONES`) on the form only, never as model `choices`; otherwise migrations change between servers.
 - **Secrets:** use `EncryptedTextField` for anything secret; store inbound tokens hashed. Never log secrets (the integration log masks them).
-- **Audit:** models use django-simple-history. New models that users edit should get `history = audit_trail()`.
+- **Audit:** models use django-simple-history via `tenants.audit.audit_trail()` (never `HistoricalRecords` directly, so the source column is there). New models that users edit get `history = audit_trail()`, with `excluded_fields` for secrets; they then appear in Setup → Deleted records by themselves. Children of a record (TENANT_PATH through a parent) are grouped under the parent there. Permanent account deletion removes the account's history too (`lifecycle.delete_account`).
 - **NetSuite mock:** `auth_mode = mock` uses `netsuite/client.py` mock data. Add mock responses for any new NetSuite call so tests and the demo work without NetSuite.
 
 ## Conventions and the user's preferences

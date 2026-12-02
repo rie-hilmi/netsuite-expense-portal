@@ -14,6 +14,7 @@ from django.contrib.auth.models import Permission
 from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 
+from .audit import audit_trail
 from .crypto import EncryptedTextField
 from .scoping import TenantManager, TenantOwned
 
@@ -77,6 +78,8 @@ class Tenant(models.Model):
         "log out after (minutes of inactivity)", null=True, blank=True,
         validators=[MinValueValidator(5), MaxValueValidator(24 * 60)], help_text="Empty: the server default.")
 
+
+    history = audit_trail(excluded_fields=["logo"])   # account settings: security policy, plan, language
     class Meta:
         ordering = ["name"]
         verbose_name = "account"
@@ -137,6 +140,8 @@ class TenantRole(TenantOwned):
         return [name for name, on in (("department", self.restrict_department), ("ns_class", self.restrict_class),
                                       ("location", self.restrict_location)) if on]
 
+
+    history = audit_trail(m2m_fields=["permissions"])
     class Meta:
         ordering = ["name"]
         verbose_name = "role"
@@ -158,6 +163,8 @@ class Membership(TenantOwned):
     last_role_key = models.CharField(max_length=20, blank=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
 
+
+    history = audit_trail(m2m_fields=["roles"])
     class Meta:
         ordering = ["user__email"]
         constraints = [models.UniqueConstraint(fields=["tenant", "user"], name="unique_membership")]
@@ -214,6 +221,9 @@ class NetSuiteConnection(models.Model):
     inbound_token_hint = models.CharField(max_length=8, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+
+    history = audit_trail(excluded_fields=["private_key", "consumer_key", "consumer_secret", "token_id",
+                                          "token_secret", "inbound_token_hash"])   # never keep secrets
     class Meta:
         verbose_name = "NetSuite connection"
 
@@ -418,6 +428,8 @@ class SsoConfig(TenantOwned):
         "An active employee who signs in through your provider for the first time gets a login automatically."))
     updated_at = models.DateTimeField(auto_now=True)
 
+
+    history = audit_trail(excluded_fields=["client_secret"])
     class Meta(TenantOwned.Meta):
         verbose_name = "single sign-on"
         constraints = [models.UniqueConstraint(fields=["tenant"], name="one_sso_per_account")]

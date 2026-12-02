@@ -229,7 +229,12 @@ def delete_account(tenant_id):
                 history.model.objects.filter(id__in=pks).delete()
         get_user_model().objects.filter(pk__in=users).delete()
         LoginAttempt.objects.filter(email__in=[e.lower() for e in emails if e]).delete()
+        from .models import NetSuiteConnection
+
+        NetSuiteConnection.history.model.objects.filter(tenant_id=tenant.pk).delete()
+        tenant_pk = tenant.pk
         tenant.delete()                                                 # connection, usage, exports cascade
+        type(tenant).history.model.objects.filter(id=tenant_pk).delete()   # incl. the deletion just recorded
     transaction.on_commit(lambda: _delete_files(files))
     logger.warning("Account %s deleted permanently (%s logins, %s files)", slug, len(users), len(files))
     return f"account {slug} deleted"

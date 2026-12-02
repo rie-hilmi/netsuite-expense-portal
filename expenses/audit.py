@@ -67,6 +67,7 @@ def _entries(records, model, what, cache):
                 "what": what(record),
                 "action": ACTIONS.get(record.history_type, record.history_type),
                 "reason": record.history_change_reason or "",
+                "source": getattr(record, "history_source", "") or "",
                 "changes": changes,
             })
         previous = record
